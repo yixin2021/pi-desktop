@@ -1,0 +1,453 @@
+/**
+ * 轻量 i18n：以中文原文为 key，英文为目标语言。
+ * 在 DOM 层翻译文本节点与 placeholder/title/aria-label，
+ * 新增界面文案无需逐个组件包 t()；切换语言时先恢复原文再翻译。
+ */
+
+export type Locale = 'en' | 'zh'
+
+const DICT: Record<string, string> = {
+  新建会话: 'New chat',
+  新会话: 'New chat',
+  项目: 'Projects',
+  打开项目: 'Open project',
+  打开项目目录: 'Open project folder',
+  搜索会话: 'Search sessions',
+  还没有会话: 'No sessions yet',
+  '今天要写点什么？': 'What should we build today?',
+  'pi 会直接读写当前工作区，执行命令前会先征求你的同意。':
+    'Pi reads and writes this workspace, and asks before running commands.',
+  摸清这个仓库: 'Explore the repo',
+  '先通读这个仓库，说明它做什么、入口在哪里、有哪些模块':
+    'Read this repository and explain what it does, where it starts, and its main modules',
+  跑一遍测试: 'Run the tests',
+  '找出这个项目的测试命令，运行一遍并总结失败原因':
+    'Find the test command, run it, and summarize any failures',
+  看看最近的改动: 'Review recent changes',
+  '总结最近几次提交改了什么，有没有潜在风险':
+    'Summarize recent commits and call out potential risks',
+  '给 pi 布置一个任务': 'Ask pi to do something',
+  '给 pi 布置一个任务，Enter 发送，Shift+Enter 换行':
+    'Ask pi to do something — Enter to send, Shift+Enter for a new line',
+  发送: 'Send',
+  停止: 'Stop',
+  选择模型: 'Select model',
+  高: 'High',
+  中: 'Medium',
+  低: 'Low',
+  极简: 'Minimal',
+  极高: 'XHigh',
+  最大: 'Max',
+  最高: 'Max',
+  思考强度: 'Reasoning effort',
+  缓存命中: 'Cache hit',
+  上下文: 'Context',
+  消耗: 'Usage',
+  收起会话: 'Collapse sessions',
+  展开会话: 'Expand sessions',
+  设置: 'Settings',
+  常规: 'General',
+  模型: 'Models',
+  技能: 'Skills',
+  子代理: 'Subagents',
+  插件: 'Plugins',
+  插件与扩展: 'Plugins & extensions',
+  关于: 'About',
+  '内置 pi': 'Bundled pi',
+  外观: 'Appearance',
+  主题: 'Theme',
+  浅色: 'Light',
+  深色: 'Dark',
+  跟随系统: 'System',
+  '浅色 / 深色 / 跟随系统': 'Light / Dark / System',
+  语言: 'Language',
+  中文: 'Chinese',
+  英文: 'English',
+  对话模式: 'Chat modes',
+  新建模式: 'New mode',
+  编辑: 'Edit',
+  删除: 'Delete',
+  取消: 'Cancel',
+  保存: 'Save',
+  保存模式: 'Save mode',
+  关闭: 'Close',
+  '关闭 (Esc)': 'Close (Esc)',
+  重新扫描: 'Rescan',
+  标准: 'Standard',
+  只读: 'Read-only',
+  仅聊天: 'Chat only',
+  全部: 'Full',
+  内置: 'Built-in',
+  自定义: 'Custom',
+  '管理工具…': 'Manage tools…',
+  管理工具: 'Manage tools',
+  不调用工具: 'No tools',
+  全部工具: 'All tools',
+  不使用工具: 'No tools',
+  工具管理: 'Manage tools',
+  工具: 'Tools',
+  系统指令: 'System instructions',
+  资源: 'Resources',
+  扩展: 'Extensions',
+  思考: 'Thinking',
+  轮次: 'Turns',
+  禁用: 'Disabled',
+  加载技能: 'Load skills',
+  加载扩展: 'Load extensions',
+  '连接 MCP 服务器': 'Connect MCP servers',
+  代码模式: 'Code mode',
+  指定模型: 'Model',
+  思考级别: 'Thinking level',
+  最大轮次: 'Max turns',
+  继承父会话上下文: 'Inherit parent context',
+  默认在后台运行: 'Run in background by default',
+  跟随父会话: 'Follow parent session',
+  不启用: 'Off',
+  不限: 'Unlimited',
+  '支持的格式（点击填入示例）': 'Supported formats (click to fill an example)',
+  命令行: 'Command line',
+  '名称（可选：单服务器 JSON / URL / 命令时使用）':
+    'Name (optional: for single-server JSON / URL / command)',
+  'mcpServers 配置（Claude / Cursor / Gemini）':
+    'mcpServers config (Claude / Cursor / Gemini)',
+  'VS Code 的 mcp.json': "VS Code's mcp.json",
+  'Zed 设置': 'Zed settings',
+  'opencode 配置': 'opencode config',
+  '单个服务器的 JSON': 'Single server JSON',
+  '按名称列出的服务器（JSON）': 'Servers listed by name (JSON)',
+  '「跟随父会话」沿用父会话当前的代码模式启用状态。代码模式内的工具权限仍取自此配置的工具列表；更改对之后新建的子代理生效。':
+    '"Follow parent session" uses the parent session’s current code-mode state. Tool permissions still come from this profile’s tool list. Applies to new subagents.',
+  '支持 mcpServers / VS Code / Zed / opencode、单个服务器与 URL / 命令 / 各 CLI 命令；可选择全局或当前项目，重载会话后连接生效':
+    'Supports mcpServers / VS Code / Zed / opencode, single servers, URLs, commands and CLI commands. Choose global or project scope; reload to connect.',
+  应用: 'Apply',
+  全选: 'Select all',
+  清空: 'Clear',
+  推荐: 'Recommended',
+  安全: 'Safety',
+  成本: 'Cost',
+  记忆: 'Memory',
+  联网: 'Web',
+  浏览器: 'Browser',
+  自动化: 'Automation',
+  代码质量: 'Code quality',
+  从模型选择器隐藏: 'Hide from model picker',
+  在模型选择器中显示: 'Show in model picker',
+  停用: 'Disable',
+  启用: 'Enable',
+  设为默认: 'Set as default',
+  当前默认: 'Current default',
+  当前会话: 'Current session',
+  默认: 'Default',
+  推理: 'Reasoning',
+  未配置凭据: 'No credentials',
+  设为仅手动调用: 'Make manual-only',
+  恢复模型可自动调用: 'Allow auto-invocation',
+  仅手动: 'Manual only',
+  打开: 'Open',
+  重载会话: 'Reload session',
+  扩展目录: 'Extensions folder',
+  插件目录: 'Plugins folder',
+  '打开 models.json': 'Open models.json',
+  '打开 agent 目录': 'Open agent folder',
+  添加技能: 'Add skill',
+  添加子代理: 'Add subagent',
+  添加模型: 'Add model',
+  添加配置: 'Add config',
+  创建技能: 'Create skill',
+  创建子代理: 'Create subagent',
+  添加服务: 'Add server',
+  '已声明 packages': 'Declared packages',
+  '已加载扩展 ·': 'Loaded extensions ·',
+  '插件市场 · 精选': 'Marketplace · Featured',
+  '按名称 / provider / id 过滤': 'Filter by name / provider / id',
+  '按名称 / 描述过滤': 'Filter by name / description',
+  '搜索插件 / 标签': 'Search plugins / tags',
+  搜索插件: 'Search plugins',
+  已安装: 'Installed',
+  安装: 'Install',
+  '安装中…': 'Installing…',
+  卸载: 'Uninstall',
+  确认卸载: 'Confirm uninstall',
+  '卸载中…': 'Uninstalling…',
+  '移除中…': 'Removing…',
+  '加载会话…': 'Loading session…',
+  '加载失败，重试': 'Failed to load, retry',
+  '找不到 npm：请先安装 Node.js，或把 npm 所在目录加入 PATH 后重试。':
+    'npm not found. Install Node.js or add npm to PATH, then retry.',
+  '添加中…': 'Adding…',
+  '创建中…': 'Creating…',
+  '写入中…': 'Saving…',
+  '处理中…': 'Working…',
+  移除: 'Remove',
+  确认移除: 'Confirm remove',
+  全局配置: 'Global config',
+  项目配置: 'Project config',
+  全局: 'Global',
+  运行设置: 'Runtime settings',
+  启用内置子代理: 'Enable built-in subagents',
+  关闭后不再加载内置子代理运行时: 'Stop loading the built-in subagent runtime',
+  并发上限: 'Concurrency limit',
+  '1–32，默认 10': '1–32, default 10',
+  '配置文件 ·': 'Profiles ·',
+  '当前可用工具 ·': 'Available tools ·',
+  没有描述: 'No description',
+  还没有子代理配置: 'No subagent profiles yet',
+  还没有技能: 'No skills yet',
+  没有可用模型: 'No models available',
+  '用上方表单添加模型，或检查 provider 凭据与 models.json。':
+    'Add a model above, or check provider credentials and models.json.',
+  '用上方表单创建，或把技能目录放到 ~/.pi/agent/skills 或项目的 .pi/skills 下。':
+    'Create one above, or put a skill folder under ~/.pi/agent/skills or .pi/skills.',
+  '当前会话没有 agent 类工具。安装提供 subagent 工具的扩展后，重载会话即可使用。':
+    'No agent tools in this session. Install an extension that provides subagent tools, then reload.',
+  '在 ~/.pi/agent/agents 或项目的 .agents/agents 下放一个带 frontmatter 的 .md 配置。':
+    'Add a Markdown profile with frontmatter under ~/.pi/agent/agents or .agents/agents.',
+  '安装/移除 pi package（npm: / git:），扩展执行在 agent 进程里，重载会话后生效':
+    'Install or remove pi packages (npm:/git:). Extensions run in the agent process; reload to apply.',
+  '开关 = 仅手动调用（不给模型自动调用）；改动重载会话后生效':
+    'Toggle = manual-only invocation; reload the session to apply.',
+  '子代理的运行设置与配置；具体工具由内置运行时或扩展提供':
+    'Runtime settings and profiles. Actual tools come from the built-in runtime or extensions.',
+  '用 JSON 配置 MCP 服务，可选择全局或当前项目；重载会话后连接生效':
+    'Configure MCP servers with JSON, globally or per project. Reload to connect.',
+  '（项目级需项目被信任后生效）': '(project scope requires a trusted project)',
+  '在上方粘贴 JSON 配置，或直接编辑 mcp.json。':
+    'Paste a JSON config above, or edit mcp.json directly.',
+  写入: 'Writes to',
+  '从列表移除（会停止该工作区的 agent）': 'Remove from list (stops this project’s agent)',
+  '可调用 4 个内置工具': '4 built-in tools',
+  '可调用 4 个只读内置工具': '4 read-only tools',
+  可调用全部工具: 'All tools',
+  '模式名称，如 审查': 'Mode name, e.g. Review',
+  '一句话描述（可选）': 'One-line description (optional)',
+  'provider，如 magpie': 'provider, e.g. magpie',
+  'provider/model（留空跟随父会话）': 'provider/model (blank inherits parent)',
+  '模型 id，如 deepseek-v4': 'model id, e.g. deepseek-v4',
+  '显示名称（可选）': 'Display name (optional)',
+  '上下文窗口（可选）': 'Context window (optional)',
+  '最大输出（可选）': 'Max output (optional)',
+  'baseUrl，如 https://api.example.com/v1': 'baseUrl, e.g. https://api.example.com/v1',
+  'apiKey（新 provider 建议填写）': 'apiKey (recommended for new providers)',
+  '技能名称，如 deploy-check': 'Skill name, e.g. deploy-check',
+  '一句话描述（模型据此判断何时使用）': 'One-line description (when to use it)',
+  '技能正文（Markdown），例如步骤、命令与注意事项': 'Skill body (Markdown): steps, commands, caveats',
+  '或从本地路径 / GitHub 安装（含 SKILL.md）': 'Or install from a local path / GitHub (needs SKILL.md)',
+  '名称（slug），如 reviewer': 'Name (slug), e.g. reviewer',
+  '显示名（可选）': 'Display name (optional)',
+  '一句话描述（模型据此选择子代理）': 'One-line description (when to delegate to it)',
+  '工具，逗号分隔（如 read, grep, find, ls）': 'Tools, comma separated (e.g. read, grep, find, ls)',
+  '指定模型（可选，provider/model；留空继承父会话）':
+    'Model (optional, provider/model; blank inherits parent)',
+  '系统提示（Markdown）': 'System prompt (Markdown)',
+  '工具：全部': 'Tools: all',
+  '工具：无（仅聊天）': 'Tools: none (chat only)',
+  搜索: 'Search',
+  目录: 'Folder',
+  文件: 'File',
+  '文件与目录': 'Files & tree',
+  目录为空: 'No files',
+  '读取中…': 'Reading…',
+  '点击对话中的文件查看内容': 'Click a file in the conversation to preview it',
+  '二进制文件，无法预览': 'Binary file, cannot preview',
+  '已截断，仅显示前 256 KB': 'Truncated to the first 256 KB',
+  '不是 Git 仓库': 'Not a git repository',
+  '没有未提交的更改': 'No uncommitted changes',
+  '在默认应用打开': 'Open in default app',
+  变更: 'Changes',
+  引用到对话: 'Reference in chat',
+  在文件面板打开: 'Open in file panel',
+  '在 Finder 中显示': 'Show in Finder',
+  '展开 Diff': 'Show diff',
+  '收起 Diff': 'Hide diff',
+  '正在编辑消息，发送后将替换原消息': 'Editing message; sending will replace the original',
+  分支: 'Branch',
+  创建分支: 'Create branch',
+  重命名: 'Rename',
+  更多: 'More',
+  归档: 'Archive',
+  永久删除: 'Delete permanently',
+  '永久删除会话？': 'Delete session permanently?',
+  '删除后无法恢复。': 'This cannot be undone.',
+  恢复: 'Restore',
+  刷新: 'Refresh',
+  确认删除: 'Confirm delete',
+  批量删除: 'Delete selected',
+  '永久删除选中的会话？': 'Delete selected sessions permanently?',
+  选择会话: 'Select session',
+  '正在读取归档…': 'Loading archive…',
+  归档会话: 'Archived sessions',
+  没有归档会话: 'No archived sessions',
+  '归档的会话不会出现在侧栏，可随时恢复或永久删除':
+    'Archived sessions are hidden from the sidebar. Restore or delete them at any time.',
+  新增: 'Added',
+  修改: 'Modified',
+  Diff: 'Diff',
+  空会话: 'Empty session',
+  需要确认: 'Approval required',
+  拒绝: 'Deny',
+  允许一次: 'Allow once',
+  本会话内始终允许: 'Always allow this session',
+  查看参数: 'Show arguments',
+  收起参数: 'Hide arguments',
+  '（无参数摘要）': '(no argument summary)',
+  '执行中…': 'Running…',
+  没有输出: 'No output',
+  复制: 'Copy',
+  已复制: 'Copied',
+  等待模型响应: 'Waiting for model…',
+  整理回答中: 'Preparing answer…',
+  推理中: 'Thinking…',
+  你: 'You'
+}
+
+const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
+  [/^(\d+) 分钟前$/, (m) => `${m[1]} min ago`],
+  [/^还有 (\d+) 个会话$/, (m) => `${m[1]} more sessions`],
+  [/^(\d+) 个工具$/, (m) => `${m[1]} tools`],
+  [/^(\d+) 个直出工具$/, (m) => `${m[1]} direct tools`],
+  [/^(\d+)k 上下文$/, (m) => `${m[1]}k context`],
+  [/^(\d+) 字$/, (m) => `${m[1]} chars`],
+  [/^工具：(.+)$/, (m) => `Tools: ${translate(m[1])}`],
+  [/^缓存命中 (\d+)%$/, (m) => `Cache hit ${m[1]}%`],
+  [/^上下文 (\d+)%$/, (m) => `Context ${m[1]}%`],
+  [/^上下文已用 (\d+)%$/, (m) => `Context used ${m[1]}%`],
+  [/^已用 (.+) tokens$/, (m) => `${m[1]} tokens`],
+  [/^最近一轮 (.+)$/, (m) => `Last turn ${m[1]}`],
+  [/^(\d+) 轮 (\d+) 步 · (\d+) tok\/s$/, (m) => `${m[1]} turns ${m[2]} steps · ${m[3]} tok/s`],
+  [/^(\d+) 个可用模型 · 开关控制是否出现在选择器，默认模型决定新建会话$/,
+    (m) => `${m[1]} models · toggles control visibility; default applies to new sessions`],
+  [/^(\d+) 个可用模型$/, (m) => `${m[1]} models`],
+  [/^已从该轮创建会话分支$/, () => 'Branch created from this turn'],
+  [/^已从当前会话创建分支$/, () => 'Branch created from this session'],
+  [/^技能已创建$/, () => 'Skill created'],
+  [/^技能已安装到 (.+)$/, (m) => `Skill installed to ${m[1]}`],
+  [/^已添加模型 (.+)，新会话生效$/, (m) => `Model ${m[1]} added; applies to new sessions`],
+  [/^已添加子代理 (.+)$/, (m) => `Subagent added: ${m[1]}`],
+  [/^已添加 MCP 服务 (.+)，重载会话后连接$/, (m) => `MCP servers added: ${m[1]}; reload to connect`],
+  [/^已移除 MCP 服务 (.+)$/, (m) => `MCP server removed: ${m[1]}`],
+  [/^已移除 (.+)，重载会话后生效$/, (m) => `${m[1]} removed; reload to apply`],
+  [/^已配置 · (\d+)$/, (m) => `Configured · ${m[1]}`],
+  [/^已加载扩展 · (\d+)$/, (m) => `Loaded extensions · ${m[1]}`],
+  [/^配置文件 · (\d+)$/, (m) => `Profiles · ${m[1]}`],
+  [/^当前可用工具 · (\d+)$/, (m) => `Available tools · ${m[1]}`],
+  [/^· (\d+) 个命令$/, (m) => `· ${m[1]} commands`],
+  [/^· (\d+) 条消息$/, (m) => `· ${m[1]} messages`],
+  [/^已选中 (\d+) 个会话，删除后无法恢复。$/, (m) => `${m[1]} selected sessions will be permanently deleted.`],
+  [/^变更文件 · (\d+)$/, (m) => `Changed files · ${m[1]}`],
+  [/^(\d+) 已选$/, (m) => `${m[1]} selected`]
+]
+
+function translateLiteral(text: string): string {
+  return DICT[text.trim()] ?? text
+}
+
+export function translate(text: string): string {
+  const lead = text.match(/^\s*/)?.[0] ?? ''
+  const tail = text.match(/\s*$/)?.[0] ?? ''
+  const core = text.trim()
+  if (!core) return text
+  const exact = DICT[core]
+  if (exact) return `${lead}${exact}${tail}`
+  for (const [pattern, render] of RULES) {
+    const match = core.match(pattern)
+    if (match) return `${lead}${render(match)}${tail}`
+  }
+  return text
+}
+
+const SKIP_TAGS = new Set(['CODE', 'PRE', 'SCRIPT', 'STYLE', 'KBD', 'TEXTAREA'])
+const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'] as const
+
+let observer: MutationObserver | null = null
+let enabled = false
+const originals = new WeakMap<Text, string>()
+const attrOriginals = new WeakMap<Element, Map<string, string>>()
+const touched = new Set<Text>()
+/** 记录我们写入的翻译结果，用于区分 React 的更新，避免把动态文案改回旧值 */
+const written = new WeakMap<Text, string>()
+
+function translateTextNode(node: Text): void {
+  const parent = node.parentElement
+  if (!parent) return
+  // 非文本更新（React 写入新文案）时同步原文，避免被旧值覆盖
+  if (written.has(node) && written.get(node) !== node.nodeValue) {
+    originals.set(node, node.nodeValue ?? '')
+  }
+  if (SKIP_TAGS.has(parent.tagName) || parent.closest('[data-no-i18n]')) return
+  if (!originals.has(node)) originals.set(node, node.nodeValue ?? '')
+  const source = originals.get(node) ?? ''
+  const next = translate(source)
+  if (next !== node.nodeValue) {
+    touched.add(node)
+    node.nodeValue = next
+    written.set(node, next)
+  }
+}
+
+function translateAttributes(element: Element): void {
+  let map = attrOriginals.get(element)
+  if (!map) {
+    map = new Map()
+    attrOriginals.set(element, map)
+  }
+  for (const attr of ATTRS) {
+    const value = element.getAttribute(attr)
+    if (!value) continue
+    if (!map.has(attr)) map.set(attr, value)
+    const next = translate(map.get(attr) ?? value)
+    if (next !== value) element.setAttribute(attr, next)
+  }
+}
+
+function walk(root: Node): void {
+  if (!enabled) return
+  if (root.nodeType === Node.TEXT_NODE) {
+    translateTextNode(root as Text)
+    return
+  }
+  if (root.nodeType !== Node.ELEMENT_NODE && root.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return
+  if (root.nodeType === Node.ELEMENT_NODE) translateAttributes(root as Element)
+  const walker = document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
+  )
+  let current = walker.nextNode()
+  while (current) {
+    if (current.nodeType === Node.ELEMENT_NODE) translateAttributes(current as Element)
+    else translateTextNode(current as Text)
+    current = walker.nextNode()
+  }
+}
+
+export function startI18n(locale: Locale): () => void {
+  stopI18n()
+  if (locale !== 'en') return () => {}
+  enabled = true
+  walk(document.body)
+  observer = new MutationObserver((mutations) => {
+    if (!enabled) return
+    for (const mutation of mutations) {
+      if (mutation.type === 'characterData') {
+        const node = mutation.target as Text
+        // 值没变说明是上面我们自己的写入；变了说明是 React 更新，先同步原文
+        if (written.get(node) !== node.nodeValue) originals.set(node, node.nodeValue ?? '')
+        translateTextNode(node)
+      } else {
+        for (const node of mutation.addedNodes) walk(node)
+      }
+    }
+  })
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  return stopI18n
+}
+
+export function stopI18n(): void {
+  enabled = false
+  observer?.disconnect()
+  observer = null
+  for (const node of touched) {
+    const source = originals.get(node)
+    if (source !== undefined) node.nodeValue = source
+  }
+  touched.clear()
+}

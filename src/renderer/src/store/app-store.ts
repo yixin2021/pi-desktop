@@ -1,0 +1,1435 @@
+import { create } from 'zustand'
+import type { Locale } from '../lib/i18n'
+import type {
+  ApprovalRequest,
+  ArchivedSession,
+  ChatMode,
+  ContextDetails,
+  DirEntry,
+  ContextInfo,
+  DesktopSettings,
+  HostCommand,
+  HostEvent,
+  FilePreview,
+  ModelInfo,
+  SessionMeta,
+  SettingsSnapshot,
+  ThinkingLevel,
+  UiItem,
+  UsageInfo,
+  WorkspaceFile
+} from '../../../shared/protocol'
+
+export type ThemeMode = 'light' | 'dark' | 'system'
+
+/** 单个工作区的完整状态。切换工作区时整体保留，后台 agent 继续跑。 */
+export const PRESET_MODES: ChatMode[] = [
+  { id: 'standard', name: '标准', description: '可调用 4 个内置工具', tools: ['read', 'bash', 'edit', 'write'] },
+  { id: 'read-only', name: '只读', description: '可调用 4 个只读内置工具', tools: ['read', 'grep', 'find', 'ls'] },
+  { id: 'chat-only', name: '仅聊天', description: '不调用工具', tools: [] },
+  { id: 'full', name: '全部', description: '可调用全部工具', tools: [], all: true }
+]
+
+export const DEFAULT_MODES = PRESET_MODES
+
+export interface WsSlice {
+  booted: boolean
+  mode: 'pi' | 'mock' | null
+  nodeVersion: string | null
+  errorText: string | null
+  sessions: SessionMeta[]
+  session: SessionMeta | null
+  messages: UiItem[]
+  models: ModelInfo[]
+  currentModel: ModelInfo | null
+  thinking: ThinkingLevel
+  streaming: boolean
+  liveText: string
+  liveThinking: string
+  approvals: ApprovalRequest[]
+  activeTools: string[]
+  modeId?: string
+  modeName?: string
+  turns: number
+  steps: number
+  tokensPerSec: number
+  cacheReadTokens: number
+  inputTokens: number
+  outputTokens: number
+  contextDetails?: ContextDetails
+  runStartedAt?: number
+  runStartTokens: number
+  runStartIndex: number
+  lastOutputTokens: number
+  context: ContextInfo | null
+  usage: UsageInfo | null
+  /** 本会话累计消耗的 token（从打开会话起累计） */
+  sessionTokens: number
+  pendingOpenFile: string | null
+  /** 首次加载会话列表（打开项目时） */
+  sessionsLoading: boolean
+  /** 正在打开某个历史会话 */
+  sessionLoading: boolean
+  /** 会话列表加载失败原因（可在侧栏重试） */
+  sessionsError: string | null
+}
+
+const EMPTY_SLICE: WsSlice = {
+  booted: false,
+  mode: null,
+  nodeVersion: null,
+  errorText: null,
+  sessions: [],
+  session: null,
+  messages: [],
+  models: [],
+  currentModel: null,
+  thinking: 'high',
+  streaming: false,
+  liveText: '',
+  liveThinking: '',
+  approvals: [],
+  activeTools: [],
+  turns: 0,
+  steps: 0,
+  tokensPerSec: 0,
+  cacheReadTokens: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  lastOutputTokens: 0,
+  runStartTokens: 0,
+  runStartIndex: 0,
+  context: null,
+  usage: null,
+  sessionTokens: 0,
+  pendingOpenFile: null,
+  sessionsLoading: true,
+  sessionLoading: false,
+  sessionsError: null
+}
+
+function fileKey(workspace: string | null, path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  if (workspace) {
+    const root = workspace.replace(/\\/g, '/').replace(/\/$/, '')
+    if (normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1)
+  }
+  return normalized.replace(/^\.\//, '')
+}
+
+function emptySlice(pendingOpenFile: string | null = null): WsSlice {
+  return { ...EMPTY_SLICE, pendingOpenFile }
+}
+
+interface AppState {
+  slices: Record<string, WsSlice>
+  active: string | null
+  /** 所有项目的会话（SessionManager.listAll），侧栏按 cwd 过滤后展示 */
+  allSessions: SessionMeta[]
+  sessionsLoaded: boolean
+  archived: ArchivedSession[]
+  archivedLoading: boolean
+  recentWorkspaces: string[]
+  theme: ThemeMode
+  locale: Locale
+  devExpandTools: boolean
+  initialized: boolean
+  settingsOpen: boolean
+  settings: SettingsSnapshot | null
+  settingsLoading: boolean
+  settingsBusy: boolean
+  installingSource: string | null
+  removingSource: string | null
+  settingsError: string | null
+  modes: ChatMode[]
+  currentModeId: string
+  toolsOpen: boolean
+  files: WorkspaceFile[]
+  dirPath: string
+  dirEntries: DirEntry[]
+  filePanelOpen: boolean
+  openFiles: string[]
+  activeFile: string | null
+  filePreviews: Record<string, FilePreview>
+  filePreviewLoading: Record<string, boolean>
+  treeEntries: Record<string, DirEntry[]>
+  treeLoading: Record<string, boolean>
+  treeError: string | null
+  composerDraft: string
+  composerFocusToken: number
+  editingMessage: { id: string; text: string; entryId?: string } | null
+  suppressRunEnd: boolean
+
+  init: () => Promise<void>
+  handleEvent: (workspace: string, event: HostEvent) => void
+  switchWorkspace: (workspace: string) => Promise<void>
+  closeWorkspace: (workspace: string) => Promise<void>
+  chooseWorkspace: () => Promise<void>
+  newSession: () => void
+  openSession: (file: string) => void
+  sendPrompt: (text: string) => void
+  abort: () => void
+  decide: (requestId: string, decision: 'once' | 'always' | 'deny', workspace?: string) => void
+  setModel: (model: ModelInfo) => void
+  setThinking: (level: ThinkingLevel) => void
+  renameSession: (name: string) => void
+  renameSessionFile: (file: string, name: string) => void
+  branchSessionFromFile: (file: string) => void
+  archiveSession: (file: string) => void
+  deleteSessionFile: (file: string) => void
+  requestArchived: () => void
+  restoreArchived: (file: string) => void
+  deleteArchived: (file: string) => void
+  deleteArchivedBatch: (files: string[]) => void
+  setTheme: (theme: ThemeMode) => void
+  setLocale: (locale: Locale) => void
+  setDefaultModel: (model: ModelInfo) => void
+  setSubagentSettings: (patch: { enabled?: boolean; maxConcurrent?: number }) => void
+  setSubagentEnabled: (path: string, enabled: boolean) => void
+  openSettings: () => void
+  closeSettings: () => void
+  refreshSettings: () => void
+  setMcpEnabled: (name: string, enabled: boolean, scope: 'global' | 'project') => void
+  setModelEnabled: (provider: string, modelId: string, enabled: boolean) => void
+  setSkillManual: (path: string, manual: boolean) => void
+  addModel: (input: {
+    provider: string
+    id: string
+    name?: string
+    contextWindow?: number
+    maxTokens?: number
+    reasoning?: boolean
+    baseUrl?: string
+    api?: string
+    apiKey?: string
+  }) => void
+  addSkill: (input: { name: string; description: string; body: string }) => void
+  addSubagent: (input: {
+    name: string
+    displayName?: string
+    description?: string
+    tools?: string[]
+    loadSkills?: boolean
+    loadExtensions?: boolean
+    mcp?: boolean
+    codemode?: 'off' | 'inherit' | 'on'
+    model?: string
+    thinking?: string
+    maxTurns?: number
+    inheritContext?: boolean
+    runInBackground?: boolean
+    prompt?: string
+  }) => void
+  installPackage: (source: string) => void
+  removePackage: (source: string) => void
+  addMcpServer: (payload: { scope: 'global' | 'project'; json: string; name?: string }) => void
+  removeMcpServer: (name: string, scope: 'global' | 'project') => void
+  reloadSession: () => void
+  selectMode: (mode: ChatMode) => void
+  openTools: () => void
+  closeTools: () => void
+  setActiveTools: (tools: string[]) => void
+  saveMode: (mode: ChatMode) => void
+  deleteMode: (id: string) => void
+  updateModel: (input: {
+    provider: string
+    id: string
+    name?: string
+    contextWindow?: number
+    maxTokens?: number
+    reasoning?: boolean
+  }) => void
+  installSkill: (source: string) => void
+  listFiles: (query?: string) => void
+  listDir: (path?: string) => void
+  toggleFilePanel: () => void
+  openFilePanel: (path?: string) => void
+  closeFilePanel: () => void
+  activateFile: (path: string) => void
+  closeFile: (path: string) => void
+  reloadFile: (path: string) => void
+  showTree: () => void
+  setComposerDraft: (text: string) => void
+  referenceFiles: (paths: string[]) => void
+  quoteText: (text: string) => void
+  editUserMessage: (itemId: string) => void
+  cancelEdit: () => void
+  loadTree: (path?: string) => void
+  refreshTree: () => void
+  fetchContextDetails: () => void
+  requestSettings: () => void
+  retrySessions: () => void
+  compactSession: () => void
+  branchSession: (entryId?: string) => void
+}
+
+let idCounter = 0
+const nextId = (prefix: string): string => `${prefix}-${Date.now()}-${++idCounter}`
+
+let initialized = false
+let devAutoprompt: string | null = null
+let devAutoApprove = false
+let devAutopromptWorkspace: string | null = null
+let forceNewWorkspace: string | null = null
+const autopromptSent = new Set<string>()
+
+function applyTheme(theme: ThemeMode): void {
+  const dark =
+    theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+}
+
+function basename(path: string | null): string {
+  if (!path) return '未选择工作区'
+  const parts = path.split(/[/\\]/).filter(Boolean)
+  return parts[parts.length - 1] ?? path
+}
+
+export const useAppStore = create<AppState>((set, get) => {
+  const send = (command: HostCommand): void => {
+    const workspace = get().active
+    if (workspace) window.pi.send(workspace, command)
+  }
+
+  const patchSlice = (workspace: string, patch: Partial<WsSlice>): void => {
+    set((state) => {
+      const current = state.slices[workspace] ?? emptySlice()
+      return { slices: { ...state.slices, [workspace]: { ...current, ...patch } } }
+    })
+  }
+
+  const updateSlice = (workspace: string, updater: (slice: WsSlice) => Partial<WsSlice>): void => {
+    set((state) => {
+      const current = state.slices[workspace] ?? emptySlice()
+      return { slices: { ...state.slices, [workspace]: { ...current, ...updater(current) } } }
+    })
+  }
+
+  const bootstrap = (workspace: string): void => {
+    window.pi.send(workspace, { type: 'list-sessions' })
+    window.pi.send(workspace, { type: 'list-models' })
+  }
+
+  /** 启动某个工作区的 host（host 返回 ready 后再拉会话列表） */
+  const startWorkspace = (workspace: string): void => {
+    window.pi.send(workspace, { type: 'init', cwd: workspace })
+  }
+
+  const ensureSlice = (workspace: string): void => {
+    if (get().slices[workspace]) return
+    set((state) => ({ slices: { ...state.slices, [workspace]: emptySlice() } }))
+  }
+
+  return {
+    slices: {},
+    active: null,
+    allSessions: [],
+    sessionsLoaded: false,
+    archived: [],
+    archivedLoading: false,
+    recentWorkspaces: [],
+    theme: 'system',
+    locale: 'en',
+    devExpandTools: false,
+    initialized: false,
+    settingsOpen: false,
+    settings: null,
+    settingsLoading: false,
+    settingsBusy: false,
+    installingSource: null,
+    removingSource: null,
+    settingsError: null,
+    modes: DEFAULT_MODES,
+    currentModeId: 'standard',
+    toolsOpen: false,
+    files: [],
+    dirPath: '',
+    dirEntries: [],
+    filePanelOpen: false,
+    openFiles: [],
+    activeFile: null,
+    filePreviews: {},
+    filePreviewLoading: {},
+    treeEntries: {},
+    treeLoading: {},
+    treeError: null,
+    composerDraft: '',
+    composerFocusToken: 0,
+    editingMessage: null,
+    suppressRunEnd: false,
+
+    async init() {
+      if (initialized) return
+      initialized = true
+      const settings: DesktopSettings = await window.pi.getSettings()
+      devAutoprompt = settings.devAutoprompt ?? null
+      devAutoApprove = settings.devAutoApprove ?? false
+      devAutopromptWorkspace = settings.workspace
+      forceNewWorkspace = settings.devFreshSession ? settings.workspace : null
+      applyTheme(settings.theme)
+
+      const workspace = settings.workspace
+      set({
+        theme: settings.theme,
+        locale: settings.locale ?? 'en',
+        devExpandTools: settings.devExpandTools ?? false,
+        modes: [...PRESET_MODES, ...(settings.modes ?? [])],
+        currentModeId: settings.defaultModeId ?? 'standard',
+        recentWorkspaces: settings.recentWorkspaces,
+        active: workspace,
+        initialized: true,
+        slices: workspace
+          ? { [workspace]: emptySlice(settings.devFreshSession ? null : settings.lastSessionFile) }
+          : {}
+      })
+
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        applyTheme(get().theme)
+      })
+      window.pi.onEvent(({ workspace: ws, event }) => get().handleEvent(ws, event))
+
+      for (const step of settings.devSwitchPlan ?? []) {
+        setTimeout(() => {
+          if (get().active !== step.workspace) void get().switchWorkspace(step.workspace)
+        }, step.afterMs)
+      }
+
+      if (workspace) startWorkspace(workspace)
+    },
+
+    handleEvent(workspace, event) {
+      if (!get().slices[workspace]) ensureSlice(workspace)
+      const slice = get().slices[workspace]
+
+      switch (event.type) {
+        case 'ready':
+          patchSlice(workspace, { booted: true, mode: event.mode, nodeVersion: event.node, errorText: null })
+          bootstrap(workspace)
+          break
+        case 'models':
+          patchSlice(workspace, { models: event.models, currentModel: event.current ?? slice.currentModel })
+          break
+        case 'sessions': {
+          set({ allSessions: event.sessions, sessionsLoaded: true })
+          patchSlice(workspace, { sessions: event.sessions, sessionsLoading: false, sessionsError: null })
+          const current = get().slices[workspace]
+          if (current.session || current.streaming) break
+          if (forceNewWorkspace === workspace) {
+            forceNewWorkspace = null
+            patchSlice(workspace, { pendingOpenFile: null })
+            window.pi.send(workspace, { type: 'new-session', cwd: workspace })
+            break
+          }
+          const candidates = event.sessions.filter((item) => item.cwd === workspace)
+          const target = current.pendingOpenFile
+          const wanted = target && candidates.some((item) => item.file === target) ? target : candidates[0]?.file
+          if (wanted) {
+            patchSlice(workspace, { sessionLoading: true })
+            window.pi.send(workspace, { type: 'open-session', file: wanted })
+          } else {
+            window.pi.send(workspace, { type: 'new-session', cwd: workspace })
+          }
+          break
+        }
+        case 'session': {
+          patchSlice(workspace, {
+            session: event.session,
+            messages: event.messages,
+            currentModel: event.model ?? slice.currentModel,
+            thinking: event.thinking,
+            context: event.context ?? null,
+            sessionTokens: 0,
+            turns: 0,
+            steps: 0,
+            tokensPerSec: 0,
+            cacheReadTokens: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            lastOutputTokens: 0,
+            approvals: [],
+            streaming: false,
+            liveText: '',
+            liveThinking: '',
+            pendingOpenFile: null,
+            sessionLoading: false
+          })
+          if (event.session.file && workspace === get().active) {
+            void window.pi.updateSettings({ lastSessionFile: event.session.file })
+          }
+          if (
+            devAutoprompt &&
+            workspace === devAutopromptWorkspace &&
+            workspace === get().active &&
+            !autopromptSent.has(workspace)
+          ) {
+            autopromptSent.add(workspace)
+            const text = devAutoprompt
+            setTimeout(() => {
+              if (get().active === workspace) get().sendPrompt(text)
+            }, 700)
+          }
+          break
+        }
+        case 'settings':
+          set({
+            settings: event.snapshot,
+            settingsLoading: false,
+            settingsBusy: false,
+            installingSource: null,
+            removingSource: null,
+            settingsError: null
+          })
+          break
+        case 'archived':
+          set({ archived: event.sessions, archivedLoading: false })
+          break
+        case 'settings-error':
+          set({
+            settingsBusy: false,
+            installingSource: null,
+            removingSource: null,
+            settingsError: event.message
+          })
+          break
+        case 'tools':
+          patchSlice(workspace, { activeTools: event.active })
+          break
+        case 'files':
+          set({ files: event.files })
+          break
+        case 'dir-entries':
+          set({ dirPath: event.path, dirEntries: event.entries })
+          break
+        case 'file-preview': {
+          const workspace = get().active
+          const key = fileKey(workspace, event.path)
+          set((state) => ({
+            filePreviews: {
+              ...state.filePreviews,
+              [key]: {
+                path: event.path,
+                content: event.content,
+                size: event.size,
+                truncated: event.truncated,
+                binary: event.binary,
+                error: event.error
+              }
+            },
+            filePreviewLoading: { ...state.filePreviewLoading, [key]: false }
+          }))
+          break
+        }
+        case 'tree-entries':
+          set((state) => ({
+            treeEntries: { ...state.treeEntries, [event.path]: event.entries },
+            treeLoading: { ...state.treeLoading, [event.path]: false }
+          }))
+          break
+        case 'context-details':
+          patchSlice(workspace, { contextDetails: event.details })
+          break
+        case 'session-meta':
+          patchSlice(workspace, { session: event.session })
+          break
+        case 'run-start':
+          updateSlice(workspace, (s) => ({
+            streaming: true,
+            liveText: '',
+            liveThinking: '',
+            approvals: [],
+            turns: s.turns + 1,
+            runStartedAt: Date.now(),
+            runStartTokens: s.sessionTokens,
+            runStartIndex: s.messages.length,
+            lastOutputTokens: 0
+          }))
+          break
+        case 'user-entry':
+          updateSlice(workspace, (s) => {
+            const messages = [...s.messages]
+            for (let index = messages.length - 1; index >= 0; index--) {
+              const message = messages[index]
+              if (message.kind === 'user' && !message.entryId) {
+                messages[index] = { ...message, entryId: event.entryId }
+                break
+              }
+            }
+            return { messages }
+          })
+          break
+        case 'text-delta':
+          updateSlice(workspace, (s) => ({ liveText: s.liveText + event.delta }))
+          break
+        case 'thinking-delta':
+          updateSlice(workspace, (s) => ({ liveThinking: s.liveThinking + event.delta }))
+          break
+        case 'assistant-end': {
+          const text = event.text || ''
+          const thinking = event.thinking || ''
+          if (!text.trim() && !thinking.trim()) {
+            patchSlice(workspace, { liveText: '', liveThinking: '' })
+            break
+          }
+          updateSlice(workspace, (s) => ({
+            messages: [...s.messages, { kind: 'assistant', id: nextId('a'), text, thinking, at: Date.now() }],
+            liveText: '',
+            liveThinking: ''
+          }))
+          break
+        }
+        case 'tool-start':
+          updateSlice(workspace, (s) => ({
+            steps: s.steps + 1,
+            messages: [
+              ...s.messages,
+              {
+                kind: 'tool',
+                id: nextId('t'),
+                toolCallId: event.toolCallId,
+                toolName: event.toolName,
+                args: event.args,
+                status: 'running',
+                startedAt: Date.now()
+              }
+            ]
+          }))
+          break
+        case 'tool-update':
+          updateSlice(workspace, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'tool' && item.toolCallId === event.toolCallId ? { ...item, output: event.text } : item
+            )
+          }))
+          break
+        case 'tool-end':
+          updateSlice(workspace, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'tool' && item.toolCallId === event.toolCallId
+                ? {
+                    ...item,
+                    status: 'done' as const,
+                    output: event.output,
+                    isError: event.isError,
+                    durationMs: event.durationMs,
+                    diff: event.diff ?? item.diff
+                  }
+                : item
+            )
+          }))
+          break
+        case 'approval-required':
+          updateSlice(workspace, (s) => ({
+            approvals: [
+              ...s.approvals,
+              {
+                requestId: event.requestId,
+                toolCallId: event.toolCallId,
+                toolName: event.toolName,
+                args: event.args,
+                at: Date.now()
+              }
+            ]
+          }))
+          if (devAutoApprove) {
+            const requestId = event.requestId
+            const target = workspace
+            setTimeout(() => get().decide(requestId, 'once', target), 1500)
+          }
+          break
+        case 'approval-resolved':
+          updateSlice(workspace, (s) => ({
+            approvals: s.approvals.filter((item) => item.requestId !== event.requestId)
+          }))
+          break
+        case 'run-end':
+          if (get().suppressRunEnd) {
+            set({ suppressRunEnd: false })
+            if (event.aborted) break
+          }
+          updateSlice(workspace, (s) => {
+            const now = Date.now()
+            const elapsedMs = s.runStartedAt ? now - s.runStartedAt : 0
+            const elapsed = elapsedMs / 1000
+            const tokensPerSec = elapsed > 0 ? Math.round(s.lastOutputTokens / elapsed) : 0
+            const turnTokens = Math.max(0, s.sessionTokens - s.runStartTokens)
+            const fileMap = new Map()
+            for (const item of s.messages.slice(s.runStartIndex)) {
+              if (item.kind !== 'tool' || !item.diff?.path) continue
+              const diff = item.diff
+              const prev = fileMap.get(diff.path) ?? {
+                path: diff.path,
+                additions: 0,
+                deletions: 0,
+                status: diff.status ?? 'modified',
+                patch: diff.patch
+              }
+              prev.additions += diff.additions
+              prev.deletions += diff.deletions
+              prev.patch = diff.patch
+              if (diff.status === 'added') prev.status = 'added'
+              fileMap.set(diff.path, prev)
+            }
+            const leftover = s.liveText.trim()
+              ? [
+                  {
+                    kind: 'assistant' as const,
+                    id: nextId('a'),
+                    text: s.liveText,
+                    thinking: s.liveThinking,
+                    at: Date.now()
+                  }
+                ]
+              : []
+            return {
+              streaming: false,
+              liveText: '',
+              liveThinking: '',
+              approvals: [],
+              tokensPerSec,
+              messages: [
+                ...s.messages,
+                ...leftover,
+                ...(turnTokens > 0 || elapsedMs > 0
+                  ? [
+                      {
+                        kind: 'turn' as const,
+                        id: nextId('turn'),
+                        tokens: turnTokens,
+                        durationMs: elapsedMs,
+                        at: now,
+                        entryId: event.entryId,
+                        files:
+                          event.files && event.files.length > 0
+                            ? event.files
+                            : fileMap.size > 0
+                              ? [...fileMap.values()]
+                              : undefined
+                      }
+                    ]
+                  : [])
+              ]
+            }
+          })
+          // 一轮结束后刷新会话列表，让新会话立刻出现在侧栏
+          window.pi.send(workspace, { type: 'list-sessions' })
+          break
+        case 'notice':
+          updateSlice(workspace, (s) => ({
+            messages: [
+              ...s.messages,
+              { kind: 'notice', id: nextId('n'), level: event.level, text: event.text, at: Date.now() }
+            ]
+          }))
+          break
+        case 'status': {
+          const patch: Partial<WsSlice> = {}
+          if (event.model) patch.currentModel = event.model
+          if (event.thinking) patch.thinking = event.thinking
+          if (event.usage) {
+            patch.usage = event.usage
+            updateSlice(workspace, (s) => ({
+              sessionTokens: s.sessionTokens + event.usage!.totalTokens,
+              inputTokens: s.inputTokens + event.usage!.input,
+              cacheReadTokens: s.cacheReadTokens + event.usage!.cacheRead,
+              outputTokens: s.outputTokens + event.usage!.output,
+              lastOutputTokens: event.usage!.output
+            }))
+          }
+          if (event.context) patch.context = event.context
+          patchSlice(workspace, patch)
+          break
+        }
+        case 'error':
+          set({
+            settingsBusy: false,
+            installingSource: null,
+            removingSource: null,
+            treeLoading: {},
+            filePreviewLoading: {}
+          })
+          updateSlice(workspace, (s) => ({
+            errorText: event.message,
+            streaming: false,
+            sessionLoading: false,
+            ...(s.sessionsLoading ? { sessionsLoading: false, sessionsError: event.message } : {}),
+            messages: [
+              ...s.messages,
+              { kind: 'notice', id: nextId('n'), level: 'error', text: event.message, at: Date.now() }
+            ]
+          }))
+          break
+        default:
+          break
+      }
+    },
+
+    async switchWorkspace(workspace) {
+      const current = get()
+      if (current.active === workspace) return
+      ensureSlice(workspace)
+      // 切换不改变项目顺序；只有新项目才追加到最近列表
+      const recent = current.recentWorkspaces.includes(workspace)
+        ? current.recentWorkspaces
+        : [workspace, ...current.recentWorkspaces].slice(0, 12)
+      await window.pi.updateSettings({ workspace, recentWorkspaces: recent })
+      set({ active: workspace, recentWorkspaces: recent })
+      const slice = get().slices[workspace]
+      if (!slice.booted) {
+        patchSlice(workspace, { sessionsLoading: true })
+        startWorkspace(workspace)
+      }
+      set({ editingMessage: null, composerDraft: '' })
+      if (get().filePanelOpen) {
+        set({
+          activeFile: null,
+          openFiles: [],
+          filePreviews: {},
+          filePreviewLoading: {},
+          treeEntries: {},
+          treeLoading: {},
+          treeError: null
+        })
+        get().loadTree('')
+      }
+    },
+
+    async closeWorkspace(workspace) {
+      await window.pi.closeWorkspace(workspace)
+      const state = get()
+      const recent = state.recentWorkspaces.filter((item) => item !== workspace)
+      const slices = { ...state.slices }
+      delete slices[workspace]
+      const wasActive = state.active === workspace
+      const next = recent[0] ?? null
+      set({ recentWorkspaces: recent, slices, active: wasActive ? null : state.active })
+      if (wasActive && next) await get().switchWorkspace(next)
+    },
+
+    async chooseWorkspace() {
+      const path = await window.pi.pickWorkspace()
+      if (!path) return
+      await get().switchWorkspace(path)
+    },
+
+    newSession() {
+      const workspace = get().active
+      if (!workspace) return
+      set({ editingMessage: null, composerDraft: '' })
+      const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+      patchSlice(workspace, {
+        session: null,
+        messages: [],
+        approvals: [],
+        liveText: '',
+        liveThinking: '',
+        streaming: false,
+        turns: 0,
+        steps: 0,
+        tokensPerSec: 0,
+        cacheReadTokens: 0,
+        inputTokens: 0,
+        lastOutputTokens: 0,
+        modeId: mode.id,
+        modeName: mode.name
+      })
+      window.pi.send(workspace, { type: 'new-session', cwd: workspace, tools: mode.tools, all: mode.all })
+    },
+
+    selectMode(mode) {
+      const workspace = get().active
+      set({ currentModeId: mode.id })
+      void window.pi.updateSettings({ defaultModeId: mode.id })
+      if (!workspace) return
+      patchSlice(workspace, { modeId: mode.id, modeName: mode.name })
+      window.pi.send(workspace, { type: 'set-active-tools', tools: mode.tools, all: mode.all })
+    },
+
+    openTools() {
+      set({ toolsOpen: true })
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'settings-snapshot' })
+    },
+
+    closeTools() {
+      set({ toolsOpen: false })
+    },
+
+    setActiveTools(tools) {
+      const workspace = get().active
+      if (!workspace) return
+      patchSlice(workspace, { activeTools: tools })
+      window.pi.send(workspace, { type: 'set-active-tools', tools })
+    },
+
+    saveMode(mode) {
+      const custom = get().modes.filter((item) => !PRESET_MODES.some((preset) => preset.id === item.id))
+      const exists = custom.some((item) => item.id === mode.id)
+      const nextCustom = exists ? custom.map((item) => (item.id === mode.id ? mode : item)) : [...custom, mode]
+      set({ modes: [...PRESET_MODES, ...nextCustom] })
+      void window.pi.updateSettings({ modes: nextCustom })
+    },
+
+    deleteMode(id) {
+      const custom = get()
+        .modes.filter((item) => !PRESET_MODES.some((preset) => preset.id === item.id))
+        .filter((item) => item.id !== id)
+      set({ modes: [...PRESET_MODES, ...custom] })
+      void window.pi.updateSettings({ modes: custom })
+    },
+
+    updateModel(input) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'update-model', ...input })
+    },
+
+    installSkill(source) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'install-skill', source })
+    },
+
+    openSession(file) {
+      const workspace = get().active
+      if (!workspace) return
+      if (get().slices[workspace]?.streaming) return
+      set({ editingMessage: null, composerDraft: '' })
+      patchSlice(workspace, {
+        approvals: [],
+        modeId: undefined,
+        modeName: undefined,
+        sessionLoading: true
+      })
+      window.pi.send(workspace, { type: 'open-session', file })
+    },
+
+    sendPrompt(text) {
+      const workspace = get().active
+      const trimmed = text.trim()
+      if (!workspace || !trimmed) return
+      const slice = get().slices[workspace]
+      if (!slice) return
+      const skillMatch = /^\/skill:([\w.-]+)\s*([\s\S]*)$/.exec(trimmed)
+      const editing = get().editingMessage
+      if (editing) {
+        const index = slice.messages.findIndex(
+          (message) => message.kind === 'user' && message.id === editing.id
+        )
+        const keep = index >= 0 ? slice.messages.slice(0, index) : slice.messages
+        updateSlice(workspace, () => ({
+          messages: [...keep, { kind: 'user' as const, id: nextId('u'), text: trimmed, at: Date.now() }],
+          errorText: null,
+          streaming: false,
+          liveText: '',
+          liveThinking: '',
+          approvals: []
+        }))
+        set({ editingMessage: null, composerDraft: '' })
+        window.pi.send(workspace, {
+          type: 'prompt',
+          text: skillMatch ? skillMatch[2] : trimmed,
+          ...(skillMatch ? { skill: skillMatch[1] } : {}),
+          ...(editing.entryId ? { editEntryId: editing.entryId } : { replaceLast: true })
+        })
+        return
+      }
+      updateSlice(workspace, (s) => ({
+        messages: [...s.messages, { kind: 'user', id: nextId('u'), text: trimmed, at: Date.now() }],
+        errorText: null
+      }))
+      window.pi.send(workspace, {
+        type: 'prompt',
+        text: skillMatch ? skillMatch[2] : trimmed,
+        ...(skillMatch ? { skill: skillMatch[1] } : {}),
+        ...(slice.streaming ? { behavior: 'steer' as const } : {})
+      })
+    },
+
+    listFiles(query) {
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'list-files', query })
+    },
+
+    listDir(path) {
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'list-dir', path })
+    },
+
+    toggleFilePanel() {
+      if (get().filePanelOpen) get().closeFilePanel()
+      else get().openFilePanel()
+    },
+
+    openFilePanel(path) {
+      const workspace = get().active
+      if (!workspace) return
+      if (!path) {
+        set({ filePanelOpen: true, activeFile: null })
+        if (get().treeEntries[''] === undefined) get().loadTree('')
+        else get().refreshTree()
+        return
+      }
+      const key = fileKey(workspace, path)
+      set((state) => ({
+        filePanelOpen: true,
+        activeFile: key,
+        openFiles: state.openFiles.includes(key) ? state.openFiles : [...state.openFiles, key],
+        filePreviewLoading: state.filePreviews[key]
+          ? state.filePreviewLoading
+          : { ...state.filePreviewLoading, [key]: true }
+      }))
+      if (!get().filePreviews[key]) {
+        window.pi.send(workspace, { type: 'read-file', path })
+      }
+    },
+
+    closeFilePanel() {
+      set({ filePanelOpen: false })
+    },
+
+    activateFile(path) {
+      set({ activeFile: path })
+    },
+
+    closeFile(path) {
+      const state = get()
+      const index = state.openFiles.indexOf(path)
+      const openFiles = state.openFiles.filter((item) => item !== path)
+      let activeFile = state.activeFile
+      if (activeFile === path) {
+        activeFile = openFiles[Math.min(index, openFiles.length - 1)] ?? null
+      }
+      const filePreviews = { ...state.filePreviews }
+      delete filePreviews[path]
+      const filePreviewLoading = { ...state.filePreviewLoading }
+      delete filePreviewLoading[path]
+      set({ openFiles, activeFile, filePreviews, filePreviewLoading })
+    },
+
+    reloadFile(path) {
+      const workspace = get().active
+      if (!workspace) return
+      set((state) => ({ filePreviewLoading: { ...state.filePreviewLoading, [path]: true } }))
+      window.pi.send(workspace, { type: 'read-file', path })
+    },
+
+    showTree() {
+      set({ activeFile: null })
+      if (get().treeEntries[''] === undefined) get().loadTree('')
+    },
+
+    setComposerDraft(text) {
+      set({ composerDraft: text })
+    },
+
+    referenceFiles(paths) {
+      if (paths.length === 0) return
+      const tokens = paths.map((path) => `@${path}`).join(' ')
+      const current = get().composerDraft.trim()
+      set({
+        composerDraft: current ? `${current} ${tokens}` : tokens,
+        composerFocusToken: get().composerFocusToken + 1
+      })
+    },
+
+    quoteText(text) {
+      const trimmed = String(text ?? '').trim()
+      if (!trimmed) return
+      const quoted = trimmed
+        .split(/\r?\n/)
+        .map((line) => `> ${line}`)
+        .join('\n')
+      const current = get().composerDraft.trim()
+      set({
+        composerDraft: current ? `${current}\n${quoted}\n` : `${quoted}\n`,
+        composerFocusToken: get().composerFocusToken + 1
+      })
+    },
+
+    editUserMessage(itemId) {
+      const workspace = get().active
+      if (!workspace) return
+      const slice = get().slices[workspace]
+      const item = slice?.messages.find((message) => message.kind === 'user' && message.id === itemId)
+      if (!item || item.kind !== 'user') return
+      if (slice.streaming) {
+        set({ suppressRunEnd: true })
+        get().abort()
+        patchSlice(workspace, {
+          streaming: false,
+          liveText: '',
+          liveThinking: '',
+          approvals: []
+        })
+      }
+      set({
+        editingMessage: { id: item.id, text: item.text, entryId: item.entryId },
+        composerDraft: item.text,
+        composerFocusToken: get().composerFocusToken + 1
+      })
+    },
+
+    cancelEdit() {
+      set({ editingMessage: null, composerDraft: '' })
+    },
+
+    loadTree(path) {
+      const workspace = get().active
+      if (!workspace) return
+      const target = path ?? ''
+      set((state) => ({
+        treeLoading: { ...state.treeLoading, [target]: true },
+        treeError: null
+      }))
+      window.pi.send(workspace, { type: 'list-tree', path: target })
+    },
+
+    refreshTree() {
+      const workspace = get().active
+      if (!workspace) return
+      const paths = Object.keys(get().treeEntries)
+      const targets = paths.length > 0 ? paths : ['']
+      set({
+        treeLoading: Object.fromEntries(targets.map((path) => [path, true])),
+        treeError: null
+      })
+      for (const path of targets) window.pi.send(workspace, { type: 'list-tree', path })
+    },
+
+    fetchContextDetails() {
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'context-details' })
+    },
+
+    requestSettings() {
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'settings-snapshot' })
+    },
+
+    retrySessions() {
+      const workspace = get().active
+      if (!workspace) return
+      set({ sessionsLoaded: false })
+      patchSlice(workspace, { sessionsLoading: true, sessionsError: null })
+      window.pi.send(workspace, { type: 'list-sessions' })
+    },
+
+    compactSession() {
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'compact' })
+    },
+
+    branchSession(entryId) {
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'branch-session', entryId })
+    },
+
+    abort() {
+      send({ type: 'abort' })
+    },
+
+    decide(requestId, decision, workspace) {
+      // 审批属于发起它的工作区，不能跟着“当前激活的工作区”走
+      const target = workspace ?? get().active
+      if (!target) return
+      window.pi.send(target, { type: 'approval', requestId, decision })
+      updateSlice(target, (s) => ({
+        approvals: s.approvals.filter((item) => item.requestId !== requestId)
+      }))
+    },
+
+    setModel(model) {
+      const workspace = get().active
+      if (!workspace) return
+      patchSlice(workspace, { currentModel: model })
+      window.pi.send(workspace, { type: 'set-model', provider: model.provider, modelId: model.id })
+      // 设置面板里的“当前会话/默认”标记要立刻跟上
+      set((state) => ({
+        settings: state.settings ? { ...state.settings, currentModel: model } : state.settings
+      }))
+    },
+
+    setThinking(level) {
+      const workspace = get().active
+      if (!workspace) return
+      patchSlice(workspace, { thinking: level })
+      window.pi.send(workspace, { type: 'set-thinking', level })
+    },
+
+    renameSession(name) {
+      const workspace = get().active
+      if (!workspace) return
+      const slice = get().slices[workspace]
+      if (!slice?.session) return
+      const trimmed = name.trim()
+      updateSlice(workspace, (s) => ({
+        session: s.session ? { ...s.session, name: trimmed || undefined } : null,
+        sessions: s.sessions.map((item) =>
+          item.file === s.session?.file ? { ...item, name: trimmed || undefined } : item
+        )
+      }))
+      window.pi.send(workspace, { type: 'set-session-name', name: trimmed })
+    },
+
+    renameSessionFile(file, name) {
+      const workspace = get().active
+      if (!workspace || !file) return
+      const trimmed = name.trim()
+      set((state) => {
+        const update = (item: SessionMeta): SessionMeta => ({ ...item, name: trimmed || undefined })
+        return {
+          allSessions: state.allSessions.map((item) => (item.file === file ? update(item) : item)),
+          slices: Object.fromEntries(
+            Object.entries(state.slices).map(([key, slice]) => [
+              key,
+              {
+                ...slice,
+                sessions: slice.sessions.map((item) => (item.file === file ? update(item) : item)),
+                session:
+                  slice.session?.file === file
+                    ? { ...slice.session, name: trimmed || undefined }
+                    : slice.session
+              }
+            ])
+          )
+        }
+      })
+      window.pi.send(workspace, { type: 'rename-session-file', file, name: trimmed })
+    },
+
+    branchSessionFromFile(file) {
+      const workspace = get().active
+      if (!workspace || !file) return
+      window.pi.send(workspace, { type: 'branch-session', file })
+    },
+
+    archiveSession(file) {
+      const workspace = get().active
+      if (!workspace || !file) return
+      const owner =
+        Object.entries(get().slices).find(([, slice]) => slice.session?.file === file)?.[0] ?? workspace
+      set((state) => ({
+        allSessions: state.allSessions.filter((item) => item.file !== file),
+        slices: Object.fromEntries(
+          Object.entries(state.slices).map(([key, slice]) => [
+            key,
+            slice.session?.file === file
+              ? {
+                  ...slice,
+                  sessions: slice.sessions.filter((item) => item.file !== file),
+                  session: null,
+                  messages: [],
+                  approvals: [],
+                  liveText: '',
+                  liveThinking: '',
+                  streaming: false,
+                  sessionLoading: true
+                }
+              : { ...slice, sessions: slice.sessions.filter((item) => item.file !== file) }
+          ])
+        )
+      }))
+      window.pi.send(owner, { type: 'archive-session', file })
+      const current = get().active
+      if (current) window.pi.send(current, { type: 'list-archived' })
+    },
+
+    deleteSessionFile(file) {
+      const workspace = get().active
+      if (!workspace || !file) return
+      const owner =
+        Object.entries(get().slices).find(([, slice]) => slice.session?.file === file)?.[0] ?? workspace
+      set((state) => ({
+        allSessions: state.allSessions.filter((item) => item.file !== file),
+        slices: Object.fromEntries(
+          Object.entries(state.slices).map(([key, slice]) => [
+            key,
+            slice.session?.file === file
+              ? {
+                  ...slice,
+                  sessions: slice.sessions.filter((item) => item.file !== file),
+                  session: null,
+                  messages: [],
+                  approvals: [],
+                  liveText: '',
+                  liveThinking: '',
+                  streaming: false,
+                  sessionLoading: true
+                }
+              : { ...slice, sessions: slice.sessions.filter((item) => item.file !== file) }
+          ])
+        )
+      }))
+      window.pi.send(owner, { type: 'delete-session', file })
+    },
+
+    requestArchived() {
+      const workspace = get().active
+      if (!workspace) return
+      set({ archivedLoading: true })
+      window.pi.send(workspace, { type: 'list-archived' })
+    },
+
+    restoreArchived(file) {
+      const workspace = get().active
+      if (!workspace || !file) return
+      set({ archivedLoading: true })
+      window.pi.send(workspace, { type: 'unarchive-session', file })
+    },
+
+    deleteArchived(file) {
+      const workspace = get().active
+      if (!workspace || !file) return
+      set({ archivedLoading: true })
+      window.pi.send(workspace, { type: 'delete-archived', file })
+    },
+
+    deleteArchivedBatch(files) {
+      const workspace = get().active
+      if (!workspace || files.length === 0) return
+      set({ archivedLoading: true })
+      window.pi.send(workspace, { type: 'delete-archived-batch', files })
+    },
+
+    setTheme(theme) {
+      applyTheme(theme)
+      set({ theme })
+      void window.pi.updateSettings({ theme })
+    },
+
+    setLocale(locale) {
+      set({ locale })
+      void window.pi.updateSettings({ locale })
+    },
+
+    setDefaultModel(model) {
+      const workspace = get().active
+      if (!workspace) return
+      const defaultModel = { provider: model.provider, modelId: model.id }
+      window.pi.send(workspace, { type: 'set-default-model', provider: model.provider, modelId: model.id })
+      patchSlice(workspace, { currentModel: model })
+      set((state) => ({
+        settings: state.settings
+          ? { ...state.settings, defaultModel, currentModel: model }
+          : state.settings
+      }))
+    },
+
+    setSubagentSettings(patch) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'set-subagent-settings', ...patch })
+    },
+
+    setSubagentEnabled(path, enabled) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'set-subagent-enabled', path, enabled })
+    },
+
+    openSettings() {
+      set({ settingsOpen: true, settingsLoading: true, settingsError: null, archivedLoading: true })
+      const workspace = get().active
+      if (workspace) {
+        window.pi.send(workspace, { type: 'settings-snapshot' })
+        window.pi.send(workspace, { type: 'list-archived' })
+      } else {
+        set({ settingsLoading: false, archivedLoading: false })
+      }
+    },
+
+    closeSettings() {
+      set({ settingsOpen: false })
+    },
+
+    refreshSettings() {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsLoading: true })
+      window.pi.send(workspace, { type: 'settings-snapshot' })
+    },
+
+    setMcpEnabled(name, enabled, scope) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsLoading: true })
+      window.pi.send(workspace, { type: 'set-mcp-enabled', name, enabled, scope })
+    },
+
+    setModelEnabled(provider, modelId, enabled) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'set-model-enabled', provider, modelId, enabled })
+    },
+
+    setSkillManual(path, manual) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'set-skill-manual', path, manual })
+    },
+
+    addModel(input) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'add-model', ...input })
+    },
+
+    addSkill(input) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'add-skill', ...input })
+    },
+
+    addSubagent(input) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'add-subagent', ...input })
+    },
+
+    installPackage(source) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true, installingSource: source, settingsError: null })
+      window.pi.send(workspace, { type: 'install-package', source })
+    },
+
+    removePackage(source) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true, removingSource: source, settingsError: null })
+      window.pi.send(workspace, { type: 'remove-package', source })
+    },
+
+    addMcpServer(payload) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'add-mcp-server', ...payload })
+    },
+
+    removeMcpServer(name, scope) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'remove-mcp-server', name, scope })
+    },
+
+    reloadSession() {
+      const workspace = get().active
+      if (workspace) window.pi.send(workspace, { type: 'reload-session' })
+    }
+  }
+})
+
+/** 订阅当前工作区的数据切片；组件不关心底层按工作区的存储结构 */
+export function useWorkspace(): WsSlice {
+  return useAppStore((state) => (state.active ? state.slices[state.active] ?? EMPTY_SLICE : EMPTY_SLICE))
+}
+
+export const workspaceName = (workspace: string | null): string => basename(workspace)

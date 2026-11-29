@@ -1,0 +1,276 @@
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useAppStore } from '../store/app-store'
+import type { AssistantItem, NoticeItem, TurnItem, UiItem, UserItem } from '../../../shared/protocol'
+import { Icon } from './Icon'
+import { Markdown } from './Markdown'
+import { DiffView } from './DiffView'
+import { ToolCard } from './ToolCard'
+
+function UserMessage({ item }: { item: UserItem }): ReactElement {
+  const editUserMessage = useAppStore((state) => state.editUserMessage)
+  const [copied, setCopied] = useState(false)
+
+  const copy = (): void => {
+    void navigator.clipboard
+      ?.writeText(item.text)
+      .then(() => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1200)
+      })
+      .catch(() => undefined)
+  }
+
+  return (
+    <div className="msg user">
+      <div className="user-bubble">{item.text}</div>
+      <div className="user-actions">
+        <button type="button" title="复制" onClick={copy}>
+          <Icon name={copied ? 'check' : 'copy'} size={12} />
+          {copied ? '已复制' : '复制'}
+        </button>
+        <button type="button" title="编辑" onClick={() => editUserMessage(item.id)}>
+          <Icon name="pencil" size={12} />
+          编辑
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ThinkingBlock({ text }: { text: string }): ReactElement {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={`thinking ${open ? 'is-open' : ''}`}>
+      <button className="thinking-row" type="button" onClick={() => setOpen(!open)}>
+        <Icon name="sparkle" size={14} />
+        <span>思考过程</span>
+        <span className="thinking-dot" />
+        <span className="thinking-hint">{open ? '' : `${text.trim().length} 字`}</span>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+      </button>
+      {open ? <div className="thinking-body">{text}</div> : null}
+    </div>
+  )
+}
+
+function AssistantMessage({ item, streaming }: { item: AssistantItem; streaming?: boolean }): ReactElement {
+  return (
+    <div className="msg assistant">
+      <div className="assistant-body">
+        {item.thinking.trim() ? <ThinkingBlock text={item.thinking} /> : null}
+        {item.text.trim() ? <Markdown text={item.text} /> : null}
+        {streaming ? <span className="caret" /> : null}
+      </div>
+    </div>
+  )
+}
+
+function TurnFiles({ item }: { item: TurnItem }): ReactElement | null {
+  const workspace = useAppStore((state) => state.active)
+  const openFilePanel = useAppStore((state) => state.openFilePanel)
+  const referenceFiles = useAppStore((state) => state.referenceFiles)
+  const [openPath, setOpenPath] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: Event): void => {
+      if (menuRef.current?.contains(event.target as Node)) return
+      setMenu(null)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenu(null)
+    }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [menu])
+
+  if (!item.files || item.files.length === 0) return null
+
+  const relative = (path: string): string => {
+    if (workspace && path.startsWith(workspace)) return path.slice(workspace.length).replace(/^[/\\]/, '')
+    const parts = path.split(/[/\\]/)
+    return parts.slice(-2).join('/')
+  }
+
+  const absolute = (path: string): string => {
+    if (path.startsWith('/')) return path
+    return workspace ? `${workspace.replace(/\/$/, '')}/${path}` : path
+  }
+
+  return (
+    <div className="turn-files">
+      <div className="turn-files-head">
+        <span>{`变更文件 · ${item.files.length}`}</span>
+      </div>
+      {item.files.map((file) => (
+        <div className="turn-file" key={file.path}>
+          <div
+            className="turn-file-row"
+            role="button"
+            tabIndex={0}
+            onClick={() => openFilePanel(file.path)}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              setMenu({ x: event.clientX, y: event.clientY, path: file.path })
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                openFilePanel(file.path)
+              }
+            }}
+          >
+            <Icon name="file" size={12} />
+            <span className="turn-file-path mono">{relative(file.path)}</span>
+            <span className={`tag ${file.status === 'added' ? 'is-accent' : ''}`}>
+              {file.status === 'added' ? '新增' : '修改'}
+            </span>
+            <span className="diff-add">+{file.additions}</span>
+            <span className="diff-del">−{file.deletions}</span>
+            <button
+              className="turn-file-toggle"
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                setOpenPath(openPath === file.path ? null : file.path)
+              }}
+            >
+              {openPath === file.path ? '收起' : 'Diff'}
+            </button>
+          </div>
+          {openPath === file.path && file.patch ? (
+            <DiffView
+              diff={{
+                path: file.path,
+                patch: file.patch,
+                additions: file.additions,
+                deletions: file.deletions
+              }}
+              cwd={workspace}
+            />
+          ) : null}
+        </div>
+      ))}
+
+      {menu ? (
+        <div
+          ref={menuRef}
+          className="session-menu turn-file-menu"
+          style={{
+            left: Math.max(8, Math.min(menu.x, window.innerWidth - 200)),
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 164))
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              referenceFiles([relative(menu.path)])
+              setMenu(null)
+            }}
+          >
+            <Icon name="file" size={13} />
+            引用到对话
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              openFilePanel(menu.path)
+              setMenu(null)
+            }}
+          >
+            <Icon name="panel" size={13} />
+            在文件面板打开
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void window.pi.showInFolder(absolute(menu.path))
+              setMenu(null)
+            }}
+          >
+            <Icon name="folder" size={13} />
+            在 Finder 中显示
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpenPath(openPath === menu.path ? null : menu.path)
+              setMenu(null)
+            }}
+          >
+            <Icon name="file" size={13} />
+            {openPath === menu.path ? '收起 Diff' : '展开 Diff'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function TurnSummary({ item }: { item: TurnItem }): ReactElement {
+  const tokens =
+    item.tokens >= 1000 ? `${(item.tokens / 1000).toFixed(1)}k` : String(item.tokens)
+  const seconds = item.durationMs > 0 ? `${(item.durationMs / 1000).toFixed(1)}s` : '—'
+  const time = new Date(item.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  const branchSession = useAppStore((state) => state.branchSession)
+  return (
+    <div className="turn-summary">
+      <Icon name="clock" size={12} />
+      <span>{tokens} tokens</span>
+      <span className="turn-dot" />
+      <span>{seconds}</span>
+      <span className="turn-dot" />
+      <span>{time}</span>
+      <button
+        className="turn-branch"
+        type="button"
+        title="从这一轮创建分支"
+        onClick={() => branchSession(item.entryId)}
+      >
+        <Icon name="git-branch" size={12} />
+        分支
+      </button>
+      <TurnFiles item={item} />
+    </div>
+  )
+}
+
+function Notice({ item }: { item: NoticeItem }): ReactElement {
+  const icon = item.level === 'error' ? 'alert' : item.level === 'warn' ? 'alert' : 'sparkle'
+  return (
+    <div className={`notice is-${item.level}`}>
+      <Icon name={icon} size={13} />
+      <span>{item.text}</span>
+    </div>
+  )
+}
+
+export function MessageView({ item }: { item: UiItem }): ReactElement {
+  switch (item.kind) {
+    case 'user':
+      return <UserMessage item={item} />
+    case 'assistant':
+      return <AssistantMessage item={item} />
+    case 'tool':
+      return (
+        <div className="msg tool-msg">
+          <ToolCard item={item} />
+        </div>
+      )
+    case 'turn':
+      return <TurnSummary item={item} />
+    case 'notice':
+      return <Notice item={item} />
+    default:
+      return <></>
+  }
+}

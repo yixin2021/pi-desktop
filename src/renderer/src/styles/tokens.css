@@ -1,0 +1,124 @@
+/*
+ * 设计令牌：浅色与深色两套映射，组件统一通过语义变量取色。
+ * 新增颜色时同时补齐 dark 主题，避免出现未定义变量。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 字体 */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, Menlo, 'PingFang SC',
+    'Microsoft YaHei', monospace;
+
+  /* 背景 */
+  --bg-base: #ffffff;
+  --bg-layer-1: #ffffff;
+  --bg-overlay: #e9ecf2;
+  --sidebar-fill: #f9fafb;
+  --input-major: #ffffff;
+  --bubble: #edf3fe;
+  --chip: #f5f6f7;
+  --code-bg: #f9fafb;
+  --code-banner: #f9fafb;
+  --inline-code-bg: #fafafa;
+  --hover: rgba(38, 49, 72, 0.06);
+  --active: rgba(38, 49, 72, 0.10);
+  --hover-solid: #f1f3f5;
+
+  /* 边框 */
+  --border-1: rgba(0, 0, 0, 0.04);
+  --border-2: rgba(0, 0, 0, 0.10);
+  --border-3: rgba(0, 0, 0, 0.12);
+  --border-4: rgba(0, 0, 0, 0.16);
+
+  /* 文字 */
+  --label-1: #0f1115;
+  --label-2: #61666b;
+  --label-3: #81858c;
+  --label-4: #adb2b8;
+  --label-invert: #ffffff;
+
+  /* 品牌与状态 */
+  --accent: #4176e6;
+  --accent-hover: #7aaaff;
+  --accent-soft: #e4edfd;
+  --ink-button: #0f1115;
+  --ink-button-hover: #43454a;
+  --success: #22c55e;
+  --warn: #f59e0b;
+  --warn-text: #a15c07;
+  --warn-bg: #fef5e7;
+  --danger: #ec1313;
+  --danger-soft: #fef2f2;
+
+  /* diff */
+  --diff-add-bg: #e6f4e7;
+  --diff-add-gutter: #edf7ed;
+  --diff-add-marker: #01a241;
+  --diff-del-bg: #fce6e2;
+  --diff-del-gutter: #fcece9;
+  --diff-del-marker: #ba2723;
+
+  /* 形状与阴影 */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-panel: 28px;
+  --shadow-soft: 0 0 0 0.5px var(--border-2), 0 4px 16px rgba(0, 0, 0, 0.03),
+    0 0 24px rgba(0, 0, 0, 0.03);
+  --shadow-pop: 0 0 0 0.5px var(--border-2), 0 8px 28px rgba(0, 0, 0, 0.12);
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-base: #151517;
+  --bg-layer-1: #232324;
+  --bg-overlay: #2c2c2e;
+  --sidebar-fill: #1b1b1c;
+  --input-major: #2c2c2e;
+  --bubble: #2c2c2e;
+  --chip: #353638;
+  --code-bg: #1b1b1c;
+  --code-banner: #2c2c2e;
+  --inline-code-bg: #292929;
+  --hover: rgba(255, 255, 255, 0.08);
+  --active: rgba(255, 255, 255, 0.14);
+  --hover-solid: #353638;
+
+  --border-1: rgba(255, 255, 255, 0.06);
+  --border-2: rgba(255, 255, 255, 0.12);
+  --border-3: rgba(255, 255, 255, 0.16);
+  --border-4: rgba(255, 255, 255, 0.20);
+
+  --label-1: #f9fafb;
+  --label-2: #cfd3d6;
+  --label-3: #adb2b8;
+  --label-4: #81858c;
+  --label-invert: #0f1115;
+
+  --accent: #7aaaff;
+  --accent-hover: #4176e6;
+  --accent-soft: #34415b;
+  --ink-button: #f9fafb;
+  --ink-button-hover: #ebeef2;
+  --warn-text: #f7ad31;
+  --warn-bg: #27241f;
+  --danger-soft: #3c1f1b;
+
+  --diff-add-bg: #1f3124;
+  --diff-add-gutter: #132016;
+  --diff-add-marker: #41c977;
+  --diff-del-bg: #3c1f1b;
+  --diff-del-gutter: #28130e;
+  --diff-del-marker: #fa423e;
+
+  --shadow-soft: 0 0 0 0.5px var(--border-3), 0 4px 16px rgba(0, 0, 0, 0.24),
+    0 0 24px rgba(0, 0, 0, 0.18);
+  --shadow-pop: 0 0 0 0.5px var(--border-3), 0 10px 32px rgba(0, 0, 0, 0.45);
+}

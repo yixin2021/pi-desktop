@@ -1,0 +1,2874 @@
+/**
+ * Agent host —— 独立 Node 进程，唯一直接依赖 pi SDK 的地方。
+ *
+ * 由 Electron 主进程用 child_process.fork 启动，execPath 指向 Electron 自身并
+ * 设置 ELECTRON_RUN_AS_NODE=1，因此运行时是 Electron 内置的 Node（>= 22.19），
+ * 不需要用户另装 Node。
+ *
+ * 与主进程之间走 child_process IPC（JSON 消息），不使用 stdout 分帧，
+ * 避免 pi 扩展写 stdout 破坏协议。
+ */
+import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+
+process.env.PI_OFFLINE = process.env.PI_OFFLINE ?? '1'
+
+const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000
+const MOCK = process.env.PI_DESKTOP_MOCK === '1'
+
+/** 只读或纯本地查询类工具，免审批 */
+const AUTO_ALLOW = new Set([
+  'read',
+  'read_symbol',
+  'read_enclosing',
+  'ls',
+  'grep',
+  'find',
+  'symbol_search',
+  'ast_grep_search',
+  'ast_grep_outline',
+  'lsp_navigation',
+  'memory_read',
+  'memory_search',
+  'memory_status',
+  'memory_forget',
+  'lens_diagnostics',
+  'project_report',
+  'module_report',
+  'effective_config',
+  'web_search',
+  'fetch_content',
+  'get_search_content',
+  'source_check'
+])
+
+const send = (event) => {
+  if (process.connected) process.send(event)
+}
+
+/** 硬拦截：命中即拒绝，不给审批机会 */
+const BLOCKED_COMMAND_PATTERNS = [
+  [/\brm\s+(-[^\s]+\s+)*-?[a-zA-Z]*[rf][a-zA-Z]*\s+\/(?:\s|$)/, '递归删除根目录'],
+  [/\brm\s+(-[^\s]+\s+)*\/(?:\s|$)/, '删除根目录'],
+  [/\bmkfs(\.[a-z0-9]+)?\b/, '格式化磁盘'],
+  [/\bdd\b[^\n]*\bof=\/dev\//, '向块设备写入'],
+  [/\bsudo\b/, '提权命令'],
+  [/\b(shutdown|reboot|halt)\b/, '关机/重启'],
+  [/:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, 'fork bomb'],
+  [/\bchmod\s+-R\s+777\s+\/(?:\s|$)/, '放宽根目录权限']
+]
+
+/** 会改文件的工具，写入路径必须落在工作区内 */
+const MUTATING_TOOLS = new Set(['write', 'edit', 'ast_grep_replace'])
+
+function insideWorkspace(target) {
+  if (!cwd || !target) return true
+  const absolute = isAbsolute(target) ? target : resolve(cwd, target)
+  const root = resolve(cwd)
+  return absolute === root || absolute.startsWith(root.endsWith(sep) ? root : root + sep)
+}
+
+// ---------------------------------------------------------------- diff 支持
+
+const MAX_PATCH_CHARS = 24_000
+const MAX_SNAPSHOT_BYTES = 2_000_000
+/** toolCallId -> { path, before: string|null }，用于给 write 这类没有 diff details 的工具算变更 */
+const fileSnapshots = new Map()
+
+function targetPathOf(args) {
+  const raw = args?.path ?? args?.file_path ?? args?.filePath
+  if (typeof raw !== 'string') return null
+  return isAbsolute(raw) ? raw : resolve(cwd ?? '.', raw)
+}
+
+function countPatch(patch) {
+  let additions = 0
+  let deletions = 0
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('+++') || line.startsWith('---')) continue
+    if (line.startsWith('+')) additions += 1
+    else if (line.startsWith('-')) deletions += 1
+  }
+  return { additions, deletions }
+}
+
+function makeToolDiff(path, patch) {
+  if (!patch) return undefined
+  const truncated = patch.length > MAX_PATCH_CHARS
+  const body = truncated ? patch.slice(0, MAX_PATCH_CHARS) : patch
+  const { additions, deletions } = countPatch(body)
+  const added = /^--- \/dev\/null$/m.test(body)
+  return {
+    path: path ?? null,
+    patch: body,
+    additions,
+    deletions,
+    status: added ? 'added' : 'modified',
+    truncated
+  }
+}
+
+async function captureBeforeWrite(toolCall, args) {
+  const name = String(toolCall?.name ?? '')
+  if (!MUTATING_TOOLS.has(name)) return
+  const target = targetPathOf(args)
+  if (!target) return
+  try {
+    const info = await stat(target)
+    if (!info.isFile() || info.size > MAX_SNAPSHOT_BYTES) return
+    fileSnapshots.set(toolCall.id, { path: target, before: await readFile(target, 'utf8') })
+  } catch {
+    // 文件不存在：记下来，执行后按“新增文件”出 diff
+    fileSnapshots.set(toolCall.id, { path: target, before: null })
+  }
+}
+
+async function diffForToolEnd(event) {
+  const snapshot = fileSnapshots.get(event.toolCallId)
+  const details = event.result?.details
+  try {
+    if (details && typeof details.patch === 'string' && details.patch) {
+      return makeToolDiff(snapshot?.path ?? null, details.patch)
+    }
+    if (!snapshot) return undefined
+    const after = await readFile(snapshot.path, 'utf8')
+    if (snapshot.before === after) return undefined
+    if (snapshot.before === null) {
+      const lines = after.split('\n')
+      if (lines[lines.length - 1] === '') lines.pop()
+      const patch =
+        `--- /dev/null\n+++ ${snapshot.path}\n@@ -0,0 +1,${lines.length} @@\n` +
+        lines.map((line) => `+${line}`).join('\n')
+      return makeToolDiff(snapshot.path, patch)
+    }
+    const { generateUnifiedPatch } = await ensureSdk()
+    return makeToolDiff(snapshot.path, generateUnifiedPatch(snapshot.path, snapshot.before, after))
+  } catch (error) {
+    log('diff failed', String(error))
+    return undefined
+  } finally {
+    fileSnapshots.delete(event.toolCallId)
+  }
+}
+
+/** 返回拦截原因；null 表示放行到审批环节 */
+function guardToolCall(toolName, args) {
+  const name = String(toolName ?? '')
+  if (name === 'bash') {
+    const command = typeof args?.command === 'string' ? args.command : ''
+    for (const [pattern, label] of BLOCKED_COMMAND_PATTERNS) {
+      if (pattern.test(command)) return `已被安全策略硬拦截：${label}`
+    }
+    return null
+  }
+  if (MUTATING_TOOLS.has(name)) {
+    const target = args?.path ?? args?.file_path ?? args?.filePath
+    if (typeof target === 'string' && !insideWorkspace(target)) {
+      return `写入路径不在当前工作区内：${target}`
+    }
+  }
+  return null
+}
+
+const execFileAsync = promisify(execFile)
+
+const log = (...args) => {  const line = args
+    .map((a) => (typeof a === 'string' ? a : (() => {
+      try {
+        return JSON.stringify(a)
+      } catch {
+        return String(a)
+      }
+    })()))
+    .join(' ')
+  process.stderr.write(`[agent-host] ${line}\n`)
+}
+
+const now = () => Date.now()
+
+let sdk = null
+let runtime = null
+let session = null
+let cwd = null
+let models = []
+let thinking = 'high'
+let selectedModel = null
+let preferredDefaultModel = null
+let mode = MOCK ? 'mock' : 'pi'
+const pendingApprovals = new Map()
+const alwaysAllow = new Set()
+let runTurnFiles = new Map()
+const pendingDiffTasks = new Set()
+let sessionCounter = 0
+
+// ---------------------------------------------------------------- 工具函数
+
+function toModelInfo(model) {
+  if (!model) return undefined
+  return {
+    provider: model.provider,
+    id: model.id,
+    name: model.name ?? model.id,
+    reasoning: !!model.reasoning,
+    contextWindow: model.contextWindow ?? 0,
+    maxTokens: model.maxTokens ?? 0
+  }
+}
+
+function textOfContent(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .filter((part) => part && part.type === 'text')
+    .map((part) => part.text)
+    .join('')
+}
+
+function assistantBlocks(message) {
+  let text = ''
+  let thinkingText = ''
+  for (const part of message?.content ?? []) {
+    if (part.type === 'text') text += part.text
+    else if (part.type === 'thinking') thinkingText += part.thinking
+  }
+  return { text, thinking: thinkingText }
+}
+
+function toolCallsOf(message) {
+  return (message?.content ?? []).filter((part) => part?.type === 'toolCall')
+}
+
+function usageOf(message) {
+  const usage = message?.usage
+  if (!usage) return undefined
+  return {
+    input: usage.input ?? 0,
+    output: usage.output ?? 0,
+    cacheRead: usage.cacheRead ?? 0,
+    cacheWrite: usage.cacheWrite ?? 0,
+    totalTokens: usage.totalTokens ?? 0,
+    cost: usage.cost?.total ?? 0
+  }
+}
+
+function contextInfo() {
+  try {
+    const usage = session?.getContextUsage?.()
+    if (!usage) return undefined
+    return {
+      tokens: usage.tokens ?? null,
+      contextWindow: usage.contextWindow ?? null,
+      percent: usage.percent ?? null
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function sessionMeta() {
+  if (!session) return null
+  return {
+    file: session.sessionFile ?? null,
+    id: session.sessionId,
+    cwd: cwd ?? '',
+    name: session.sessionName ?? undefined
+  }
+}
+
+/** 把 SDK 的历史消息投影成 UI 可直接渲染的条目序列 */
+function sessionTurnMetaPath(sessionFile) {
+  const agentDir = sdk?.getAgentDir?.()
+  if (!agentDir || !sessionFile) return null
+  return join(agentDir, 'desktop-session-meta', `${basename(sessionFile, '.jsonl')}.json`)
+}
+
+function readSessionTurnFiles(sessionFile) {
+  const file = sessionTurnMetaPath(sessionFile)
+  if (!file) return {}
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' && parsed.turns && typeof parsed.turns === 'object'
+      ? parsed.turns
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function removeSessionTurnFiles(sessionFile) {
+  const file = sessionTurnMetaPath(sessionFile)
+  if (!file) return
+  try {
+    rmSync(file, { force: true })
+  } catch {
+    // ignore
+  }
+}
+
+function copySessionTurnFiles(source, target) {
+  const from = sessionTurnMetaPath(source)
+  const to = sessionTurnMetaPath(target)
+  if (!from || !to || !existsSync(from)) return
+  try {
+    mkdirSync(dirname(to), { recursive: true })
+    writeFileSync(to, readFileSync(from, 'utf8'), 'utf8')
+  } catch (error) {
+    log('copy turn files failed', String(error))
+  }
+}
+
+function persistSessionTurnFiles(sessionFile, turnIndex, files) {
+  const file = sessionTurnMetaPath(sessionFile)
+  if (!file) return
+  try {
+    const turns = readSessionTurnFiles(sessionFile)
+    turns[String(turnIndex)] = files
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, `${JSON.stringify({ version: 1, turns }, null, 2)}\n`, 'utf8')
+  } catch (error) {
+    log('persist turn files failed', String(error))
+  }
+}
+
+function buildTranscript(agentSession) {
+  const items = []
+  const toolItems = new Map()
+  let counter = 0
+  let pendingTurn = null
+  let lastEntryId = null
+  let turnFiles = new Map()
+  let transcriptTurnIndex = -1
+  const persistedTurns = readSessionTurnFiles(agentSession?.sessionFile)
+  const nextId = () => `h${++counter}`
+  const mergeTurnFile = (diff) => {
+    if (!diff || !diff.path) return
+    const prev = turnFiles.get(diff.path) ?? {
+      path: diff.path,
+      additions: 0,
+      deletions: 0,
+      status: diff.status ?? 'modified',
+      patch: diff.patch
+    }
+    prev.additions += diff.additions
+    prev.deletions += diff.deletions
+    prev.patch = diff.patch
+    if (diff.status === 'added') prev.status = 'added'
+    turnFiles.set(diff.path, prev)
+  }
+  const entryIds = new Map()
+  for (const entry of agentSession?.sessionManager?.getEntries?.() ?? []) {
+    if (entry.type === 'message' && entry.message?.timestamp) entryIds.set(entry.message.timestamp, entry.id)
+  }
+  const flushTurn = () => {
+    if (pendingTurn) {
+      if (!pendingTurn.entryId) pendingTurn.entryId = lastEntryId ?? undefined
+      if (turnFiles.size > 0) pendingTurn.files = [...turnFiles.values()]
+      const persisted = persistedTurns[String(transcriptTurnIndex)]
+      if (Array.isArray(persisted) && persisted.length > 0) pendingTurn.files = persisted
+      items.push(pendingTurn)
+      pendingTurn = null
+      turnFiles = new Map()
+    }
+  }
+
+  for (const message of agentSession?.messages ?? []) {
+    const at = message.timestamp ?? now()
+    if (entryIds.has(message.timestamp)) lastEntryId = entryIds.get(message.timestamp)
+    if (message.role === 'user') {
+      flushTurn()
+      transcriptTurnIndex += 1
+      items.push({
+        kind: 'user',
+        id: nextId(),
+        text: textOfContent(message.content),
+        at,
+        ...(entryIds.has(message.timestamp) ? { entryId: entryIds.get(message.timestamp) } : {})
+      })
+      continue
+    }
+    if (message.role === 'assistant') {
+      const blocks = assistantBlocks(message)
+      if (blocks.text || blocks.thinking) {
+        items.push({ kind: 'assistant', id: nextId(), text: blocks.text, thinking: blocks.thinking, at })
+      }
+      for (const call of toolCallsOf(message)) {
+        const item = {
+          kind: 'tool',
+          id: nextId(),
+          toolCallId: call.id,
+          toolName: call.name,
+          args: call.arguments,
+          status: 'running',
+          startedAt: at
+        }
+        toolItems.set(call.id, item)
+        items.push(item)
+      }
+      if (message.usage?.totalTokens) {
+        const turn = pendingTurn ?? {
+          kind: 'turn',
+          id: nextId(),
+          tokens: 0,
+          durationMs: 0,
+          at
+        }
+        turn.tokens += message.usage.totalTokens
+        turn.durationMs += message.durationMs ?? 0
+        turn.at = at
+        pendingTurn = turn
+      }
+      continue
+    }
+    if (message.role === 'toolResult') {
+      const output = textOfContent(message.content)
+      const existing = toolItems.get(message.toolCallId)
+      if (existing) {
+        existing.output = output
+        existing.isError = !!message.isError
+        existing.status = 'done'
+        existing.durationMs = message.durationMs
+        const patch = message.details?.patch
+        if (typeof patch === 'string' && patch) {
+          existing.diff = makeToolDiff(targetPathOf(existing.args), patch)
+          mergeTurnFile(existing.diff)
+        }
+      } else {
+        items.push({
+          kind: 'tool',
+          id: nextId(),
+          toolCallId: message.toolCallId,
+          toolName: message.toolName ?? 'tool',
+          args: undefined,
+          output,
+          isError: !!message.isError,
+          status: 'done',
+          durationMs: message.durationMs,
+          startedAt: at
+        })
+      }
+    }
+  }
+
+  flushTurn()
+
+  // 进程被杀时可能留下没有结果的工具调用，标注为中断而不是永久转圈
+  for (const item of toolItems.values()) {
+    if (item.status === 'running') {
+      item.status = 'done'
+      item.isError = true
+      item.output = item.output || '（这次工具调用没有完成：进程在等待结果时中断）'
+    }
+  }
+
+  return items
+}
+
+// ---------------------------------------------------------------- 审批
+
+function needsApproval(toolName) {
+  if (alwaysAllow.has(toolName)) return false
+  return !AUTO_ALLOW.has(toolName)
+}
+
+async function requestApproval(toolCall, args, signal) {
+  const requestId = randomUUID()
+  send({
+    type: 'approval-required',
+    requestId,
+    toolCallId: toolCall.id,
+    toolName: toolCall.name,
+    args
+  })
+
+  const decision = await new Promise((resolve) => {
+    const finish = (value) => {
+      clearTimeout(timer)
+      pendingApprovals.delete(requestId)
+      resolve(value)
+    }
+    const timer = setTimeout(() => finish('deny'), APPROVAL_TIMEOUT_MS)
+    pendingApprovals.set(requestId, finish)
+
+    if (signal) {
+      if (signal.aborted) finish('deny')
+      else signal.addEventListener('abort', () => finish('deny'), { once: true })
+    }
+  })
+
+  if (decision === 'deny') {
+    send({ type: 'approval-resolved', requestId, decision: 'deny' })
+    fileSnapshots.delete(toolCall.id)
+    return { block: true, reason: '用户拒绝了这次工具调用' }
+  }
+  if (decision === 'always') {
+    alwaysAllow.add(toolCall.name)
+    send({ type: 'approval-resolved', requestId, decision: 'always' })
+    return undefined
+  }
+  send({ type: 'approval-resolved', requestId, decision: 'once' })
+  return undefined
+}
+
+function denyAllPending(reason) {
+  for (const [requestId, finish] of pendingApprovals) {
+    finish('deny')
+    send({ type: 'approval-resolved', requestId, decision: 'deny' })
+    log('pending approval denied:', reason)
+  }
+  pendingApprovals.clear()
+}
+
+// ---------------------------------------------------------------- 设置快照
+
+function patternMatches(pattern, model) {
+  const escaped = String(pattern)
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+  const regex = new RegExp(`^${escaped}$`, 'i')
+  return [model.id, `${model.provider}/${model.id}`, model.name ?? ''].some((candidate) =>
+    regex.test(candidate)
+  )
+}
+
+function enabledPatterns() {
+  try {
+    return session?.settingsManager?.getEnabledModels()
+  } catch {
+    return undefined
+  }
+}
+
+function isModelEnabled(model, patterns) {
+  if (!patterns || patterns.length === 0) return true
+  return patterns.some((pattern) => patternMatches(pattern, model))
+}
+
+/** 模型选择器只展示启用的模型；设置面板里仍能看到全部 */
+function visibleModels() {
+  const patterns = enabledPatterns()
+  return models.filter((model) => isModelEnabled(model, patterns))
+}
+
+function expandEnabledModels(patterns) {
+  return models
+    .filter((model) => isModelEnabled(model, patterns))
+    .map((model) => `${model.provider}/${model.id}`)
+}
+
+async function setModelEnabled(provider, modelId, enabled) {
+  const settingsManager = session?.settingsManager
+  if (!settingsManager) throw new Error('没有活动会话')
+  const current = settingsManager.getEnabledModels()
+  const key = `${provider}/${modelId}`
+  const simple = Array.isArray(current) && current.every((pattern) => !String(pattern).includes('*'))
+  let next
+  if (simple) {
+    const list = new Set(current)
+    if (enabled) list.add(key)
+    else list.delete(key)
+    next = list.size >= models.length ? undefined : [...list]
+  } else {
+    const list = new Set(expandEnabledModels(current))
+    if (enabled) list.add(key)
+    else list.delete(key)
+    if (list.size === 0) throw new Error('至少保留一个可用模型')
+    next = list.size >= models.length ? undefined : [...list]
+  }
+  if (next && next.length === 0) throw new Error('至少保留一个可用模型')
+  settingsManager.setEnabledModels(next)
+  await settingsManager.flush()
+  return next
+}
+
+async function setDefaultModel(provider, modelId) {
+  const settingsManager = session?.settingsManager
+  if (!settingsManager) throw new Error('没有活动会话')
+  settingsManager.setDefaultModelAndProvider(provider, modelId)
+  await settingsManager.flush()
+  preferredDefaultModel = { provider, modelId }
+  const model = runtime?.getModel(provider, modelId)
+  if (model && session) await session.setModel(model)
+  selectedModel = toModelInfo(session?.model) ?? selectedModel
+}
+
+const knownSkillPaths = new Set()
+
+function readSkillManualOnly(filePath) {
+  try {
+    const raw = readFileSync(filePath, 'utf8')
+    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw)
+    if (!frontmatter) return false
+    return /^disable-model-invocation\s*:\s*true\s*$/m.test(frontmatter[1])
+  } catch {
+    return false
+  }
+}
+
+async function setSkillManualOnly(filePath, manual) {
+  if (!knownSkillPaths.has(filePath)) throw new Error('未知的技能路径')
+  const raw = readFileSync(filePath, 'utf8')
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
+  if (!frontmatter) throw new Error('技能文件缺少 frontmatter')
+  const body = raw.slice(frontmatter[0].length)
+  const lines = frontmatter[1]
+    .split(/\r?\n/)
+    .filter((line) => !/^disable-model-invocation\s*:/.test(line))
+  if (manual) lines.push('disable-model-invocation: true')
+  writeFileSync(`${filePath}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(filePath, `---\n${lines.join('\n')}\n---\n${body}`, 'utf8')
+}
+
+
+const knownSubagentProfiles = new Set()
+
+function parseFrontmatter(raw) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw)
+  if (!match) return {}
+  const result = {}
+  for (const line of match[1].split(/\r?\n/)) {
+    const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line)
+    if (!kv) continue
+    let value = kv[2].trim()
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1)
+    }
+    result[kv[1]] = value
+  }
+  return result
+}
+
+/** pi-web 的三个内置子代理，首次启动写入 agent 目录（marker 保证只播种一次） */
+const DEFAULT_SUBAGENT_PROFILES = [
+  {
+    name: 'general-purpose',
+    content: `---
+name: general-purpose
+display_name: General purpose
+description: Handle a focused implementation or investigation task
+tools: read, bash, edit, write, grep, find, ls
+load_skills: false
+load_extensions: false
+codemode: off
+mcp: off
+prompt_mode: append
+inherit_context: false
+run_in_background: false
+enabled: true
+---
+
+Work autonomously on the delegated task. Keep the final answer concise and include important files, decisions, and remaining risks.
+`
+  },
+  {
+    name: 'explore',
+    content: `---
+name: explore
+display_name: Explore
+description: Quickly inspect a codebase without modifying it
+tools: read, grep, find, ls
+load_skills: false
+load_extensions: false
+codemode: off
+mcp: off
+prompt_mode: append
+inherit_context: false
+run_in_background: false
+enabled: true
+---
+
+Explore the codebase to answer the delegated question. Do not modify files. Report concrete findings with file paths and relevant symbols.
+`
+  },
+  {
+    name: 'plan',
+    content: `---
+name: plan
+display_name: Plan
+description: Design an implementation plan without modifying files
+tools: read, grep, find, ls
+load_skills: false
+load_extensions: false
+codemode: off
+mcp: off
+prompt_mode: append
+inherit_context: false
+run_in_background: false
+enabled: true
+---
+
+Produce an implementation-ready plan for the delegated task. Inspect the repository as needed, do not modify files, and call out dependencies, risks, and verification steps.
+`
+  }
+]
+
+function flagValue(value, fallback = false) {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'string') return !['false', 'off', 'none', '0', ''].includes(value.trim().toLowerCase())
+  return fallback
+}
+
+async function addSubagentEntry({
+  name,
+  displayName,
+  description,
+  tools,
+  loadSkills,
+  loadExtensions,
+  mcp,
+  codemode,
+  model,
+  thinking,
+  maxTurns,
+  inheritContext,
+  runInBackground,
+  prompt
+}) {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const slug = String(name ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  if (!slug) throw new Error('缺少子代理名称')
+  const dir = join(agentDir, 'agents')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, `${slug}.md`)
+  if (existsSync(file)) throw new Error('同名子代理已存在')
+  const toolList = [...new Set((Array.isArray(tools) ? tools : []).map((tool) => String(tool).trim()).filter(Boolean))]
+  const modelName = String(model ?? '').trim()
+  const thinkingLevel = String(thinking ?? '').trim()
+  const turnLimit = Number(maxTurns) > 0 ? Math.floor(Number(maxTurns)) : 0
+  const frontmatter = [
+    `name: ${slug}`,
+    `display_name: ${JSON.stringify(displayName || slug)}`,
+    `description: ${JSON.stringify(String(description ?? '').trim())}`,
+    `tools: ${toolList.length > 0 ? toolList.join(', ') : 'none'}`,
+    `load_skills: ${loadSkills === true}`,
+    `load_extensions: ${loadExtensions === true}`,
+    `codemode: ${codemode === 'inherit' ? 'inherit' : codemode === 'on' ? 'on' : 'off'}`,
+    `mcp: ${mcp === true ? 'on' : 'off'}`,
+    'prompt_mode: append',
+    `inherit_context: ${inheritContext === true}`,
+    `run_in_background: ${runInBackground === true}`,
+    ...(modelName ? [`model: ${modelName}`] : []),
+    ...(thinkingLevel ? [`thinking: ${thinkingLevel}`] : []),
+    ...(turnLimit > 0 ? [`max_turns: ${turnLimit}`] : []),
+    'enabled: true'
+  ].join('\n')
+  const body = String(prompt ?? '').trim() || 'Work autonomously on the delegated task. Keep the final answer concise.'
+  writeFileSync(file, `---\n${frontmatter}\n---\n\n${body}\n`, 'utf8')
+  return file
+}
+
+async function ensureDefaultSubagents() {
+  const { getAgentDir } = await ensureSdk()
+  const dir = join(getAgentDir(), 'agents')
+  const marker = join(dir, '.pi-desktop-seeded.json')
+  if (existsSync(marker)) return
+  mkdirSync(dir, { recursive: true })
+  const seeded = []
+  for (const profile of DEFAULT_SUBAGENT_PROFILES) {
+    const file = join(dir, `${profile.name}.md`)
+    if (existsSync(file)) continue
+    writeFileSync(file, profile.content, 'utf8')
+    seeded.push(profile.name)
+  }
+  writeFileSync(marker, `${JSON.stringify({ version: 1, seeded }, null, 2)}\n`, 'utf8')
+}
+
+async function readSubagents() {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const settingsPath = join(agentDir, 'agents', 'settings.json')
+  const settings = readJsonFile(settingsPath) ?? {}
+  const dirs = [{ dir: join(agentDir, 'agents'), scope: 'global' }]
+  if (cwd) {
+    dirs.push({ dir: join(cwd, '.agents', 'agents'), scope: 'project' })
+    dirs.push({ dir: join(cwd, '.pi', 'agents'), scope: 'project' })
+  }
+
+  const profiles = []
+  for (const entry of dirs) {
+    if (!existsSync(entry.dir)) continue
+    let files = []
+    try {
+      files = readdirSync(entry.dir)
+    } catch {
+      continue
+    }
+    for (const file of files) {
+      if (!file.endsWith('.md')) continue
+      const filePath = join(entry.dir, file)
+      try {
+        const frontmatter = parseFrontmatter(readFileSync(filePath, 'utf8'))
+        knownSubagentProfiles.add(filePath)
+        profiles.push({
+          name: frontmatter.name || file.replace(/\.md$/, ''),
+          displayName: frontmatter.display_name || undefined,
+          path: filePath,
+          description: frontmatter.description || '',
+          model: frontmatter.model || '',
+          tools: String(frontmatter.tools ?? '')
+            .split(',')
+            .map((tool) => tool.trim())
+            .filter(Boolean),
+          loadSkills: flagValue(frontmatter.load_skills, false),
+          loadExtensions: flagValue(frontmatter.load_extensions, false),
+          mcp: flagValue(frontmatter.mcp, false),
+          codemode:
+            frontmatter.codemode === 'inherit'
+              ? 'inherit'
+              : frontmatter.codemode === 'on' || frontmatter.codemode === true
+                ? 'on'
+                : 'off',
+          thinking:
+            typeof frontmatter.thinking === 'string' && frontmatter.thinking.trim()
+              ? frontmatter.thinking.trim()
+              : undefined,
+          maxTurns:
+            Number(frontmatter.max_turns) > 0 ? Math.floor(Number(frontmatter.max_turns)) : undefined,
+          inheritContext: flagValue(frontmatter.inherit_context, false),
+          runInBackground: flagValue(frontmatter.run_in_background, false),
+          promptMode: frontmatter.prompt_mode === 'replace' ? 'replace' : 'append',
+          enabled: frontmatter.enabled !== 'false',
+          scope: entry.scope
+        })
+      } catch {
+        // 单个文件解析失败不影响其它配置
+      }
+    }
+  }
+  profiles.sort((a, b) => a.name.localeCompare(b.name))
+
+  return {
+    enabled: settings.builtInEnabled !== false,
+    maxConcurrent: typeof settings.maxConcurrent === 'number' ? settings.maxConcurrent : 10,
+    settingsPath,
+    profiles
+  }
+}
+
+async function writeSubagentSettings(patch) {
+  const { getAgentDir } = await ensureSdk()
+  const file = join(getAgentDir(), 'agents', 'settings.json')
+  const raw = existsSync(file)
+    ? readFileSync(file, 'utf8')
+    : '{\n  "version": 1,\n  "builtInEnabled": true\n}\n'
+  const data = JSON.parse(raw)
+  if (typeof patch.enabled === 'boolean') data.builtInEnabled = patch.enabled
+  if (Number.isFinite(patch.maxConcurrent)) {
+    data.maxConcurrent = Math.max(1, Math.min(32, Math.round(patch.maxConcurrent)))
+  }
+  writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+}
+
+async function setSubagentProfileEnabled(filePath, enabled) {
+  if (!knownSubagentProfiles.has(filePath)) throw new Error('未知的子代理配置')
+  const raw = readFileSync(filePath, 'utf8')
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
+  if (!match) throw new Error('配置文件缺少 frontmatter')
+  const body = raw.slice(match[0].length)
+  const lines = match[1]
+    .split(/\r?\n/)
+    .filter((line) => !/^enabled\s*:/.test(line))
+  lines.push(`enabled: ${enabled ? 'true' : 'false'}`)
+  writeFileSync(`${filePath}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(filePath, `---\n${lines.join('\n')}\n---\n${body}`, 'utf8')
+}
+
+async function addModelEntry(command) {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const file = join(agentDir, 'models.json')
+  const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{\n  "providers": {}\n}\n'
+  const data = JSON.parse(raw)
+  data.providers = data.providers ?? {}
+
+  const providerId = String(command.provider ?? '').trim()
+  const modelId = String(command.id ?? '').trim()
+  if (!/^[A-Za-z0-9._-]+$/.test(providerId)) throw new Error('provider 只能包含字母、数字、点、下划线和短横线')
+  if (!modelId) throw new Error('缺少模型 id')
+
+  let provider = data.providers[providerId]
+  if (!provider) {
+    const baseUrl = String(command.baseUrl ?? '').trim()
+    if (!baseUrl) throw new Error('新 provider 需要 baseUrl')
+    provider = {
+      api: String(command.api ?? '').trim() || 'openai-completions',
+      baseUrl,
+      ...(command.apiKey ? { apiKey: String(command.apiKey) } : {}),
+      models: []
+    }
+    data.providers[providerId] = provider
+  }
+
+  const list = Array.isArray(provider.models) ? provider.models : []
+  if (list.some((model) => model.id === modelId)) throw new Error('这个模型已经存在')
+  list.push({
+    id: modelId,
+    name: String(command.name ?? '').trim() || modelId,
+    ...(Number(command.contextWindow) > 0 ? { contextWindow: Number(command.contextWindow) } : {}),
+    ...(Number(command.maxTokens) > 0 ? { maxTokens: Number(command.maxTokens) } : {}),
+    ...(command.reasoning !== undefined ? { reasoning: !!command.reasoning } : {}),
+    input: ['text']
+  })
+  provider.models = list
+
+  writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+
+  // 重建模型运行时，让新模型进入列表（已有会话需新建后使用）
+  runtime = null
+  await ensureRuntime()
+}
+
+async function addSkillEntry({ name, description, body }) {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const displayName = String(name ?? '').trim()
+  if (!displayName) throw new Error('缺少技能名称')
+  const slug =
+    displayName
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+      .replace(/^-+|-+$/g, '') || `skill-${Date.now()}`
+  const dir = join(agentDir, 'skills', slug)
+  const file = join(dir, 'SKILL.md')
+  if (existsSync(file)) throw new Error('同名技能已存在')
+  mkdirSync(dir, { recursive: true })
+  const desc = String(description ?? '').trim()
+  const text = String(body ?? '').trim() || `# ${displayName}`
+  const content = `---\nname: ${JSON.stringify(displayName)}\ndescription: ${JSON.stringify(desc)}\n---\n\n${text}\n`
+  writeFileSync(file, content, 'utf8')
+  return file
+}
+
+
+async function sessionRoots() {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  return { sessionsRoot: join(agentDir, 'sessions'), archiveRoot: join(agentDir, 'archived-sessions') }
+}
+
+function insideDir(root, target) {
+  const rel = relative(root, target)
+  return !!rel && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+function readSessionSummary(file) {
+  const raw = readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+  let header = null
+  let name
+  let firstMessage
+  let messageCount = 0
+  let lastActivity = 0
+  for (const line of raw) {
+    let entry
+    try {
+      entry = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!header && entry.type === 'session') {
+      header = entry
+      continue
+    }
+    if (entry.type === 'session_info') {
+      name = entry.name?.trim() || undefined
+      continue
+    }
+    if (entry.type !== 'message') continue
+    messageCount += 1
+    const message = entry.message
+    const content = message?.content
+    if (!firstMessage && message?.role === 'user') {
+      const text = Array.isArray(content)
+        ? content
+            .filter((part) => part?.type === 'text')
+            .map((part) => part.text ?? '')
+            .join(' ')
+        : typeof content === 'string'
+          ? content
+          : ''
+      if (text.trim()) firstMessage = text.trim()
+    }
+    const ts =
+      typeof message?.timestamp === 'number' ? message.timestamp : Date.parse(entry.timestamp ?? '')
+    if (Number.isFinite(ts)) lastActivity = Math.max(lastActivity, ts)
+  }
+  return { header, name, firstMessage, messageCount, lastActivity }
+}
+
+async function listSessions() {
+  const { SessionManager } = await ensureSdk()
+  const all = await SessionManager.listAll()
+  return all
+    .map((info) => ({
+      file: info.path,
+      id: info.id,
+      cwd: info.cwd,
+      name: info.name,
+      firstMessage: info.firstMessage,
+      created: new Date(info.created).getTime(),
+      modified: new Date(info.modified).getTime(),
+      messageCount: info.messageCount
+    }))
+    .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
+}
+
+async function listArchivedSessions() {
+  const { archiveRoot } = await sessionRoots()
+  const result = []
+  let dirs = []
+  try {
+    dirs = readdirSync(archiveRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+  } catch {
+    return result
+  }
+  for (const dir of dirs) {
+    const dirPath = join(archiveRoot, dir.name)
+    let files = []
+    try {
+      files = readdirSync(dirPath).filter((name) => name.endsWith('.jsonl'))
+    } catch {
+      continue
+    }
+    for (const name of files) {
+      const file = join(dirPath, name)
+      try {
+        const summary = readSessionSummary(file)
+        if (!summary.header) continue
+        result.push({
+          file,
+          id: summary.header.id ?? name,
+          cwd: summary.header.cwd ?? '',
+          name: summary.name,
+          firstMessage: summary.firstMessage,
+          messageCount: summary.messageCount,
+          archivedAt: statSync(file).mtimeMs
+        })
+      } catch {
+        // 跳过损坏的文件
+      }
+    }
+  }
+  return result.sort((a, b) => b.archivedAt - a.archivedAt)
+}
+
+async function sendArchived() {
+  send({ type: 'archived', sessions: await listArchivedSessions() })
+}
+
+async function renameSessionFileOnDisk(file, name) {
+  const { sessionsRoot } = await sessionRoots()
+  if (!insideDir(sessionsRoot, file)) throw new Error('会话文件不在会话目录内')
+  const trimmed = String(name ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+  if (session?.sessionFile === file) {
+    session.setSessionName(trimmed || undefined)
+  } else {
+    const raw = readFileSync(file, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+    if (raw.length === 0) throw new Error('会话文件为空')
+    const entries = raw.slice(1)
+    let lastId = null
+    for (const line of entries) {
+      try {
+        const entry = JSON.parse(line)
+        if (entry.id) lastId = entry.id
+      } catch {
+        // 忽略无法解析的行
+      }
+    }
+    const entry = {
+      type: 'session_info',
+      id: randomUUID().replace(/-/g, '').slice(0, 8),
+      parentId: lastId,
+      timestamp: new Date().toISOString(),
+      name: trimmed
+    }
+    writeFileSync(file, `${[...raw, JSON.stringify(entry)].join('\n')}\n`, 'utf8')
+  }
+  send({ type: 'sessions', sessions: await listSessions() })
+}
+
+async function archiveSessionToStore(file) {
+  const { sessionsRoot, archiveRoot } = await sessionRoots()
+  if (!insideDir(sessionsRoot, file)) throw new Error('只能归档会话目录里的文件')
+  const dirName = basename(dirname(file))
+  const targetDir = join(archiveRoot, dirName)
+  mkdirSync(targetDir, { recursive: true })
+  let target = join(targetDir, basename(file))
+  if (existsSync(target)) target = join(targetDir, `${Date.now()}_${basename(file)}`)
+  renameSync(file, target)
+  if (session?.sessionFile === file) await startPiSession({ newCwd: cwd })
+  send({ type: 'sessions', sessions: await listSessions() })
+  await sendArchived()
+}
+
+async function deleteSessionOnDisk(file) {
+  const { sessionsRoot } = await sessionRoots()
+  if (!insideDir(sessionsRoot, file)) throw new Error('只能删除会话目录里的文件')
+  rmSync(file, { force: true })
+  removeSessionTurnFiles(file)
+  if (session?.sessionFile === file) await startPiSession({ newCwd: cwd })
+  send({ type: 'sessions', sessions: await listSessions() })
+}
+
+async function restoreArchivedSession(file) {
+  const { sessionsRoot, archiveRoot } = await sessionRoots()
+  if (!insideDir(archiveRoot, file)) throw new Error('只能恢复归档目录里的文件')
+  const dirName = basename(dirname(file))
+  const targetDir = join(sessionsRoot, dirName)
+  mkdirSync(targetDir, { recursive: true })
+  let target = join(targetDir, basename(file))
+  if (existsSync(target)) {
+    target = join(targetDir, `${basename(file, '.jsonl')}-restored-${Date.now()}.jsonl`)
+  }
+  renameSync(file, target)
+  send({ type: 'sessions', sessions: await listSessions() })
+  await sendArchived()
+}
+
+async function deleteArchivedSession(file) {
+  const { archiveRoot } = await sessionRoots()
+  if (!insideDir(archiveRoot, file)) throw new Error('只能删除归档目录里的文件')
+  rmSync(file, { force: true })
+  removeSessionTurnFiles(file)
+  await sendArchived()
+}
+
+async function deleteArchivedSessions(files) {
+  const { archiveRoot } = await sessionRoots()
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!insideDir(archiveRoot, file)) continue
+    rmSync(file, { force: true })
+  }
+  await sendArchived()
+}
+
+async function createSessionBranch({ source, entryId, keepOpen }) {
+  if (!source) throw new Error('没有可分支的会话')
+  const { sessionsRoot } = await sessionRoots()
+  if (!insideDir(sessionsRoot, source)) throw new Error('会话文件不在会话目录内')
+  const { SessionManager } = await ensureSdk()
+  const raw = readFileSync(source, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+  if (raw.length === 0) throw new Error('会话文件为空')
+  const header = JSON.parse(raw[0])
+  const entries = raw.slice(1).map((line) => JSON.parse(line))
+  let keep = entries
+  if (entryId) {
+    const index = entries.findIndex((entry) => entry.id === entryId)
+    if (index >= 0) keep = entries.slice(0, index + 1)
+  }
+  const id = randomUUID()
+  const timestamp = new Date().toISOString()
+  const file = join(dirname(source), `${timestamp.replace(/[:.]/g, '-')}_${id}.jsonl`)
+  const newHeader = { ...header, id, timestamp, parentSession: source }
+  writeFileSync(
+    file,
+    `${[JSON.stringify(newHeader), ...keep.map((entry) => JSON.stringify(entry))].join('\n')}\n`,
+    'utf8'
+  )
+  copySessionTurnFiles(source, file)
+  send({ type: 'sessions', sessions: await listSessions() })
+  if (keepOpen) {
+    const forked = SessionManager.open(file)
+    await startPiSession({ newCwd: cwd ?? process.cwd(), sessionManager: forked })
+  }
+  return file
+}
+
+
+const FILE_PREVIEW_LIMIT = 256 * 1024
+
+async function sendFilePreview(file) {
+  if (!cwd) {
+    send({ type: 'file-preview', path: file, content: null, size: 0, truncated: false, binary: false, error: '没有工作区' })
+    return
+  }
+  try {
+    const root = realpathSync(cwd)
+    const real = realpathSync(resolve(cwd, file))
+    if (!insideDir(root, real)) throw new Error('只能查看工作区内的文件')
+    const info = statSync(real)
+    if (!info.isFile()) throw new Error('不是文件')
+    const buffer = readFileSync(real)
+    const binary = buffer.subarray(0, 8000).includes(0)
+    const sliced = buffer.subarray(0, FILE_PREVIEW_LIMIT)
+    send({
+      type: 'file-preview',
+      path: relative(root, real) || basename(real),
+      content: binary ? null : sliced.toString('utf8'),
+      size: info.size,
+      truncated: info.size > FILE_PREVIEW_LIMIT,
+      binary
+    })
+  } catch (error) {
+    send({
+      type: 'file-preview',
+      path: file,
+      content: null,
+      size: 0,
+      truncated: false,
+      binary: false,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+}
+
+async function createPackageManager() {
+  const { DefaultPackageManager, SettingsManager, getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const settingsManager =
+    session?.settingsManager ?? SettingsManager.create(cwd ?? agentDir, agentDir, { projectTrusted: false })
+  return new DefaultPackageManager({ cwd: cwd ?? agentDir, agentDir, settingsManager })
+}
+
+let toolEnvReady = false
+
+const LOGIN_PATH_MARKER = '__PI_LOGIN_PATH__'
+
+function npmPresent() {
+  const dirs = (process.env.PATH ?? '').split(':').filter(Boolean)
+  return dirs.some((dir) => existsSync(join(dir, 'npm')))
+}
+
+function commonNpmDirs() {
+  const home = process.env.HOME || homedir()
+  const dirs = []
+  const scanVersions = (base, suffix) => {
+    try {
+      const versions = readdirSync(base).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      for (const version of versions) dirs.push(join(base, version, suffix))
+    } catch {
+      // 目录不存在时忽略
+    }
+  }
+  if (process.env.NVM_BIN) dirs.push(process.env.NVM_BIN)
+  scanVersions(join(home, '.nvm', 'versions', 'node'), 'bin')
+  scanVersions(join(home, '.fnm', 'node-versions'), join('installation', 'bin'))
+  scanVersions(join(home, '.local', 'share', 'fnm', 'node-versions'), join('installation', 'bin'))
+  if (process.env.VOLTA_HOME) dirs.push(join(process.env.VOLTA_HOME, 'bin'))
+  dirs.push(join(home, '.volta', 'bin'), join(home, '.asdf', 'shims'), join(home, '.local', 'bin'))
+  try {
+    for (const name of readdirSync('/opt/homebrew/opt')) {
+      if (name === 'node' || name.startsWith('node@')) dirs.push(join('/opt/homebrew/opt', name, 'bin'))
+    }
+  } catch {
+    // 没有 Homebrew 时忽略
+  }
+  dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin')
+  return dirs
+}
+
+/** 从登录 shell 读取 PATH：覆盖 nvm / volta / 自定义 Node 目录 */
+async function loginShellPath() {
+  const shell = process.env.SHELL || '/bin/zsh'
+  try {
+    const { stdout } = await execFileAsync(shell, ['-ilc', `printf '${LOGIN_PATH_MARKER}%s\\n' "$PATH"`], {
+      timeout: 6000,
+      maxBuffer: 1024 * 1024,
+      env: { ...process.env, DISABLE_AUTO_UPDATE: 'true' }
+    })
+    const line = String(stdout)
+      .split('\n')
+      .find((item) => item.includes(LOGIN_PATH_MARKER))
+    if (!line) return ''
+    return line.slice(line.indexOf(LOGIN_PATH_MARKER) + LOGIN_PATH_MARKER.length).trim()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 从 Finder / Dock 启动时 PATH 往往只有 /usr/bin 等，spawn('npm') 会 ENOENT。
+ * 依次尝试常见 Node 安装目录和登录 shell 的 PATH，补齐后再调用 pi 的包管理器。
+ */
+async function ensureNpmPath() {
+  if (toolEnvReady) return
+  if (!npmPresent()) {
+    const current = (process.env.PATH ?? '').split(':').filter(Boolean)
+    const found = []
+    for (const dir of commonNpmDirs()) {
+      if (dir && existsSync(join(dir, 'npm')) && !found.includes(dir) && !current.includes(dir)) {
+        found.push(dir)
+      }
+    }
+    if (found.length > 0) process.env.PATH = [...found, ...current].join(':')
+    if (!npmPresent()) {
+      const shellPath = await loginShellPath()
+      if (shellPath) {
+        const merged = shellPath.split(':').filter(Boolean)
+        for (const dir of (process.env.PATH ?? '').split(':').filter(Boolean)) {
+          if (dir && !merged.includes(dir)) merged.push(dir)
+        }
+        process.env.PATH = merged.join(':')
+      }
+    }
+  }
+  toolEnvReady = true
+  if (!npmPresent()) {
+    throw new Error('找不到 npm：请先安装 Node.js，或把 npm 所在目录加入 PATH 后重试。')
+  }
+}
+
+async function installPackageSource(source) {
+  const trimmed = String(source ?? '').trim()
+  if (!trimmed) throw new Error('缺少包地址')
+  await ensureNpmPath()
+  const manager = await createPackageManager()
+  try {
+    await manager.installAndPersist(trimmed)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (/ENOENT/i.test(message)) {
+      throw new Error('找不到 npm：请先安装 Node.js，或把 npm 所在目录加入 PATH 后重试。')
+    }
+    throw error
+  }
+}
+
+async function removePackageSource(source) {
+  const trimmed = String(source ?? '').trim()
+  if (!trimmed) throw new Error('缺少包地址')
+  await ensureNpmPath()
+  const manager = await createPackageManager()
+  const removed = await manager.removeAndPersist(trimmed)
+  if (!removed) throw new Error('没有找到这个包')
+}
+
+function readJsonFile(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+function mcpFiles(agentDir) {
+  return {
+    global: join(agentDir, 'mcp.json'),
+    project: cwd ? join(cwd, '.pi', 'mcp.json') : null
+  }
+}
+
+function readMcpServers(agentDir) {
+  const files = mcpFiles(agentDir)
+  const errors = []
+  const globalRaw = readJsonFile(files.global)?.mcpServers ?? {}
+  let projectRaw = {}
+  if (files.project && existsSync(files.project)) {
+    try {
+      projectRaw = readJsonFile(files.project)?.mcpServers ?? {}
+    } catch (error) {
+      errors.push(`项目 mcp.json 解析失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const servers = []
+  for (const name of new Set([...Object.keys(globalRaw), ...Object.keys(projectRaw)])) {
+    const base = globalRaw[name]
+    const override = projectRaw[name]
+    const config = override
+      ? override.command || override.url || override.type
+        ? override
+        : { ...(base ?? {}), ...override }
+      : base
+    if (!config || typeof config !== 'object') continue
+    servers.push({
+      name,
+      enabled: config.enabled !== false,
+      transport: config.url ? 'http' : config.command ? 'stdio' : 'unknown',
+      source: override ? files.project : files.global,
+      scope: override ? 'project' : 'global',
+      toolCount: config.toolExposure ? Object.keys(config.toolExposure).length : 0,
+      description: typeof config.description === 'string' ? config.description : undefined
+    })
+  }
+  return { servers, errors }
+}
+
+function mcpFileFor(agentDir, scope) {
+  const files = mcpFiles(agentDir)
+  const file = scope === 'project' ? files.project : files.global
+  if (!file) throw new Error('当前工作区不可用')
+  return file
+}
+
+function rewriteMcpConfig(file, mutate) {
+  const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{\n  "mcpServers": {}\n}\n'
+  const data = JSON.parse(raw)
+  data.mcpServers = data.mcpServers ?? {}
+  mutate(data.mcpServers)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+}
+
+async function setMcpServerEnabled(name, enabled, scope) {
+  const { getAgentDir } = await ensureSdk()
+  const file = mcpFileFor(getAgentDir(), scope)
+  rewriteMcpConfig(file, (servers) => {
+    const entry = servers[name]
+    if (!entry) throw new Error(`mcp.json 中没有 ${name}`)
+    if (enabled) delete entry.enabled
+    else entry.enabled = false
+  })
+}
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function splitShellWords(input) {
+  const words = []
+  let current = ''
+  let quote = null
+  let escaped = false
+  let started = false
+  for (const ch of input) {
+    if (escaped) {
+      current += ch
+      escaped = false
+      started = true
+      continue
+    }
+    if (quote) {
+      if (ch === quote) {
+        quote = null
+        continue
+      }
+      if (ch === '\\' && quote === '"') {
+        escaped = true
+        continue
+      }
+      current += ch
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      started = true
+      continue
+    }
+    if (ch === '\\') {
+      escaped = true
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (started || current) {
+        words.push(current)
+        current = ''
+        started = false
+      }
+      continue
+    }
+    current += ch
+    started = true
+  }
+  if (current || started) words.push(current)
+  return words
+}
+
+function sanitizeServerName(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^@[^/]+\//, '')
+    .replace(/\.(js|mjs|cjs|ts|cmd|exe|ps1)$/i, '')
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+}
+
+const GENERIC_COMMANDS = new Set([
+  'npx',
+  'pnpx',
+  'bunx',
+  'uvx',
+  'node',
+  'bun',
+  'deno',
+  'python',
+  'python3',
+  'sh',
+  'bash',
+  'cmd'
+])
+
+function inferServerName(entry, fallback) {
+  const explicit = sanitizeServerName(fallback)
+  if (explicit) return explicit
+  if (typeof entry?.name === 'string') {
+    const name = sanitizeServerName(entry.name)
+    if (name) return name
+  }
+  const url = [entry?.httpUrl, entry?.url, entry?.serverUrl].find(
+    (value) => typeof value === 'string' && value.trim()
+  )
+  if (url) {
+    try {
+      const parsed = new URL(url)
+      const segment = parsed.pathname.split('/').filter(Boolean).pop()
+      if (segment && !['mcp', 'sse', 'http', 'https'].includes(segment.toLowerCase())) {
+        const name = sanitizeServerName(segment)
+        if (name) return name
+      }
+      const host = sanitizeServerName(parsed.hostname.replace(/\./g, '-'))
+      if (host) return host
+    } catch {
+      // 交给后面的命令推断
+    }
+  }
+  const command = entry?.command
+  const args = Array.isArray(entry?.args) ? entry.args : []
+  const base =
+    typeof command === 'string'
+      ? basename(command).replace(/\.(js|mjs|cjs|cmd|exe|ps1)$/i, '')
+      : ''
+  if (base && !GENERIC_COMMANDS.has(base.toLowerCase())) {
+    const name = sanitizeServerName(base)
+    if (name) return name
+  }
+  for (let index = args.length - 1; index >= 0; index--) {
+    const arg = String(args[index] ?? '')
+    if (arg && !arg.startsWith('-')) {
+      const name = sanitizeServerName(arg)
+      if (name) return name
+    }
+  }
+  return sanitizeServerName(base) || 'server'
+}
+
+function looksLikeServerEntry(value) {
+  if (!isPlainObject(value)) return false
+  return (
+    typeof value.command === 'string' ||
+    Array.isArray(value.command) ||
+    (isPlainObject(value.command) && typeof value.command.path === 'string') ||
+    typeof value.url === 'string' ||
+    typeof value.serverUrl === 'string' ||
+    typeof value.httpUrl === 'string'
+  )
+}
+
+function normalizeMcpEntry(entry, inputs) {
+  if (!isPlainObject(entry)) return null
+  const resolveInputs = (value) => {
+    if (typeof value !== 'string') return value
+    return value.replace(/\$\{input:([^}]+)\}/g, (_, id) => (inputs && inputs.get(id)) || '')
+  }
+  const type = typeof entry.type === 'string' ? entry.type.toLowerCase().replace(/[-_]/g, '') : ''
+  const url = [entry.httpUrl, entry.url, entry.serverUrl].find(
+    (value) => typeof value === 'string' && value.trim()
+  )
+  const out = {}
+  const envSource = isPlainObject(entry.env)
+    ? entry.env
+    : isPlainObject(entry.environment)
+      ? entry.environment
+      : null
+  if (url) {
+    let parsedUrl
+    try {
+      parsedUrl = new URL(url)
+    } catch {
+      throw new Error(`URL 不合法：${url}`)
+    }
+    if (!/^https?:$/.test(parsedUrl.protocol)) throw new Error(`只支持 http/https URL：${url}`)
+    if (type === 'sse' || /\/sse\/?$/.test(parsedUrl.pathname)) {
+      throw new Error('不支持旧版 SSE transport，请改用 streamable HTTP 地址')
+    }
+    out.url = resolveInputs(url.trim())
+    if (isPlainObject(entry.headers)) {
+      out.headers = Object.fromEntries(
+        Object.entries(entry.headers).map(([key, value]) => [key, String(resolveInputs(String(value)))])
+      )
+    }
+    if (isPlainObject(entry.oauth)) out.oauth = entry.oauth
+  } else if (typeof entry.command === 'string' && entry.command.trim()) {
+    out.command = entry.command.trim()
+    if (Array.isArray(entry.args)) out.args = entry.args.map((arg) => String(resolveInputs(String(arg))))
+    if (envSource) {
+      out.env = Object.fromEntries(
+        Object.entries(envSource).map(([key, value]) => [key, String(resolveInputs(String(value)))])
+      )
+    }
+    if (typeof entry.cwd === 'string' && entry.cwd) out.cwd = entry.cwd
+  } else if (Array.isArray(entry.command) && entry.command.length > 0) {
+    out.command = String(entry.command[0])
+    out.args = entry.command.slice(1).map((arg) => String(resolveInputs(String(arg))))
+    if (envSource) {
+      out.env = Object.fromEntries(
+        Object.entries(envSource).map(([key, value]) => [key, String(resolveInputs(String(value)))])
+      )
+    }
+  } else if (isPlainObject(entry.command) && typeof entry.command.path === 'string') {
+    out.command = entry.command.path
+    if (Array.isArray(entry.command.args)) {
+      out.args = entry.command.args.map((arg) => String(resolveInputs(String(arg))))
+    }
+    if (isPlainObject(entry.command.env)) {
+      out.env = Object.fromEntries(
+        Object.entries(entry.command.env).map(([key, value]) => [key, String(resolveInputs(String(value)))])
+      )
+    }
+  } else {
+    return null
+  }
+  if (typeof entry.enabled === 'boolean') out.enabled = entry.enabled
+  if (typeof entry.description === 'string' && entry.description.trim()) {
+    out.description = entry.description.trim()
+  }
+  if (typeof entry.timeout === 'number' && entry.timeout > 0) out.timeout = entry.timeout
+  return out
+}
+
+function entriesFromJson(parsed) {
+  if (!isPlainObject(parsed)) throw new Error('MCP 配置需要是 JSON 对象')
+  const inputs = new Map()
+  if (Array.isArray(parsed.inputs)) {
+    for (const item of parsed.inputs) {
+      if (isPlainObject(item) && typeof item.id === 'string') {
+        inputs.set(item.id, typeof item.default === 'string' ? item.default : '')
+      }
+    }
+  }
+  for (const key of ['mcpServers', 'servers', 'context_servers', 'mcp']) {
+    if (isPlainObject(parsed[key])) return { entries: parsed[key], inputs }
+  }
+  if (looksLikeServerEntry(parsed)) return { single: parsed, inputs }
+  const values = Object.values(parsed)
+  if (values.length > 0 && values.every((value) => looksLikeServerEntry(value))) {
+    return { entries: parsed, inputs }
+  }
+  throw new Error('无法识别的 MCP 配置格式')
+}
+
+function buildServersFromShape(shape, fallbackName) {
+  const servers = {}
+  if (shape.single) {
+    const entry = normalizeMcpEntry(shape.single, shape.inputs)
+    if (!entry) throw new Error('单个服务器配置缺少 command 或 url')
+    servers[inferServerName(shape.single, fallbackName)] = entry
+    return servers
+  }
+  for (const [rawName, rawEntry] of Object.entries(shape.entries)) {
+    const entry = normalizeMcpEntry(rawEntry, shape.inputs)
+    if (!entry) throw new Error(`服务 ${rawName} 缺少 command 或 url`)
+    const name = sanitizeServerName(rawName)
+    if (!name) throw new Error(`服务名不合法：${rawName}`)
+    servers[name] = entry
+  }
+  return servers
+}
+
+function parseMcpCli(text, fallbackName) {
+  const words = splitShellWords(text)
+  if (words.length < 2) return null
+  const program = basename(words[0])
+    .replace(/\.(cmd|exe|ps1)$/i, '')
+    .toLowerCase()
+  const lower = words.map((word) => word.toLowerCase())
+  const server = (name, entry) => {
+    if (!entry) throw new Error('MCP 配置缺少 command 或 url')
+    const finalName = sanitizeServerName(name || fallbackName) || inferServerName(entry)
+    return { [finalName]: entry }
+  }
+
+  if (program === 'code' && lower[1] === '--add-mcp') {
+    const payload = words.slice(2).join(' ')
+    const parsed = JSON.parse(payload)
+    return buildServersFromShape(entriesFromJson(parsed), fallbackName)
+  }
+
+  if (!['pi', 'claude', 'codex', 'gemini'].includes(program) || lower[1] !== 'mcp') return null
+
+  if (program === 'claude' && lower[2] === 'add-json') {
+    const name = words[3] ?? ''
+    const payload = words.slice(4).join(' ')
+    const parsed = JSON.parse(payload)
+    return buildServersFromShape(entriesFromJson(parsed), name || fallbackName)
+  }
+
+  if (lower[2] !== 'add') return null
+  const rest = words.slice(3)
+
+  if (program === 'pi') {
+    let url = ''
+    let transport = ''
+    const positionals = []
+    for (let index = 0; index < rest.length; index++) {
+      const word = rest[index]
+      if (word === '--url' || word === '-u') {
+        url = rest[++index] ?? ''
+        continue
+      }
+      if (word === '--transport' || word === '-t') {
+        transport = rest[++index] ?? ''
+        continue
+      }
+      if (word === '--command') {
+        const command = rest[++index] ?? ''
+        const args = rest.slice(index + 1)
+        return server(positionals[0], normalizeMcpEntry({ command, args }))
+      }
+      if (word === '--') {
+        const command = rest.slice(index + 1)
+        return server(positionals[0], normalizeMcpEntry({ command: command[0], args: command.slice(1) }))
+      }
+      if (word.startsWith('-')) continue
+      positionals.push(word)
+    }
+    if (url) {
+      if (transport === 'sse') throw new Error('不支持旧版 SSE transport')
+      return server(positionals[0], normalizeMcpEntry({ url }))
+    }
+    if (positionals[1]) {
+      return server(
+        positionals[0],
+        normalizeMcpEntry({ command: positionals[1], args: positionals.slice(2) })
+      )
+    }
+    throw new Error('pi mcp add 需要 --url 或命令')
+  }
+
+  if (program === 'claude' || program === 'gemini') {
+    let transport = ''
+    const positionals = []
+    for (let index = 0; index < rest.length; index++) {
+      const word = rest[index]
+      if (word === '--transport' || word === '-t') {
+        transport = rest[++index] ?? ''
+        continue
+      }
+      if (['--scope', '-s', '--header', '-H'].includes(word)) {
+        index++
+        continue
+      }
+      if (word.startsWith('-')) continue
+      positionals.push(word)
+    }
+    const [name, target, ...args] = positionals
+    if (!target) throw new Error(`${program} mcp add 需要名称和 URL 或命令`)
+    if (transport === 'sse') throw new Error('不支持旧版 SSE transport')
+    return server(
+      name,
+      /^https?:\/\//i.test(target) ? normalizeMcpEntry({ url: target }) : normalizeMcpEntry({ command: target, args })
+    )
+  }
+
+  if (program === 'codex') {
+    const separator = rest.indexOf('--')
+    const before = separator >= 0 ? rest.slice(0, separator) : rest
+    const after = separator >= 0 ? rest.slice(separator + 1) : []
+    const name = before.find((word) => !word.startsWith('-')) ?? ''
+    const urlIndex = before.findIndex((word) => word === '--url')
+    if (urlIndex >= 0) return server(name, normalizeMcpEntry({ url: before[urlIndex + 1] }))
+    if (after.length > 0) return server(name, normalizeMcpEntry({ command: after[0], args: after.slice(1) }))
+    throw new Error('codex mcp add 需要 -- URL 或命令')
+  }
+
+  return null
+}
+
+function parseMcpInput(text, fallbackName) {
+  const trimmed = String(text ?? '').trim()
+  if (!trimmed) throw new Error('缺少配置')
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    let parsed
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch (error) {
+      throw new Error(`JSON 解析失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    return buildServersFromShape(entriesFromJson(parsed), fallbackName)
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    const entry = normalizeMcpEntry({ url: trimmed })
+    return { [inferServerName({ url: trimmed }, fallbackName)]: entry }
+  }
+  const cli = parseMcpCli(trimmed, fallbackName)
+  if (cli) return cli
+  const words = splitShellWords(trimmed)
+  const entry = normalizeMcpEntry({ command: words[0], args: words.slice(1) })
+  if (!entry) throw new Error('无法识别的 MCP 配置')
+  return { [inferServerName({ command: words[0], args: words.slice(1) }, fallbackName)]: entry }
+}
+
+async function addMcpServers(scope, jsonText, fallbackName) {
+  const servers = parseMcpInput(jsonText, fallbackName)
+  const names = Object.keys(servers)
+  if (names.length === 0) throw new Error('没有可添加的服务')
+  for (const name of names) {
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error(`服务名不合法：${name}`)
+  }
+  const { getAgentDir } = await ensureSdk()
+  const file = mcpFileFor(getAgentDir(), scope)
+  rewriteMcpConfig(file, (existing) => {
+    for (const name of names) existing[name] = servers[name]
+  })
+  return names
+}
+
+async function removeMcpServer(name, scope) {
+  const { getAgentDir } = await ensureSdk()
+  const file = mcpFileFor(getAgentDir(), scope)
+  rewriteMcpConfig(file, (servers) => {
+    if (!servers[name]) throw new Error(`没有找到 MCP 服务 ${name}`)
+    delete servers[name]
+  })
+}
+
+const BUILTIN_TOOL_NAMES = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'powershell'])
+const MCP_RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
+
+function classifyTool(name) {
+  if (String(name).startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(name)) return 'mcp'
+  if (/subagent|agent|delegate|crew|team|task/i.test(name)) return 'subagent'
+  if (BUILTIN_TOOL_NAMES.has(name)) return 'builtin'
+  return 'extension'
+}
+
+function toolInfos() {
+  const all = session?.getAllTools?.() ?? []
+  return all.map((tool) => ({
+    name: tool.name,
+    description: tool.description ?? '',
+    source: classifyTool(tool.name)
+  }))
+}
+
+function allToolNames() {
+  return (session?.getAllTools?.() ?? []).map((tool) => tool.name)
+}
+
+async function updateModelEntry(command) {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const file = join(agentDir, 'models.json')
+  if (!existsSync(file)) throw new Error('还没有 models.json')
+  const raw = readFileSync(file, 'utf8')
+  const data = JSON.parse(raw)
+  const provider = data?.providers?.[command.provider]
+  const model = provider?.models?.find((item) => item.id === command.id)
+  if (!model) throw new Error('没有找到这个模型')
+  if (typeof command.name === 'string' && command.name.trim()) model.name = command.name.trim()
+  if (Number(command.contextWindow) > 0) model.contextWindow = Number(command.contextWindow)
+  if (Number(command.maxTokens) > 0) model.maxTokens = Number(command.maxTokens)
+  if (typeof command.reasoning === 'boolean') model.reasoning = command.reasoning
+  writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+  runtime = null
+  await ensureRuntime()
+}
+
+function findSkillRoot(input) {
+  try {
+    const info = statSync(input)
+    if (info.isFile()) return basename(input) === 'SKILL.md' ? dirname(input) : null
+    if (!info.isDirectory()) return null
+    if (existsSync(join(input, 'SKILL.md'))) return input
+    for (const entry of readdirSync(input)) {
+      const child = join(input, entry)
+      try {
+        if (statSync(child).isDirectory() && existsSync(join(child, 'SKILL.md'))) return child
+      } catch {
+        // 忽略不可读条目
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function skillSlug(input) {
+  return (
+    String(input)
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+      .replace(/^-+|-+$/g, '') || `skill-${Date.now()}`
+  )
+}
+
+async function installSkillFromSource(sourceRaw) {
+  const source = String(sourceRaw ?? '').trim()
+  if (!source) throw new Error('缺少来源')
+  const { getAgentDir } = await ensureSdk()
+  const skillsRoot = join(getAgentDir(), 'skills')
+  mkdirSync(skillsRoot, { recursive: true })
+  let temp = null
+  try {
+    let root = null
+    if (/^(https?:\/\/|git@)/i.test(source) || source.endsWith('.git')) {
+      temp = mkdtempSync(join(tmpdir(), 'pi-skill-'))
+      const target = join(temp, 'repo')
+      await execFileAsync('git', ['clone', '--depth', '1', source, target], {
+        timeout: 120000,
+        maxBuffer: 4 * 1024 * 1024
+      })
+      root = findSkillRoot(target)
+    } else {
+      const absolute = isAbsolute(source) ? source : resolve(cwd ?? process.cwd(), source)
+      root = findSkillRoot(absolute)
+      if (!root) throw new Error('本地路径下没有 SKILL.md')
+    }
+    if (!root) throw new Error('没有找到 SKILL.md')
+    const frontmatter = parseFrontmatter(readFileSync(join(root, 'SKILL.md'), 'utf8'))
+    const slug = skillSlug(frontmatter.name || basename(root))
+    const dest = join(skillsRoot, slug)
+    if (existsSync(dest)) throw new Error(`技能 ${slug} 已存在`)
+    cpSync(root, dest, { recursive: true })
+    return dest
+  } finally {
+    if (temp) rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', 'build', 'release', '.next', 'vendor', 'target', '.cache'])
+let fileCache = { at: 0, cwd: null, files: [] }
+
+async function listWorkspaceFiles(queryRaw) {
+  const root = cwd ?? process.cwd()
+  const now = Date.now()
+  if (fileCache.cwd !== root || now - fileCache.at > 10_000) {
+    const files = []
+    const walk = (dir, depth) => {
+      if (files.length >= 6000 || depth > 8) return
+      let entries = []
+      try {
+        entries = readdirSync(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (files.length >= 6000) return
+        if (entry.name.startsWith('.') && entry.name !== '.env.example') continue
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          if (SKIP_DIRS.has(entry.name)) continue
+          walk(full, depth + 1)
+        } else if (entry.isFile()) {
+          files.push({ path: relative(root, full), name: entry.name })
+        }
+      }
+    }
+    walk(root, 0)
+    files.sort((a, b) => a.path.localeCompare(b.path))
+    fileCache = { at: now, cwd: root, files }
+  }
+
+  const query = String(queryRaw ?? '').trim().toLowerCase()
+  if (!query) return fileCache.files.slice(0, 50)
+  return fileCache.files
+    .filter((file) => file.path.toLowerCase().includes(query) || file.name.toLowerCase().includes(query))
+    .slice(0, 50)
+}
+
+function estimateTokens(text) {
+  const value = String(text ?? '')
+  let cjk = 0
+  let other = 0
+  for (const char of value) {
+    if (char.codePointAt(0) > 0x2e80) cjk += 1
+    else other += 1
+  }
+  return Math.ceil(cjk + other / 4)
+}
+
+function estimateMessageTokens(messages) {
+  let total = 0
+  for (const message of messages ?? []) {
+    const content = message?.content
+    if (typeof content === 'string') total += estimateTokens(content)
+    else if (Array.isArray(content)) {
+      for (const part of content) {
+        if (typeof part?.text === 'string') total += estimateTokens(part.text)
+        else if (typeof part?.thinking === 'string') total += estimateTokens(part.thinking)
+        else if (part?.arguments) total += estimateTokens(JSON.stringify(part.arguments))
+      }
+    }
+  }
+  return total
+}
+
+function contextDetails() {
+  const usage = session?.getContextUsage?.()
+  const tokens = usage?.tokens ?? 0
+  const contextWindow = usage?.contextWindow ?? 0
+  let toolTokens = 0
+  try {
+    const active = new Set(session?.getActiveToolNames?.() ?? [])
+    const tools = session?.getAllTools?.() ?? []
+    for (const tool of tools) {
+      if (!active.has(tool.name)) continue
+      toolTokens += estimateTokens(JSON.stringify(tool.parameters ?? {}))
+    }
+  } catch {
+    toolTokens = 0
+  }
+  const estimatedMessages = estimateMessageTokens(session?.messages ?? [])
+  toolTokens = Math.min(toolTokens, tokens)
+  const messageTokens = Math.min(estimatedMessages, Math.max(0, tokens - toolTokens))
+  const systemTokens = Math.max(0, tokens - toolTokens - messageTokens)
+  return {
+    tokens,
+    contextWindow,
+    percent: usage?.percent ?? (contextWindow ? (tokens / contextWindow) * 100 : 0),
+    systemTokens,
+    toolTokens,
+    messageTokens
+  }
+}
+
+function listDirectory(relPath) {
+  const root = resolve(cwd ?? process.cwd())
+  const rel = String(relPath ?? '').replace(/^[/\\]+/, '').replace(/\\/g, '/')
+  const target = rel ? resolve(root, rel) : root
+  if (target !== root && !target.startsWith(`${root}${sep}`)) throw new Error('目录不在工作区内')
+  const entries = readdirSync(target, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith('.'))
+    .map((entry) => ({
+      name: entry.name,
+      path: rel ? `${rel}/${entry.name}` : entry.name,
+      type: entry.isDirectory() ? 'dir' : 'file'
+    }))
+    .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1))
+    .slice(0, 300)
+  return { path: rel, entries }
+}
+
+async function promptWithSkill(skillName, text) {
+  const skills = session?.resourceLoader?.getSkills?.()?.skills ?? []
+  const skill = skills.find((item) => item.name === skillName)
+  if (!skill) throw new Error(`没有找到技能 ${skillName}`)
+  const content = readFileSync(skill.filePath, 'utf8')
+  const task = String(text ?? '').trim() || '按技能指令执行'
+  return `以下是技能「${skill.name}」的指令，请严格遵循它完成任务：\n\n${content}\n\n---\n\n任务：${task}`
+}
+
+async function buildSettingsSnapshot() {
+  const { getAgentDir } = await ensureSdk()
+  await ensureRuntime()
+  const agentDir = getAgentDir()
+  const loader = session?.resourceLoader
+  const extensionResult = loader?.getExtensions?.()
+  const skillResult = loader?.getSkills?.()
+  const settingsJson = readJsonFile(join(agentDir, 'settings.json')) ?? {}
+  const packages = Array.isArray(settingsJson.packages)
+    ? settingsJson.packages.filter((item) => typeof item === 'string')
+    : []
+
+  const authCache = new Map()
+  const modelsWithAuth = models.map((model) => {
+    if (!authCache.has(model.provider)) {
+      let auth
+      try {
+        auth = runtime?.hasConfiguredAuth?.(model.provider)
+      } catch {
+        auth = undefined
+      }
+      authCache.set(model.provider, auth)
+    }
+    return { ...model, auth: authCache.get(model.provider) }
+  })
+
+  const allTools = session?.getAllTools?.() ?? []
+  const subagentTools = allTools
+    .filter((tool) => /subagent|agent|delegate|crew|team|task/i.test(tool?.name ?? ''))
+    .map((tool) => ({ name: tool.name, description: tool.description ?? '' }))
+
+  const mcp = readMcpServers(agentDir)
+  const settingsDefault =
+    typeof settingsJson.defaultProvider === 'string' && typeof settingsJson.defaultModel === 'string'
+      ? { provider: settingsJson.defaultProvider, modelId: settingsJson.defaultModel }
+      : null
+
+  return {
+    cwd: cwd ?? '',
+    agentDir,
+    models: modelsWithAuth.map((model) => ({
+      ...model,
+      enabled: isModelEnabled(model, enabledPatterns())
+    })),
+    enabledModels: enabledPatterns() ?? undefined,
+    currentModel: toModelInfo(session?.model) ?? undefined,
+    defaultModel: preferredDefaultModel ?? settingsDefault ?? undefined,
+    skills: (skillResult?.skills ?? []).map((skill) => {
+      knownSkillPaths.add(skill.filePath)
+      return {
+        name: skill.name,
+        description: skill.description,
+        path: skill.filePath,
+        disableModelInvocation: readSkillManualOnly(skill.filePath)
+      }
+    }),
+    skillDiagnostics: (skillResult?.diagnostics ?? []).map((item) =>
+      typeof item === 'string' ? item : (item?.message ?? JSON.stringify(item))
+    ),
+    packages,
+    extensions: (extensionResult?.extensions ?? []).map((extension) => ({
+      path: extension.path,
+      tools: [...(extension.tools?.keys?.() ?? [])],
+      commands: [...(extension.commands?.keys?.() ?? [])],
+      hidden: extension.hidden
+    })),
+    extensionErrors: (extensionResult?.errors ?? []).map((item) => `${item.path}: ${item.error}`),
+    extensionWarnings: (extensionResult?.warnings ?? []).map((item) => `${item.path}: ${item.warning}`),
+    subagentTools,
+    subagents: await readSubagents(),
+    tools: toolInfos(),
+    activeTools: session?.getActiveToolNames?.() ?? [],
+    mcpServers: mcp.servers,
+    mcpErrors: mcp.errors,
+    paths: {
+      agentDir,
+      settings: join(agentDir, 'settings.json'),
+      models: join(agentDir, 'models.json'),
+      auth: join(agentDir, 'auth.json'),
+      mcp: join(agentDir, 'mcp.json'),
+      mcpProject: cwd ? join(cwd, '.pi', 'mcp.json') : '',
+      extensions: join(agentDir, 'extensions'),
+      packages: join(agentDir, 'npm', 'node_modules')
+    }
+  }
+}
+
+// ---------------------------------------------------------------- pi 模式
+
+async function ensureSdk() {
+  if (sdk) return sdk
+  sdk = await import('@earendil-works/pi-coding-agent')
+  return sdk
+}
+
+async function ensureRuntime() {
+  if (runtime) return runtime
+  const { ModelRuntime } = await ensureSdk()
+  runtime = await ModelRuntime.create({ allowModelNetwork: false })
+  const available = await runtime.getAvailable()
+  models = available.map(toModelInfo)
+  return runtime
+}
+
+function disposeSession() {
+  denyAllPending('session dispose')
+  fileSnapshots.clear()
+  try {
+    session?.dispose?.()
+  } catch (error) {
+    log('dispose failed', String(error))
+  }
+  session = null
+}
+
+function attachSession(agentSession) {
+  agentSession.agent.beforeToolCall = async (context, signal) => {
+    const toolCall = context.toolCall
+    const toolName = toolCall?.name ?? ''
+    const blocked = guardToolCall(toolName, context.args)
+    if (blocked) {
+      send({ type: 'notice', level: 'warn', text: blocked })
+      return { block: true, reason: blocked }
+    }
+    await captureBeforeWrite(toolCall, context.args)
+    if (!needsApproval(toolName)) return undefined
+    return requestApproval(toolCall, context.args, signal)
+  }
+
+  agentSession.subscribe((event) => {
+    switch (event.type) {
+      case 'agent_start':
+        runTurnFiles = new Map()
+        pendingDiffTasks.clear()
+        send({ type: 'run-start' })
+        break
+      case 'message_update': {
+        const delta = event.assistantMessageEvent
+        if (delta.type === 'text_delta') send({ type: 'text-delta', delta: delta.delta })
+        else if (delta.type === 'thinking_delta') send({ type: 'thinking-delta', delta: delta.delta })
+        break
+      }
+      case 'message_end': {
+        if (event.message?.role === 'assistant') {
+          const blocks = assistantBlocks(event.message)
+          send({ type: 'assistant-end', text: blocks.text, thinking: blocks.thinking })
+          const usage = usageOf(event.message)
+          if (usage) send({ type: 'status', usage, context: contextInfo() })
+        }
+        break
+      }
+      case 'tool_execution_start':
+        send({
+          type: 'tool-start',
+          toolCallId: event.toolCallId,
+          toolName: event.toolName,
+          args: event.args
+        })
+        break
+      case 'tool_execution_update':
+        send({
+          type: 'tool-update',
+          toolCallId: event.toolCallId,
+          text: textOfContent(event.partialResult?.content ?? event.partialResult)
+        })
+        break
+      case 'tool_execution_end': {
+        const task = (async () => {
+          const diff = await diffForToolEnd(event)
+          if (diff && diff.path) {
+            const prev = runTurnFiles.get(diff.path) ?? {
+              path: diff.path,
+              additions: 0,
+              deletions: 0,
+              status: diff.status ?? 'modified',
+              patch: diff.patch
+            }
+            prev.additions += diff.additions
+            prev.deletions += diff.deletions
+            prev.patch = diff.patch
+            if (diff.status === 'added') prev.status = 'added'
+            runTurnFiles.set(diff.path, prev)
+          }
+          send({
+            type: 'tool-end',
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            output: textOfContent(event.result?.content ?? event.result),
+            isError: !!event.isError,
+            durationMs: event.durationMs,
+            ...(diff ? { diff } : {})
+          })
+        })()
+        pendingDiffTasks.add(task)
+        void task.finally(() => pendingDiffTasks.delete(task))
+        break
+      }
+      case 'agent_settled':
+        void (async () => {
+          if (pendingDiffTasks.size > 0) {
+            await Promise.allSettled([...pendingDiffTasks])
+          }
+          const files = [...runTurnFiles.values()]
+          const sessionFile = session?.sessionFile
+          if (sessionFile && files.length > 0) {
+            const userCount = (session?.messages ?? []).filter((message) => message.role === 'user').length
+            persistSessionTurnFiles(sessionFile, Math.max(0, userCount - 1), files)
+          }
+          send({
+            type: 'run-end',
+            aborted: !!event.aborted,
+            entryId: session?.sessionManager?.getLeafId?.() ?? undefined,
+            ...(files.length > 0 ? { files } : {})
+          })
+          send({ type: 'status', context: contextInfo() })
+          runTurnFiles = new Map()
+        })()
+        break
+      case 'compaction_start':
+        send({ type: 'notice', level: 'info', text: '正在压缩上下文…' })
+        break
+      case 'compaction_end':
+        send({ type: 'notice', level: 'info', text: event.aborted ? '上下文压缩已取消' : '上下文已压缩' })
+        send({ type: 'status', context: contextInfo() })
+        break
+      case 'auto_retry_start':
+        send({
+          type: 'notice',
+          level: 'warn',
+          text: `模型请求失败，正在重试（${event.attempt}/${event.maxAttempts}）`
+        })
+        break
+      case 'session_info_changed':
+        send({ type: 'session-meta', session: { ...sessionMeta(), name: event.name } })
+        break
+      default:
+        break
+    }
+  })
+}
+
+/**
+ * 编辑消息：把会话文件截断到目标用户消息之前，重新打开会话（静默），
+ * 之后正常发送新的 prompt，从而覆盖旧消息及其后续内容。
+ */
+
+function lastUserEntryId() {
+  const entries = session?.sessionManager?.getEntries?.() ?? []
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]
+    if (entry.type === 'message' && entry.message?.role === 'user') return entry.id
+  }
+  return undefined
+}
+
+/** prompt 之后用户消息才写入会话；轮询到新的 entry id 再通知渲染层 */
+function announceUserEntry(previousId) {
+  let tries = 20
+  const attempt = () => {
+    const id = lastUserEntryId()
+    if (id && id !== previousId) {
+      send({ type: 'user-entry', entryId: id })
+      return
+    }
+    if (tries-- > 0) setTimeout(attempt, 30)
+  }
+  setTimeout(attempt, 0)
+}
+
+async function truncateSessionForEdit(entryId, replaceLast) {
+  if (!session?.sessionFile) throw new Error('当前会话还没有写入磁盘，无法编辑')
+  if (session.isStreaming) await session.abort()
+  const file = session.sessionFile
+  const raw = readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+  if (raw.length === 0) throw new Error('会话文件为空')
+  const header = raw[0]
+  const entries = raw.slice(1).map((line) => JSON.parse(line))
+  let index = -1
+  if (entryId) {
+    index = entries.findIndex((entry) => entry.id === entryId)
+  } else {
+    for (let cursor = entries.length - 1; cursor >= 0; cursor--) {
+      const entry = entries[cursor]
+      if (entry.type === 'message' && entry.message?.role === 'user') {
+        index = cursor
+        break
+      }
+    }
+  }
+  if (index < 0) throw new Error('没有找到要编辑的消息')
+  const keep = entries.slice(0, index)
+  writeFileSync(
+    file,
+    `${[header, ...keep.map((entry) => JSON.stringify(entry))].join('\n')}\n`,
+    'utf8'
+  )
+  disposeSession()
+  await startPiSession({ file, newCwd: cwd ?? process.cwd(), silent: true })
+}
+
+async function startPiSession({ file, newCwd, model, tools, all, sessionManager: providedManager, silent }) {
+  const { createAgentSession, SessionManager, SettingsManager, getAgentDir } = await ensureSdk()
+  disposeSession()
+
+  cwd = newCwd ?? cwd
+  if (!cwd) throw new Error('缺少工作区路径')
+
+  const agentDir = getAgentDir()
+  const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
+  const sessionManager = providedManager ?? (file ? SessionManager.open(file) : SessionManager.create(cwd))
+
+  const options = {
+    cwd,
+    agentDir,
+    modelRuntime: await ensureRuntime(),
+    sessionManager,
+    settingsManager
+  }
+  const preferred = model ?? preferredDefaultModel ?? selectedModel
+  if (preferred) {
+    const resolved = runtime.getModel(preferred.provider, preferred.id)
+    if (resolved) options.model = resolved
+  }
+
+  const { session: created } = await createAgentSession(options)
+  if (!all && Array.isArray(tools)) {
+    const available = new Set((created.getAllTools?.() ?? []).map((tool) => tool.name))
+    created.setActiveToolsByName(tools.filter((name) => available.has(name)))
+  }
+  session = created
+  selectedModel = toModelInfo(created.model) ?? selectedModel
+  thinking = created.thinkingLevel ?? thinking
+
+  attachSession(created)
+
+  const meta = sessionMeta()
+  send({ type: 'tools', active: created.getActiveToolNames() })
+  if (silent) return
+  send({
+    type: 'session',
+    session: { ...meta, messageCount: created.messages?.length ?? 0 },
+    messages: buildTranscript(created),
+    model: toModelInfo(created.model),
+    thinking,
+    context: contextInfo()
+  })
+}
+
+async function handlePi(command) {
+  switch (command.type) {
+    case 'init': {
+      cwd = command.cwd
+      if (command.model) preferredDefaultModel = command.model
+      await ensureRuntime()
+      await ensureDefaultSubagents()
+      send({ type: 'ready', node: process.versions.node, mode: 'pi', cwd })
+      send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
+      break
+    }
+    case 'new-session':
+      await startPiSession({ newCwd: command.cwd ?? cwd, tools: command.tools, all: command.all })
+      break
+    case 'open-session':
+      await startPiSession({ file: command.file, newCwd: cwd })
+      break
+    case 'list-sessions':
+      send({ type: 'sessions', sessions: await listSessions() })
+      break
+    case 'rename-session-file':
+      await renameSessionFileOnDisk(command.file, command.name)
+      break
+    case 'archive-session':
+      await archiveSessionToStore(command.file)
+      break
+    case 'delete-session':
+      await deleteSessionOnDisk(command.file)
+      break
+    case 'list-archived':
+      await sendArchived()
+      break
+    case 'unarchive-session':
+      await restoreArchivedSession(command.file)
+      break
+    case 'delete-archived':
+      await deleteArchivedSession(command.file)
+      break
+    case 'delete-archived-batch':
+      await deleteArchivedSessions(command.files)
+      break
+    case 'list-models': {
+      await ensureRuntime()
+      send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
+      break
+    }
+    case 'prompt': {
+      if (!session) throw new Error('没有活动会话')
+      if (command.editEntryId || command.replaceLast) {
+        await truncateSessionForEdit(command.editEntryId, !!command.replaceLast)
+      }
+      const behavior = command.behavior
+      const text = command.skill ? await promptWithSkill(command.skill, command.text) : command.text
+      const previousUserId = lastUserEntryId()
+      const promise = session.prompt(text, behavior ? { streamingBehavior: behavior } : undefined)
+      announceUserEntry(previousUserId)
+      promise.catch((error) => {
+        send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+      })
+      await promise
+      break
+    }
+    case 'abort':
+      denyAllPending('abort')
+      await session?.abort?.()
+      break
+    case 'set-model': {
+      if (!session) throw new Error('没有活动会话')
+      const model = runtime?.getModel(command.provider, command.modelId)
+      if (!model) throw new Error(`未找到模型 ${command.provider}/${command.modelId}`)
+      await session.setModel(model)
+      selectedModel = toModelInfo(session.model) ?? selectedModel
+      send({ type: 'status', model: selectedModel, thinking })
+      break
+    }
+    case 'set-thinking': {
+      if (!session) throw new Error('没有活动会话')
+      session.setThinkingLevel(command.level)
+      thinking = command.level
+      send({ type: 'status', thinking })
+      break
+    }
+    case 'approval': {
+      const finish = pendingApprovals.get(command.requestId)
+      if (!finish) {
+        send({ type: 'approval-resolved', requestId: command.requestId, decision: 'deny' })
+        break
+      }
+      finish(command.decision)
+      break
+    }
+    case 'set-session-name': {
+      if (!session) throw new Error('没有活动会话')
+      const name = String(command.name ?? '').trim()
+      session.setSessionName(name || undefined)
+      send({ type: 'session-meta', session: { ...sessionMeta(), name: name || undefined } })
+      break
+    }
+    case 'settings-snapshot': {
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'set-mcp-enabled': {
+      await setMcpServerEnabled(command.name, !!command.enabled, command.scope ?? 'global')
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'list-files': {
+      send({ type: 'files', files: await listWorkspaceFiles(command.query) })
+      break
+    }
+    case 'list-dir': {
+      const dir = listDirectory(command.path)
+      send({ type: 'dir-entries', path: dir.path, entries: dir.entries })
+      break
+    }
+    case 'read-file':
+      await sendFilePreview(command.path)
+      break
+    case 'list-tree': {
+      const dir = listDirectory(command.path)
+      send({ type: 'tree-entries', path: dir.path, entries: dir.entries })
+      break
+    }
+    case 'context-details': {
+      send({ type: 'context-details', details: contextDetails() })
+      break
+    }
+    case 'set-active-tools': {
+      if (!session) throw new Error('没有活动会话')
+      const available = new Set(allToolNames())
+      const chosen = command.all
+        ? [...available]
+        : (command.tools ?? []).filter((name) => available.has(name))
+      session.setActiveToolsByName(chosen)
+      send({ type: 'tools', active: session.getActiveToolNames() })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'update-model': {
+      await updateModelEntry(command)
+      send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'install-skill': {
+      const dest = await installSkillFromSource(command.source)
+      send({ type: 'notice', level: 'info', text: `技能已安装到 ${dest}` })
+      if (session && !session.isStreaming) await session.reload()
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'set-model-enabled': {
+      await setModelEnabled(command.provider, command.modelId, !!command.enabled)
+      send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'set-default-model': {
+      await setDefaultModel(command.provider, command.modelId)
+      send({ type: 'status', model: selectedModel ?? undefined })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'branch-session': {
+      const source = command.file ?? session?.sessionFile
+      if (!source) throw new Error('当前会话还没有写入磁盘，先发一条消息再分支')
+      const header = JSON.parse(readFileSync(source, 'utf8').split(/\r?\n/).filter(Boolean)[0])
+      const sameProject = !command.file || header.cwd === cwd
+      await createSessionBranch({ source, entryId: command.entryId, keepOpen: sameProject })
+      if (!command.file) {
+        send({ type: 'notice', level: 'info', text: '已从该轮创建会话分支' })
+      }
+      break
+    }
+    case 'add-model': {
+      await addModelEntry(command)
+      send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
+      send({ type: 'notice', level: 'info', text: `已添加模型 ${command.provider}/${command.id}，新会话生效` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'add-subagent': {
+      const file = await addSubagentEntry(command)
+      send({ type: 'notice', level: 'info', text: `已添加子代理 ${file}` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'add-skill': {
+      const file = await addSkillEntry(command)
+      send({ type: 'notice', level: 'info', text: '技能已创建' })
+      if (session && !session.isStreaming) {
+        await session.reload()
+        send({ type: 'notice', level: 'info', text: `已加载技能 ${file}` })
+      }
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'set-subagent-settings': {
+      await writeSubagentSettings({ enabled: command.enabled, maxConcurrent: command.maxConcurrent })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'set-subagent-enabled': {
+      await setSubagentProfileEnabled(command.path, !!command.enabled)
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'set-skill-manual': {
+      await setSkillManualOnly(command.path, !!command.manual)
+      send({
+        type: 'notice',
+        level: 'info',
+        text: command.manual ? '已设为仅手动调用，重载会话后生效' : '已恢复模型可调用，重载会话后生效'
+      })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'install-package': {
+      // 插件安装只影响设置面板，不往对话里追加消息
+      await installPackageSource(command.source)
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'remove-package': {
+      await removePackageSource(command.source)
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'add-mcp-server': {
+      const names = await addMcpServers(command.scope ?? 'global', command.json, command.name)
+      send({ type: 'notice', level: 'info', text: `已添加 MCP 服务 ${names.join(', ')}，重载会话后连接` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'remove-mcp-server': {
+      await removeMcpServer(command.name, command.scope ?? 'global')
+      send({ type: 'notice', level: 'info', text: `已移除 MCP 服务 ${command.name}` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'reload-session': {
+      if (!session) throw new Error('没有活动会话')
+      await session.reload()
+      send({ type: 'notice', level: 'info', text: '配置已重载，新工具与技能已生效' })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'compact':
+      await session?.compact?.()
+      break
+    case 'shutdown':
+      disposeSession()
+      process.exit(0)
+      break
+    default:
+      break
+  }
+}
+
+// ---------------------------------------------------------------- mock 模式
+
+function startMockSession() {
+  sessionCounter += 1
+  const id = `mock-${sessionCounter}`
+  selectedModel = selectedModel ?? {
+    provider: 'mock',
+    id: 'mock-echo',
+    name: 'Mock Echo（演示）',
+    reasoning: true,
+    contextWindow: 128000,
+    maxTokens: 8192
+  }
+  send({
+    type: 'session',
+    session: { file: null, id, cwd: cwd ?? '', name: '演示会话' },
+    messages: [],
+    model: selectedModel,
+    thinking,
+    context: { tokens: 0, contextWindow: 128000, percent: 0 }
+  })
+}
+
+async function handleMock(command) {
+  switch (command.type) {
+    case 'init':
+      cwd = command.cwd
+      send({ type: 'ready', node: process.versions.node, mode: 'mock', cwd })
+      send({
+        type: 'models',
+        models: [
+          {
+            provider: 'mock',
+            id: 'mock-echo',
+            name: 'Mock Echo（演示）',
+            reasoning: true,
+            contextWindow: 128000,
+            maxTokens: 8192
+          }
+        ],
+        current: selectedModel ?? undefined
+      })
+      break
+    case 'new-session':
+    case 'open-session':
+      startMockSession()
+      break
+    case 'list-sessions':
+      send({ type: 'sessions', sessions: [] })
+      break
+    case 'list-archived':
+      send({ type: 'archived', sessions: [] })
+      break
+    case 'rename-session-file':
+    case 'archive-session':
+    case 'delete-session':
+    case 'unarchive-session':
+    case 'delete-archived':
+    case 'delete-archived-batch':
+    case 'branch-session':
+      break
+    case 'list-models':
+      send({ type: 'models', models: selectedModel ? [selectedModel] : [] })
+      break
+    case 'list-files':
+      send({ type: 'files', files: [] })
+      break
+    case 'list-dir':
+      send({ type: 'dir-entries', path: '', entries: [] })
+      break
+    case 'read-file':
+      send({ type: 'file-preview', path: command.path, content: '', size: 0, truncated: false, binary: false })
+      break
+    case 'list-tree':
+      send({ type: 'tree-entries', path: command.path ?? '', entries: [] })
+      break
+    case 'context-details':
+      send({ type: 'context-details', details: { tokens: 0, contextWindow: 128000, percent: 0, systemTokens: 0, toolTokens: 0, messageTokens: 0 } })
+      break
+    case 'settings-snapshot':
+      send({
+        type: 'settings',
+        snapshot: {
+          cwd: cwd ?? '',
+          agentDir: '',
+          models: selectedModel ? [selectedModel] : [],
+          currentModel: selectedModel ?? undefined,
+          skills: [],
+          skillDiagnostics: [],
+          packages: [],
+          extensions: [],
+          extensionErrors: [],
+          extensionWarnings: [],
+          subagentTools: [],
+          subagents: { enabled: true, maxConcurrent: 10, settingsPath: '', profiles: [] },
+          tools: [],
+          activeTools: [],
+          mcpServers: [],
+          mcpErrors: [],
+          paths: {}
+        }
+      })
+      break
+    case 'prompt':
+      send({ type: 'run-start' })
+      await mockRun(command.text)
+      break
+    case 'abort':
+      mockAborted = true
+      break
+    case 'shutdown':
+      process.exit(0)
+      break
+    default:
+      break
+  }
+}
+
+let mockAborted = false
+
+async function mockRun(text) {
+  mockAborted = false
+  const think = '用户希望我演示一次完整的工具调用流程。'
+  for (const chunk of chunkText(think, 8)) {
+    if (mockAborted) break
+    send({ type: 'thinking-delta', delta: chunk })
+    await sleep(30)
+  }
+  const intro = `收到：「${text}」。这是演示模式，下面模拟一次 bash 调用。`
+  for (const chunk of chunkText(intro, 4)) {
+    if (mockAborted) break
+    send({ type: 'text-delta', delta: chunk })
+    await sleep(25)
+  }
+  send({ type: 'assistant-end', text: intro, thinking: think })
+
+  const requestId = randomUUID()
+  const toolCallId = randomUUID()
+  send({ type: 'approval-required', requestId, toolCallId, toolName: 'bash', args: { command: 'ls -la' } })
+  send({ type: 'tool-start', toolCallId, toolName: 'bash', args: { command: 'ls -la' } })
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 15000)
+    pendingApprovals.set(requestId, (decision) => {
+      clearTimeout(timer)
+      resolve(decision)
+    })
+  })
+  send({ type: 'tool-end', toolCallId, toolName: 'bash', output: 'total 24\ndrwxr-xr-x  6 user staff  192 .\n', isError: false, durationMs: 42 })
+
+  const outro = '演示结束。配置好模型后，这个位置会显示真实执行结果。'
+  for (const chunk of chunkText(outro, 6)) {
+    if (mockAborted) break
+    send({ type: 'text-delta', delta: chunk })
+    await sleep(20)
+  }
+  send({ type: 'assistant-end', text: outro, thinking: '' })
+  send({ type: 'run-end', aborted: mockAborted })
+}
+
+function chunkText(text, size) {
+  const chunks = []
+  for (let index = 0; index < text.length; index += size) chunks.push(text.slice(index, index + size))
+  return chunks
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// ---------------------------------------------------------------- 入口
+
+process.on('message', async (command) => {
+  if (!command || typeof command.type !== 'string') return
+  try {
+    if (mode === 'mock') await handleMock(command)
+    else await handlePi(command)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    log('command failed', command.type, message)
+    // 插件包操作失败回设置面板，避免在会话里生成错误消息
+    if (command.type === 'install-package' || command.type === 'remove-package') {
+      send({ type: 'settings-error', message })
+    } else {
+      send({ type: 'error', message })
+    }
+    if (command.type === 'prompt') send({ type: 'run-end', aborted: true })
+  }
+})
+
+process.on('uncaughtException', (error) => {
+  log('uncaught', error?.stack ?? String(error))
+  send({ type: 'error', message: `agent host 异常：${error?.message ?? error}` })
+})
+
+process.on('unhandledRejection', (error) => {
+  log('unhandledRejection', String(error))
+})
+
+process.on('disconnect', () => process.exit(0))
+
+log(`started pid=${process.pid} node=${process.versions.node} mode=${mode}`)

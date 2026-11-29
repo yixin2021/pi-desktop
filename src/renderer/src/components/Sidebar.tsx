@@ -1,0 +1,541 @@
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { useAppStore, workspaceName } from '../store/app-store'
+import type { SessionMeta } from '../../../shared/protocol'
+import { Icon } from './Icon'
+
+function relativeTime(ts?: number): string {
+  if (!ts) return ''
+  const diff = Date.now() - ts
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
+  const date = new Date(ts)
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  }
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  if (date.toDateString() === yesterday.toDateString()) return '昨天'
+  return `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+function sessionTitle(item: SessionMeta): string {
+  if (item.name) return item.name
+  const first = (item.firstMessage ?? '').replace(/\s+/g, ' ').trim()
+  if (!first) return '空会话'
+  return first.length > 26 ? `${first.slice(0, 26)}…` : first
+}
+
+export function Sidebar(): ReactElement {
+  const active = useAppStore((state) => state.active)
+  const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
+  const chooseWorkspace = useAppStore((state) => state.chooseWorkspace)
+  const switchWorkspace = useAppStore((state) => state.switchWorkspace)
+  const closeWorkspace = useAppStore((state) => state.closeWorkspace)
+  const newSession = useAppStore((state) => state.newSession)
+  const openSession = useAppStore((state) => state.openSession)
+  const renameSessionFile = useAppStore((state) => state.renameSessionFile)
+  const branchSessionFromFile = useAppStore((state) => state.branchSessionFromFile)
+  const archiveSession = useAppStore((state) => state.archiveSession)
+  const deleteSessionFile = useAppStore((state) => state.deleteSessionFile)
+  const openSettings = useAppStore((state) => state.openSettings)
+  const retrySessions = useAppStore((state) => state.retrySessions)
+
+  const allSessions = useAppStore((state) => state.allSessions)
+  const sessionsLoaded = useAppStore((state) => state.sessionsLoaded)
+
+  const status = useAppStore(
+    useShallow((state) => {
+      const map: Record<string, string> = {}
+      for (const path of state.recentWorkspaces) {
+        const slice = state.slices[path]
+        map[path] = `${slice?.streaming ? 1 : 0}:${slice?.approvals.length ?? 0}`
+      }
+      return map
+    })
+  )
+
+  const activeSessionsError = useAppStore((state) =>
+    state.active ? state.slices[state.active]?.sessionsError ?? null : null
+  )
+  const currentSession = useAppStore((state) =>
+    state.active ? state.slices[state.active]?.session ?? null : null
+  )
+
+  const [search, setSearch] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const query = search.trim().toLowerCase()
+  const results = useMemo(() => {
+    if (!query) return []
+    const seen = new Set<string>()
+    const matches: SessionMeta[] = []
+    for (const item of allSessions) {
+      const key = item.file ?? item.id
+      if (seen.has(key)) continue
+      seen.add(key)
+      const haystack = `${item.name ?? ''} ${item.firstMessage ?? ''} ${item.cwd}`
+      if (haystack.toLowerCase().includes(query)) matches.push(item)
+    }
+    return matches.slice(0, 60)
+  }, [allSessions, query])
+
+  const openSearchResult = async (item: SessionMeta): Promise<void> => {
+    if (!item.file) return
+    if (item.cwd !== active) await switchWorkspace(item.cwd)
+    openSession(item.file)
+    setSearch('')
+  }
+
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(active ? [active] : []))
+  const [showAll, setShowAll] = useState<Set<string>>(new Set())
+  const [editing, setEditing] = useState<{ file: string; value: string } | null>(null)
+  const [menu, setMenu] = useState<{
+    x: number
+    y: number
+    file: string
+    name: string
+    title: string
+  } | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<{ file: string; title: string } | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  const openMenu = (event: ReactMouseEvent, item: SessionMeta): void => {
+    if (!item.file) return
+    event.preventDefault()
+    event.stopPropagation()
+    setMenu({
+      x: event.clientX,
+      y: event.clientY,
+      file: item.file,
+      name: item.name ?? '',
+      title: sessionTitle(item)
+    })
+  }
+
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: Event): void => {
+      if (menuRef.current?.contains(event.target as Node)) return
+      setMenu(null)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenu(null)
+    }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [menu])
+
+  useEffect(() => {
+    if (!active) return
+    setExpanded((prev) => (prev.has(active) ? prev : new Set(prev).add(active)))
+  }, [active])
+
+  const toggleExpanded = (path: string): void => {
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }
+
+  const handleWorkspaceClick = (path: string): void => {
+    if (path !== active) {
+      // 切到别的项目时展开它；点当前项目则开/合
+      void switchWorkspace(path)
+      setExpanded((prev) => (prev.has(path) ? prev : new Set(prev).add(path)))
+      return
+    }
+    toggleExpanded(path)
+  }
+
+  const renderSession = (item: SessionMeta): ReactElement => {
+    const key = item.file ?? item.id
+    if (editing?.file === key) {
+      return (
+        <input
+          key={key}
+          className="session-rename is-sub"
+          value={editing.value}
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setEditing({ file: key, value: event.target.value })}
+          onBlur={() => {
+            if (editing) renameSessionFile(editing.file, editing.value)
+            setEditing(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              renameSessionFile(editing.file, editing.value)
+              setEditing(null)
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              setEditing(null)
+            }
+          }}
+        />
+      )
+    }
+    const openRowMenu = (event: ReactMouseEvent<HTMLButtonElement>, file: string): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      const rect = event.currentTarget.getBoundingClientRect()
+      setMenu({
+        x: rect.left,
+        y: rect.bottom + 4,
+        file,
+        name: item.name ?? '',
+        title: sessionTitle(item)
+      })
+    }
+    return (
+      <div
+        key={key}
+        className={`session-subitem ${currentSession?.file === item.file ? 'is-active' : ''}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => item.file && openSession(item.file)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            if (item.file) openSession(item.file)
+          }
+        }}
+        onContextMenu={(event) => openMenu(event, item)}
+        onDoubleClick={(event) => {
+          event.preventDefault()
+          if (item.file) setEditing({ file: item.file, value: item.name ?? '' })
+        }}
+        title={sessionTitle(item)}
+      >
+        <Icon name="message" size={13} />
+        <span className="session-title">{sessionTitle(item)}</span>
+        <span className="session-time">{relativeTime(item.modified)}</span>
+        {item.file ? (
+          <span className="session-actions">
+            <button
+              className="session-action"
+              type="button"
+              title="归档"
+              onClick={(event) => {
+                event.stopPropagation()
+                archiveSession(item.file!)
+              }}
+            >
+              <Icon name="archive" size={13} />
+            </button>
+            <button
+              className="session-action"
+              type="button"
+              title="更多"
+              onClick={(event) => openRowMenu(event, item.file!)}
+            >
+              <Icon name="more" size={13} />
+            </button>
+          </span>
+        ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-top" />
+
+      <div className="sidebar-actions">
+        <button className="new-chat" onClick={newSession} type="button">
+          <Icon name="plus" size={15} />
+          <span>新建会话</span>
+          <kbd>
+            <span className="cmd">⌘</span>
+            <span className="key">N</span>
+          </kbd>
+        </button>
+        <div
+          className="workspace-add-row"
+          role="button"
+          tabIndex={0}
+          title="打开项目目录"
+          onClick={() => void chooseWorkspace()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              void chooseWorkspace()
+            }
+          }}
+        >
+          <Icon name="folder" size={14} />
+          <span>项目</span>
+          <button
+            className={`ws-action ${searchOpen ? 'is-active' : ''}`}
+            type="button"
+            title="搜索会话"
+            onClick={(event) => {
+              event.stopPropagation()
+              setSearchOpen(!searchOpen)
+              if (searchOpen) setSearch('')
+            }}
+          >
+            <Icon name="search" size={13} />
+          </button>
+          <button
+            className="ws-action"
+            type="button"
+            title="打开项目"
+            onClick={(event) => {
+              event.stopPropagation()
+              void chooseWorkspace()
+            }}
+          >
+            <Icon name="plus" size={13} />
+          </button>
+        </div>
+        {searchOpen ? (
+          <div className="sidebar-search">
+            <Icon name="search" size={13} />
+            <input
+              autoFocus
+              value={search}
+              placeholder="搜索会话"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            {search ? (
+              <button type="button" title="清除" onClick={() => setSearch('')}>
+                <Icon name="x" size={11} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="sidebar-scroll">
+        {searchOpen && query ? (
+          <div className="search-results">
+            {results.length > 0 ? (
+              results.map((item) => (
+                <button
+                  key={item.file ?? item.id}
+                  className="search-result"
+                  type="button"
+                  onClick={() => void openSearchResult(item)}
+                  onContextMenu={(event) => openMenu(event, item)}
+                  title={item.firstMessage ?? item.name ?? ''}
+                >
+                  <Icon name="message" size={13} />
+                  <span className="search-result-main">
+                    <span className="search-result-title">{sessionTitle(item)}</span>
+                    <span className="search-result-meta">
+                      {workspaceName(item.cwd)} · {relativeTime(item.modified)}
+                    </span>
+                  </span>
+                </button>
+              ))
+            ) : (
+              <div className="session-sublist-empty">没有匹配的会话</div>
+            )}
+          </div>
+        ) : null}
+        {(!searchOpen || !query) && recentWorkspaces.map((path) => {
+          const [running, approvals] = (status[path] ?? '0:0').split(':').map(Number)
+          const isActive = path === active
+          const isExpanded = expanded.has(path)
+          const sessions = allSessions.filter((item) => item.cwd === path)
+          const sessionsLoading = sessions.length === 0 && !sessionsLoaded
+          const sessionsError = isActive ? activeSessionsError : null
+          return (
+            <div className={`ws-group ${isActive ? 'is-active' : ''}`} key={path}>
+              <div
+                className={`workspace-item ${isActive ? 'is-active' : ''}`}
+                role="button"
+                tabIndex={0}
+                title={path}
+                onClick={() => handleWorkspaceClick(path)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    handleWorkspaceClick(path)
+                  }
+                }}
+              >
+                <button
+                  className={`ws-chevron ${isExpanded ? 'is-open' : ''}`}
+                  type="button"
+                  title={isExpanded ? '收起会话' : '展开会话'}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    toggleExpanded(path)
+                  }}
+                >
+                  <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11} />
+                </button>
+                <Icon name="folder" size={14} />
+                <span className="workspace-item-name">{workspaceName(path)}</span>
+                {approvals > 0 ? <span className="workspace-badge">{approvals}</span> : null}
+                {running ? <span className="workspace-pulse" title="正在运行" /> : null}
+                <button
+                  className="workspace-remove"
+                  type="button"
+                  title="从列表移除（会停止该工作区的 agent）"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void closeWorkspace(path)
+                  }}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </div>
+              {isExpanded ? (
+                <div className="session-sublist">
+                  {sessions.length > 0 ? (
+                    <>
+                      {(showAll.has(path) ? sessions : sessions.slice(0, 8)).map(renderSession)}
+                      {sessions.length > 8 ? (
+                        <button
+                          className="session-more"
+                          type="button"
+                          onClick={() =>
+                            setShowAll((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(path)) next.delete(path)
+                              else next.add(path)
+                              return next
+                            })
+                          }
+                        >
+                          {showAll.has(path) ? '收起' : `还有 ${sessions.length - 8} 个会话`}
+                        </button>
+                      ) : null}
+                    </>
+                  ) : sessionsLoading ? (
+                    <div className="session-skeleton" aria-busy="true" aria-label="会话加载中">
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                  ) : sessionsError ? (
+                    <button className="session-retry" type="button" title={sessionsError} onClick={retrySessions}>
+                      加载失败，重试
+                    </button>
+                  ) : (
+                    <div className="session-sublist-empty">{running ? '会话加载中…' : '还没有会话'}</div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+        {(!searchOpen || !query) && recentWorkspaces.length === 0 ? (
+          <div className="workspace-empty">还没有项目</div>
+        ) : null}
+      </div>
+
+      <div className="sidebar-bottom">
+        <div className="brand">
+          <span className="brand-mark">π</span>
+          <span className="brand-name">pi desktop</span>
+        </div>
+        <button className="icon-button" type="button" title="设置" onClick={openSettings}>
+          <Icon name="gear" size={16} />
+        </button>
+      </div>
+
+      {menu ? (
+        <div
+          ref={menuRef}
+          className="session-menu"
+          role="menu"
+          style={{
+            left: Math.max(8, Math.min(menu.x, window.innerWidth - 184)),
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 164))
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setEditing({ file: menu.file, value: menu.name })
+              setMenu(null)
+            }}
+          >
+            <Icon name="pencil" size={13} />
+            重命名
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              branchSessionFromFile(menu.file)
+              setMenu(null)
+            }}
+          >
+            <Icon name="git-branch" size={13} />
+            创建分支
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              archiveSession(menu.file)
+              setMenu(null)
+            }}
+          >
+            <Icon name="archive" size={13} />
+            归档
+          </button>
+          <div className="session-menu-sep" />
+          <button
+            className="is-danger"
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setPendingDelete({ file: menu.file, title: menu.title })
+              setMenu(null)
+            }}
+          >
+            <Icon name="trash" size={13} />
+            永久删除
+          </button>
+        </div>
+      ) : null}
+
+      {pendingDelete ? (
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPendingDelete(null)
+          }}
+        >
+          <div className="modal confirm-modal" role="dialog" aria-label="永久删除会话">
+            <div className="confirm-head">永久删除会话？</div>
+            <p className="confirm-body">
+              <span>“{pendingDelete.title}”</span> 删除后无法恢复。
+            </p>
+            <div className="modal-foot">
+              <button className="settings-ghost" type="button" onClick={() => setPendingDelete(null)}>
+                取消
+              </button>
+              <button
+                className="settings-button is-danger"
+                type="button"
+                onClick={() => {
+                  deleteSessionFile(pendingDelete.file)
+                  setPendingDelete(null)
+                }}
+              >
+                永久删除
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </aside>
+  )
+}

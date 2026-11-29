@@ -1,0 +1,131 @@
+import { useEffect, type ReactElement } from 'react'
+import { startI18n } from './lib/i18n'
+import { useAppStore, useWorkspace, workspaceName } from './store/app-store'
+import { ChatView } from './components/ChatView'
+import { Icon } from './components/Icon'
+import { ToolsDialog } from './components/ToolsDialog'
+import { SettingsPanel } from './components/SettingsPanel'
+import { Sidebar } from './components/Sidebar'
+import { FilePanel } from './components/FilePanel'
+import { SelectionQuote } from './components/SelectionQuote'
+
+function Header(): ReactElement {
+  const active = useAppStore((state) => state.active)
+  const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
+  const filePanelOpen = useAppStore((state) => state.filePanelOpen)
+  const { session, messages, streaming } = useWorkspace()
+
+  const firstUser = messages.find((item) => item.kind === 'user')
+  const fallback = firstUser && firstUser.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ') : '新会话'
+  const title = session?.name || (fallback.length > 42 ? `${fallback.slice(0, 42)}…` : fallback)
+
+  return (
+    <header className="main-header">
+      <div className="header-title">
+        <span className="header-name">{title}</span>
+        <span className="header-path" title={active ?? ''}>
+          {workspaceName(active)}
+        </span>
+      </div>
+      <div className="header-actions">
+        {streaming ? (
+          <span className="run-badge">
+            <span className="spinner" />
+            运行中
+          </span>
+        ) : null}
+        <button
+          className={`icon-button ${filePanelOpen ? 'is-active' : ''}`}
+          type="button"
+          title="文件与目录"
+          onClick={toggleFilePanel}
+        >
+          <Icon name="panel" size={15} />
+        </button>
+      </div>
+    </header>
+  )
+}
+
+function Welcome(): ReactElement {
+  const chooseWorkspace = useAppStore((state) => state.chooseWorkspace)
+  const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
+  const switchWorkspace = useAppStore((state) => state.switchWorkspace)
+
+  return (
+    <div className="welcome">
+      <div className="welcome-inner">
+        <div className="welcome-mark">π</div>
+        <h1>Pi Desktop</h1>
+        <p>选择一个工作区开始。pi 会在这个目录里读写文件、执行命令，并在动手前征求你的同意。</p>
+        <button className="welcome-button" type="button" onClick={() => void chooseWorkspace()}>
+          <Icon name="folder" size={16} />
+          选择工作区
+        </button>
+        {recentWorkspaces.length > 0 ? (
+          <div className="welcome-recents">
+            <span className="welcome-recents-label">最近</span>
+            {recentWorkspaces.slice(0, 5).map((item) => (
+              <button
+                key={item}
+                type="button"
+                className="welcome-recent"
+                title={item}
+                onClick={() => void switchWorkspace(item)}
+              >
+                {workspaceName(item)}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+export default function App(): ReactElement {
+  const init = useAppStore((state) => state.init)
+  const newSession = useAppStore((state) => state.newSession)
+  const active = useAppStore((state) => state.active)
+  const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
+  const initialized = useAppStore((state) => state.initialized)
+  const locale = useAppStore((state) => state.locale)
+
+  useEffect(() => {
+    void init()
+  }, [init])
+
+  useEffect(() => startI18n(locale), [locale])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        newSession()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [newSession])
+
+  if (!initialized) return <div className="boot-splash" />
+  if (!active) return <Welcome />
+
+  return (
+    <div className="app">
+      <Sidebar />
+      <main className="main">
+        <Header />
+        <div className="main-body">
+          <div className="chat-main">
+            <ChatView />
+          </div>
+          <FilePanel key={active ?? 'none'} />
+        </div>
+      </main>
+      <SelectionQuote />
+      <SettingsPanel />
+      <ToolsDialog />
+    </div>
+  )
+}

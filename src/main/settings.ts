@@ -1,0 +1,94 @@
+import { app } from 'electron'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { DesktopSettings } from '../shared/protocol'
+
+const DEFAULTS: DesktopSettings = {
+  workspace: null,
+  recentWorkspaces: [],
+  theme: 'system',
+  lastSessionFile: null
+}
+
+let cached: DesktopSettings | null = null
+
+/** dev* 是当前进程的自动化开关，不落盘，也不从磁盘恢复 */
+function withoutDevFields(settings: DesktopSettings): DesktopSettings {
+  const copy = { ...settings }
+  delete copy.devAutoprompt
+  delete copy.devAutoApprove
+  delete copy.devFreshSession
+  delete copy.devExpandTools
+  delete copy.devSwitchPlan
+  return copy
+}
+
+function settingsPath(): string {
+  return join(app.getPath('userData'), 'settings.json')
+}
+
+export function getSettings(): DesktopSettings {
+  if (cached) return cached
+  try {
+    const raw = readFileSync(settingsPath(), 'utf8')
+    cached = withoutDevFields({ ...DEFAULTS, ...(JSON.parse(raw) as Partial<DesktopSettings>) })
+  } catch {
+    cached = { ...DEFAULTS }
+  }
+  // 开发/自动化场景可直接指定工作区，优先级高于已保存的设置
+  const envWorkspace = process.env.PI_DESKTOP_WORKSPACE
+  if (envWorkspace && existsSync(envWorkspace)) {
+    cached = {
+      ...cached,
+      workspace: envWorkspace,
+      recentWorkspaces: [envWorkspace, ...cached.recentWorkspaces.filter((item) => item !== envWorkspace)]
+    }
+  }
+  if (process.env.PI_DESKTOP_AUTOPROMPT) {
+    cached = { ...cached, devAutoprompt: process.env.PI_DESKTOP_AUTOPROMPT }
+  }
+  if (process.env.PI_DESKTOP_FRESH === '1') {
+    cached = { ...cached, devFreshSession: true, lastSessionFile: null }
+  }
+  if (process.env.PI_DESKTOP_AUTOAPPROVE === '1') {
+    cached = { ...cached, devAutoApprove: true }
+  }
+  if (process.env.PI_DESKTOP_EXPAND_TOOLS === '1') {
+    cached = { ...cached, devExpandTools: true }
+  }
+  const switchPlan = process.env.PI_DESKTOP_SWITCH_PLAN
+  if (switchPlan) {
+    const parsed = switchPlan
+      .split(';')
+      .map((entry) => {
+        const [after, ...rest] = entry.split(':')
+        return { afterMs: Number(after), workspace: rest.join(':') }
+      })
+      .filter((item) => item.workspace && Number.isFinite(item.afterMs))
+    if (parsed.length) cached = { ...cached, devSwitchPlan: parsed }
+  }
+  const envTheme = process.env.PI_DESKTOP_THEME
+  if (envTheme === 'light' || envTheme === 'dark' || envTheme === 'system') {
+    cached = { ...cached, theme: envTheme }
+  }
+  return cached
+}
+
+export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings {
+  const next = { ...getSettings(), ...patch }
+  if (next.workspace && !existsSync(next.workspace)) next.workspace = null
+  next.recentWorkspaces = [...new Set(next.recentWorkspaces.filter((item) => existsSync(item)))].slice(0, 12)
+  cached = next
+  try {
+    writeFileSync(settingsPath(), JSON.stringify(withoutDevFields(next), null, 2), 'utf8')
+  } catch {
+    // 设置写失败不阻塞主流程
+  }
+  return next
+}
+
+export function rememberWorkspace(path: string): DesktopSettings {
+  const current = getSettings()
+  const recent = [path, ...current.recentWorkspaces.filter((item) => item !== path)].slice(0, 12)
+  return updateSettings({ workspace: path, recentWorkspaces: recent })
+}

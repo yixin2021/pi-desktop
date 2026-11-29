@@ -1,0 +1,542 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactElement } from 'react'
+import type { ModelInfo, SkillInfo, ThinkingLevel } from '../../../shared/protocol'
+import { useAppStore } from '../store/app-store'
+import { Icon } from './Icon'
+import { ProviderIcon } from './ProviderIcon'
+
+const THINKING_LABELS: Record<string, string> = {
+  off: '关闭',
+  minimal: '极简',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '最大'
+}
+
+const THINKING_LEVELS: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max']
+
+function fullModelName(model: ModelInfo | null): string {
+  if (!model) return '选择模型'
+  return model.name || model.id
+}
+
+const THINKING_STEPS: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max']
+
+function useOutsideClose(onClose: () => void) {
+  const ref = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const handler = (event: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(event.target as Node)) onClose()
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [onClose])
+  return ref
+}
+
+function ModelMenu(): ReactElement {
+  const models = useAppStore((state) => (state.active ? state.slices[state.active]?.models ?? [] : []))
+  const currentModel = useAppStore((state) =>
+    state.active ? state.slices[state.active]?.currentModel ?? null : null
+  )
+  const setModel = useAppStore((state) => state.setModel)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const ref = useOutsideClose(() => setOpen(false))
+
+  const grouped = useMemo(() => {
+    const filtered = models.filter((model) => {
+      const haystack = `${model.provider} ${model.name} ${model.id}`.toLowerCase()
+      return haystack.includes(query.toLowerCase())
+    })
+    const byProvider = new Map<string, ModelInfo[]>()
+    for (const model of filtered) {
+      byProvider.set(model.provider, [...(byProvider.get(model.provider) ?? []), model])
+    }
+    return [...byProvider.entries()]
+  }, [models, query])
+
+  return (
+    <div className="chip-wrap" ref={ref}>
+      <button className={`chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
+        {currentModel ? (
+          <ProviderIcon
+            provider={currentModel.provider}
+            modelId={currentModel.id}
+            modelName={currentModel.name}
+            size={15}
+          />
+        ) : (
+          <Icon name="cpu" size={13} />
+        )}
+        <span>{fullModelName(currentModel)}</span>
+        <Icon name="chevron-down" size={11} />
+      </button>
+      {open ? (
+        <div className="popover model-popover">
+          <input
+            className="popover-search"
+            placeholder="搜索模型"
+            value={query}
+            autoFocus
+            onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
+          />
+          <div className="popover-list">
+            {grouped.map(([provider, items]) => (
+              <div key={provider}>
+                <div className="popover-group">{provider}</div>
+                {items.map((model) => (
+                  <button
+                    key={`${model.provider}/${model.id}`}
+                    type="button"
+                    className={`popover-item ${currentModel?.id === model.id ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setModel(model)
+                      setOpen(false)
+                    }}
+                  >
+                    <span className="popover-item-main">
+                      <ProviderIcon
+                        provider={model.provider}
+                        modelId={model.id}
+                        modelName={model.name}
+                        size={14}
+                      />
+                      <span className="popover-item-name">{model.name || model.id}</span>
+                    </span>
+                    <span className="popover-item-meta">
+                      {model.contextWindow ? `${Math.round(model.contextWindow / 1000)}k` : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+            {grouped.length === 0 ? <div className="popover-empty">没有匹配的模型</div> : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function ModeMenu(): ReactElement {
+  const modes = useAppStore((state) => state.modes)
+  const currentModeId = useAppStore((state) => state.currentModeId)
+  const selectMode = useAppStore((state) => state.selectMode)
+  const openTools = useAppStore((state) => state.openTools)
+  const [open, setOpen] = useState(false)
+  const ref = useOutsideClose(() => setOpen(false))
+  const current = modes.find((mode) => mode.id === currentModeId)
+
+  return (
+    <div className="chip-wrap mode-wrap" ref={ref}>
+      <button className={`mode-chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
+        <Icon name="wrench" size={13} />
+        <span>{current?.name ?? '标准'}</span>
+      </button>
+      {open ? (
+        <div className="popover mode-popover">
+          {modes.map((mode) => (
+            <button
+              key={mode.id}
+              className={`mode-menu-item ${mode.id === currentModeId ? 'is-active' : ''}`}
+              type="button"
+              onClick={() => {
+                selectMode(mode)
+                setOpen(false)
+              }}
+            >
+              <span className="mode-menu-name">{mode.name}</span>
+              <span className="mode-menu-desc">{mode.description}</span>
+              {mode.id === currentModeId ? <Icon name="check" size={13} /> : null}
+              <span className="mode-tip">
+                {mode.all ? '全部工具' : mode.tools.length > 0 ? mode.tools.join(' · ') : '不调用工具'}
+              </span>
+            </button>
+          ))}
+          <div className="mode-menu-sep" />
+          <button
+            className="mode-menu-item"
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              openTools()
+            }}
+          >
+            <span className="mode-menu-name">管理工具…</span>
+            <span className="mode-menu-desc">自定义本次对话的工具</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function ThinkingMenu(): ReactElement {
+  const thinking = useAppStore((state) => (state.active ? state.slices[state.active]?.thinking ?? 'high' : 'high'))
+  const currentModel = useAppStore((state) =>
+    state.active ? state.slices[state.active]?.currentModel ?? null : null
+  )
+  const setThinking = useAppStore((state) => state.setThinking)
+  const [open, setOpen] = useState(false)
+  const ref = useOutsideClose(() => setOpen(false))
+
+  return (
+    <div className="chip-wrap" ref={ref}>
+      <button className={`chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
+        <Icon name="sparkle" size={13} />
+        <span>{THINKING_LABELS[thinking] ?? thinking}</span>
+        <Icon name="chevron-down" size={11} />
+      </button>
+      {open ? (
+        <div className="popover thinking-popover">
+          <div className="thinking-slider-head">
+            <span>思考强度</span>
+            <span className="thinking-slider-value">{THINKING_LABELS[thinking] ?? thinking}</span>
+          </div>
+          <input
+            className="thinking-slider"
+            type="range"
+            min={0}
+            max={THINKING_STEPS.length - 1}
+            step={1}
+            value={Math.max(0, THINKING_STEPS.indexOf(thinking))}
+            onChange={(event) => {
+              const next = THINKING_STEPS[Number(event.target.value)] ?? 'high'
+              setThinking(next)
+            }}
+          />
+          <div className="thinking-slider-scale">
+            <span>关闭</span>
+            <span>最高</span>
+          </div>
+          {currentModel && !currentModel.reasoning ? (
+            <div className="popover-note">当前模型不支持推理等级</div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+interface Suggestion {
+  kind: 'file' | 'slash'
+  start: number
+  end: number
+  index: number
+  dir?: string
+  query?: string
+}
+
+const EMPTY_SKILLS: SkillInfo[] = []
+
+const BUILTIN_COMMANDS = [
+  { id: 'new', label: '/new', desc: '新建会话' },
+  { id: 'compact', label: '/compact', desc: '压缩当前上下文' },
+  { id: 'tools', label: '/tools', desc: '打开工具管理' },
+  { id: 'settings', label: '/settings', desc: '打开设置' }
+]
+
+export function Composer(): ReactElement {
+  const sendPrompt = useAppStore((state) => state.sendPrompt)
+  const abort = useAppStore((state) => state.abort)
+  const files = useAppStore((state) => state.files)
+  const dirEntries = useAppStore((state) => state.dirEntries)
+  const listFiles = useAppStore((state) => state.listFiles)
+  const listDir = useAppStore((state) => state.listDir)
+  const requestSettings = useAppStore((state) => state.requestSettings)
+  const settings = useAppStore((state) => state.settings)
+  const skills = settings?.skills ?? EMPTY_SKILLS
+  const newSession = useAppStore((state) => state.newSession)
+  const openTools = useAppStore((state) => state.openTools)
+  const openSettings = useAppStore((state) => state.openSettings)
+  const compactSession = useAppStore((state) => state.compactSession)
+  const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
+  const streaming = useAppStore((state) => (state.active ? state.slices[state.active]?.streaming ?? false : false))
+  const sessionId = useAppStore((state) => (state.active ? state.slices[state.active]?.session?.id ?? null : null))
+  const text = useAppStore((state) => state.composerDraft)
+  const setText = useAppStore((state) => state.setComposerDraft)
+  const focusToken = useAppStore((state) => state.composerFocusToken)
+  const editing = useAppStore((state) => state.editingMessage)
+  const cancelEdit = useAppStore((state) => state.cancelEdit)
+  const ref = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 264)}px`
+  }, [text])
+
+  useEffect(() => {
+    ref.current?.focus()
+  }, [sessionId])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.focus()
+    const end = el.value.length
+    el.setSelectionRange(end, end)
+  }, [focusToken])
+
+  useEffect(() => {
+    if (!suggestion) return
+    const onDown = (event: MouseEvent): void => {
+      const target = event.target as HTMLElement
+      if (target.closest('.suggest-popover') || target.closest('.composer textarea')) return
+      setSuggestion(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [suggestion])
+
+  const submit = (): void => {
+    if (!text.trim()) return
+    sendPrompt(text)
+    setText('')
+    setSuggestion(null)
+  }
+
+  const slashQuery = suggestion?.kind === 'slash' ? text.slice(suggestion.start + 1, suggestion.end) : ''
+  const slashItems = [
+    ...BUILTIN_COMMANDS.map((command) => ({
+      key: `builtin-${command.id}`,
+      kind: 'builtin' as const,
+      id: command.id,
+      label: command.label,
+      desc: command.desc
+    })),
+    ...skills.map((skill) => ({
+      key: `skill-${skill.name}`,
+      kind: 'skill' as const,
+      id: skill.name,
+      label: `/skill:${skill.name}`,
+      desc: skill.description || '技能'
+    }))
+  ].filter((item) => {
+    if (!slashQuery) return true
+    return `${item.label} ${item.desc}`.toLowerCase().includes(slashQuery.toLowerCase())
+  })
+
+  const browseEntries = suggestion?.query
+    ? files.map((file) => ({ key: file.path, type: 'file' as const, name: file.name, path: file.path }))
+    : dirEntries.map((entry) => ({
+        key: entry.path,
+        type: entry.type,
+        name: entry.name,
+        path: entry.path
+      }))
+
+  const suggestionItems =
+    suggestion?.kind === 'file'
+      ? browseEntries.map((entry) => ({
+          key: entry.key,
+          kind: 'file' as const,
+          label: entry.name,
+          desc: entry.path,
+          path: entry.path,
+          type: entry.type
+        }))
+      : slashItems
+
+  const applySuggestion = (index: number): void => {
+    if (!suggestion) return
+    const item = suggestionItems[index]
+    if (!item) return
+    if (suggestion.kind === 'file') {
+      const entry = item as unknown as { path?: string; type?: 'dir' | 'file' }
+      if (entry.type === 'dir' && entry.path) {
+        listDir(entry.path)
+        setSuggestion({ ...suggestion, dir: entry.path, query: '', index: 0 })
+        return
+      }
+      const next = `${text.slice(0, suggestion.start)}${entry.path ?? ''} ${text.slice(suggestion.end)}`
+      setText(next)
+      setSuggestion(null)
+      return
+    }
+    const command = item as (typeof slashItems)[number]
+    if (command.kind === 'builtin') {
+      setText('')
+      setSuggestion(null)
+      if (command.id === 'new') newSession()
+      else if (command.id === 'compact') compactSession()
+      else if (command.id === 'tools') openTools()
+      else if (command.id === 'settings') openSettings()
+      return
+    }
+    const next = `${text.slice(0, suggestion.start)}${command.label} ${text.slice(suggestion.end)}`
+    setText(next)
+    setSuggestion(null)
+  }
+
+  const updateSuggestion = (value: string, caret: number): void => {
+    const before = value.slice(0, caret)
+    const match = /(^|\s)([@/])([^\s]*)$/.exec(before)
+    if (!match) {
+      setSuggestion(null)
+      return
+    }
+    const token = `${match[2]}${match[3]}`
+    const start = caret - token.length
+    if (match[2] === '@') {
+      if (match[3]) listFiles(match[3])
+      else listDir('')
+      setSuggestion({ kind: 'file', start, end: caret, index: 0, dir: '', query: match[3] })
+      return
+    }
+    if (!useAppStore.getState().settings) requestSettings()
+    setSuggestion({ kind: 'slash', start, end: caret, index: 0 })
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (suggestion && suggestionItems.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSuggestion({ ...suggestion, index: (suggestion.index + 1) % suggestionItems.length })
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setSuggestion({
+          ...suggestion,
+          index: (suggestion.index - 1 + suggestionItems.length) % suggestionItems.length
+        })
+        return
+      }
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault()
+        applySuggestion(suggestion.index)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSuggestion(null)
+        return
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      submit()
+    }
+  }
+
+  return (
+    <div className="composer-dock">
+      {suggestion && suggestionItems.length > 0 ? (
+        <div className="suggest-popover">
+          {suggestion.kind === 'file' ? (
+            <div className="suggest-file-head">
+              <div className="suggest-crumbs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    listDir('')
+                    setSuggestion({ ...suggestion, dir: '', query: '', index: 0 })
+                  }}
+                >
+                  项目
+                </button>
+                {(suggestion.dir ?? '')
+                  .split('/')
+                  .filter(Boolean)
+                  .map((part, partIndex, parts) => {
+                    const path = parts.slice(0, partIndex + 1).join('/')
+                    return (
+                      <span key={path}>
+                        <span className="suggest-sep">/</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            listDir(path)
+                            setSuggestion({ ...suggestion, dir: path, query: '', index: 0 })
+                          }}
+                        >
+                          {part}
+                        </button>
+                      </span>
+                    )
+                  })}
+              </div>
+              <input
+                className="suggest-search"
+                placeholder="搜索项目文件"
+                value={suggestion.query ?? ''}
+                onChange={(event) => {
+                  const query = event.target.value
+                  if (query) listFiles(query)
+                  else listDir(suggestion.dir ?? '')
+                  setSuggestion({ ...suggestion, query, index: 0 })
+                }}
+              />
+            </div>
+          ) : (
+            <div className="suggest-head">命令与技能</div>
+          )}
+          <div className="suggest-list">
+            {suggestionItems.slice(0, 12).map((item, index) => (
+              <button
+                key={item.key}
+                className={`suggest-item ${index === suggestion.index ? 'is-active' : ''}`}
+                type="button"
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  applySuggestion(index)
+                }}
+              >
+                {'type' in item && item.type === 'dir' ? <Icon name="folder" size={13} /> : null}
+                <span className="suggest-label mono">{item.label}</span>
+                <span className="suggest-desc">{item.desc}</span>
+                {suggestion.kind === 'slash' ? (
+                  <span className="tag">{'kind' in item && item.kind === 'skill' ? '技能' : '命令'}</span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <div className="composer">
+        {editing ? (
+          <div className="composer-edit">
+            <Icon name="pencil" size={12} />
+            <span>正在编辑消息，发送后将替换原消息</span>
+            <button type="button" onClick={cancelEdit}>
+              取消
+            </button>
+          </div>
+        ) : null}
+        <textarea
+          ref={ref}
+          value={text}
+          rows={1}
+          placeholder="给 pi 布置一个任务，Enter 发送，Shift+Enter 换行"
+          onChange={(event) => {
+            setText(event.target.value)
+            updateSuggestion(event.target.value, event.target.selectionStart ?? event.target.value.length)
+          }}
+          onKeyDown={onKeyDown}
+        />
+        <div className="composer-bar">
+          <div className="composer-chips">
+            <ModelMenu />
+            <ThinkingMenu />
+          </div>
+          <div className="composer-actions">
+            <ModeMenu />
+            {streaming ? (
+              <button className="send-button is-stop" type="button" title="停止" onClick={abort}>
+                <Icon name="stop" size={14} />
+              </button>
+            ) : (
+              <button className="send-button" type="button" title="发送" disabled={!text.trim()} onClick={submit}>
+                <Icon name="send" size={15} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

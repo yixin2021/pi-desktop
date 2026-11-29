@@ -1,0 +1,16 @@
+process.env.PI_OFFLINE = '1';
+const t0 = Date.now();
+const sdk = await import('@earendil-works/pi-coding-agent');
+console.log('import ok', Date.now() - t0, 'ms; exports:', ['createAgentSession','ModelRuntime','SessionManager','SettingsManager'].filter(k => k in sdk).join(','));
+const { ModelRuntime, createAgentSession, SessionManager, SettingsManager } = sdk;
+const rt = await ModelRuntime.create({ allowModelNetwork: false });
+const avail = await rt.getAvailable();
+console.log('available models:', avail.length, avail.slice(0, 6).map(m => `${m.provider}/${m.id}`));
+const cwd = process.cwd();
+const settings = SettingsManager.create(cwd, undefined, { projectTrusted: false });
+const sm = SessionManager.inMemory(cwd);
+const { session, modelFallbackMessage } = await createAgentSession({ cwd, modelRuntime: rt, sessionManager: sm, settingsManager: settings });
+console.log('session ok', session.sessionId, 'model:', session.model && `${session.model.provider}/${session.model.id}`, 'thinking:', session.thinkingLevel, 'fallback:', modelFallbackMessage ?? '-');
+console.log('tools:', session.getActiveToolNames().join(','));
+session.dispose();
+console.log('dispose ok');

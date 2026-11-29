@@ -1,0 +1,248 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useAppStore, useWorkspace } from '../store/app-store'
+import { ApprovalCard } from './ApprovalCard'
+import { Composer } from './Composer'
+import { Icon } from './Icon'
+import { MessageView } from './MessageView'
+
+function EmptyState(): ReactElement {
+  const sendPrompt = useAppStore((state) => state.sendPrompt)
+  const prompts = [
+    { icon: 'search', title: '摸清这个仓库', text: '先通读这个仓库，说明它做什么、入口在哪里、有哪些模块' },
+    { icon: 'terminal', title: '跑一遍测试', text: '找出这个项目的测试命令，运行一遍并总结失败原因' },
+    { icon: 'file', title: '看看最近的改动', text: '总结最近几次提交改了什么，有没有潜在风险' }
+  ]
+  return (
+    <div className="empty-state">
+      <div className="empty-mark">π</div>
+      <h1>今天要写点什么？</h1>
+      <p className="empty-sub">pi 会直接读写当前工作区，执行命令前会先征求你的同意。</p>
+      <div className="empty-cards">
+        {prompts.map((prompt) => (
+          <button key={prompt.title} className="empty-card" type="button" onClick={() => sendPrompt(prompt.text)}>
+            <Icon name={prompt.icon} size={16} />
+            <div>
+              <div className="empty-card-title">{prompt.title}</div>
+              <div className="empty-card-text">{prompt.text}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SessionLoading(): ReactElement {
+  return (
+    <div className="chat-loading" aria-busy="true">
+      <span className="spinner" />
+      <span>加载会话…</span>
+    </div>
+  )
+}
+
+function LiveMessage(): ReactElement {
+  const { liveText, liveThinking, approvals } = useWorkspace()
+  const waitingApproval = approvals.length > 0
+  // 仅当既没有文本也没有思考、且在等审批时，才让审批卡片完全接管
+  if (!liveText.trim() && !liveThinking.trim() && waitingApproval) return <></>
+  return (
+    <div className="msg assistant">
+      <div className="assistant-body">
+        {liveThinking.trim() ? (
+          <div className="thinking is-open">
+            <div className="thinking-row static">
+              <Icon name="sparkle" size={14} />
+              <span>正在思考</span>
+              <span className="thinking-dot" />
+              <span className="shimmer-text">推理中</span>
+            </div>
+            <div className="thinking-body is-live">{liveThinking}</div>
+          </div>
+        ) : null}
+        {liveText.trim() ? (
+          <div className="live-text">
+            {liveText}
+            <span className="caret" />
+          </div>
+        ) : waitingApproval ? null : (
+          <div className="typing-row">
+            <span className="spinner" />
+            <span className="shimmer-text">{liveThinking.trim() ? '整理回答中' : '等待模型响应'}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function formatTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
+  return String(value)
+}
+
+function StatusBar(): ReactElement {
+  const {
+    context,
+    contextDetails,
+    sessionTokens,
+    cacheReadTokens,
+    inputTokens,
+    outputTokens
+  } = useWorkspace()
+  const fetchContextDetails = useAppStore((state) => state.fetchContextDetails)
+  const [panel, setPanel] = useState<'tokens' | 'context' | null>(null)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!panel) return
+    const onDown = (event: MouseEvent): void => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setPanel(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [panel])
+
+  const percent = Math.max(0, Math.min(100, contextDetails?.percent ?? context?.percent ?? 0))
+  const cacheTotal = inputTokens + cacheReadTokens
+  const cacheHit = cacheTotal > 0 ? Math.round((cacheReadTokens / cacheTotal) * 100) : 0
+  const details = contextDetails
+  const windowSize = details?.contextWindow ?? context?.contextWindow ?? 0
+  const usedTokens = details?.tokens ?? context?.tokens ?? 0
+
+  const toggleTokens = (): void => setPanel(panel === 'tokens' ? null : 'tokens')
+  const toggleContext = (): void => {
+    if (panel !== 'context') fetchContextDetails()
+    setPanel(panel === 'context' ? null : 'context')
+  }
+
+  return (
+    <div className="status-wrap" ref={wrapRef}>
+      {panel === 'tokens' ? (
+        <div className="status-panel">
+          <div className="status-panel-head">
+            <span className="status-panel-title">
+              <Icon name="database" size={14} />
+              Token 用量
+            </span>
+            <strong>{formatTokens(sessionTokens)} tok</strong>
+          </div>
+          <div className="status-panel-rows">
+            <span>缓存命中</span>
+            <span>{cacheHit}%</span>
+            <span>未缓存输入</span>
+            <span>{formatTokens(inputTokens)} tok</span>
+            <span>缓存读取</span>
+            <span>{formatTokens(cacheReadTokens)} tok</span>
+            <span>输出</span>
+            <span>{formatTokens(outputTokens)} tok</span>
+          </div>
+        </div>
+      ) : null}
+
+      {panel === 'context' ? (
+        <div className="status-panel">
+          <div className="status-panel-head">
+            <span className="status-panel-title">上下文已用 {Math.round(percent)}%</span>
+            <strong>
+              ~{formatTokens(usedTokens)} / {formatTokens(windowSize)}
+            </strong>
+          </div>
+          <div className="context-bar">
+            <div className="context-bar-fill" style={{ width: `${Math.max(1, percent)}%` }} />
+          </div>
+          <div className="status-panel-rows">
+            <span>
+              <i className="context-dot is-system" />
+              系统提示词
+            </span>
+            <span>~{formatTokens(details?.systemTokens ?? 0)}</span>
+            <span>
+              <i className="context-dot is-tools" />
+              工具定义
+            </span>
+            <span>~{formatTokens(details?.toolTokens ?? 0)}</span>
+            <span>
+              <i className="context-dot is-messages" />
+              对话消息
+            </span>
+            <span>~{formatTokens(details?.messageTokens ?? 0)}</span>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="status-bar">
+        <button className={`status-group ${panel === 'tokens' ? 'is-open' : ''}`} type="button" onClick={toggleTokens}>
+          <Icon name="database" size={12} />
+          {formatTokens(sessionTokens)} tok
+        </button>
+        <button className={`status-group ${panel === 'tokens' ? 'is-open' : ''}`} type="button" onClick={toggleTokens}>
+          缓存命中 {cacheHit}%
+        </button>
+        <button className={`status-group ${panel === 'context' ? 'is-open' : ''}`} type="button" onClick={toggleContext}>
+          <span
+            className="context-ring"
+            style={{ background: `conic-gradient(var(--accent) ${percent}%, var(--border-2) 0)` }}
+          />
+          上下文 {Math.round(percent)}%
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function ChatView(): ReactElement {
+  const { messages, streaming, approvals, liveText, liveThinking, sessionLoading, sessionsLoading, booted } =
+    useWorkspace()
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const stickToBottom = useRef(true)
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = (): void => {
+      stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!stickToBottom.current) return
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages, liveText, liveThinking, approvals, streaming])
+
+  const loading = !booted || sessionLoading || (sessionsLoading && messages.length === 0)
+  const empty = !loading && messages.length === 0 && !streaming
+
+  return (
+    <>
+      <div className="chat-scroll" ref={scrollRef}>
+        <div className="chat-column">
+          {loading ? (
+            <SessionLoading />
+          ) : empty ? (
+            <EmptyState />
+          ) : (
+            <>
+              {messages.map((item) => (
+                <MessageView key={item.id} item={item} />
+              ))}
+              {streaming ? <LiveMessage /> : null}
+              {approvals.map((request) => (
+                <ApprovalCard key={request.requestId} request={request} />
+              ))}
+            </>
+          )}
+        </div>
+      </div>
+      <div className="composer-wrap">
+        <div className="composer-mask" />
+        <Composer />
+        <StatusBar />
+      </div>
+    </>
+  )
+}

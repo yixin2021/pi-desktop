@@ -1,0 +1,1844 @@
+import { useEffect, useState, type ReactElement } from 'react'
+import type { ArchivedSession, ChatMode, McpServerInfo, ModelInfo, SettingsSnapshot } from '../../../shared/protocol'
+import type { ThemeMode } from '../store/app-store'
+import { PACKAGE_MARKET } from '../lib/marketplace'
+import { PRESET_MODES, useAppStore, workspaceName } from '../store/app-store'
+import { Icon } from './Icon'
+import { ProviderIcon } from './ProviderIcon'
+import { ToolChecklist } from './ToolChecklist'
+
+type Tab = 'general' | 'models' | 'skills' | 'subagents' | 'plugins' | 'mcp' | 'archive' | 'about'
+
+const TABS: Array<{ id: Tab; label: string; icon: string }> = [
+  { id: 'general', label: '常规', icon: 'gear' },
+  { id: 'models', label: '模型', icon: 'cpu' },
+  { id: 'skills', label: '技能', icon: 'book' },
+  { id: 'subagents', label: '子代理', icon: 'users' },
+  { id: 'plugins', label: '插件', icon: 'box' },
+  { id: 'mcp', label: 'MCP', icon: 'plug' },
+  { id: 'archive', label: '归档', icon: 'archive' },
+  { id: 'about', label: '关于', icon: 'info' }
+]
+
+const SUBAGENT_TOOL_OPTIONS = ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']
+
+const SUBAGENT_THINKING_OPTIONS = [
+  { value: '', label: '跟随父会话' },
+  { value: 'off', label: '不启用' },
+  { value: 'minimal', label: '极简' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'xhigh', label: '极高' },
+  { value: 'max', label: '最大' }
+]
+
+const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
+  { id: 'light', label: '浅色' },
+  { id: 'dark', label: '深色' },
+  { id: 'system', label: '跟随系统' }
+]
+
+function openPath(path?: string): void {
+  if (path) void window.pi.openPath(path)
+}
+
+function shortPath(path: string): string {
+  const parts = path.split(/[/\\]/).filter(Boolean)
+  return parts.length <= 3 ? path : `…/${parts.slice(-2).join('/')}`
+}
+
+function SectionHead({ title, hint, action }: { title: string; hint?: string; action?: ReactElement }): ReactElement {
+  return (
+    <div className="settings-section-head">
+      <div>
+        <h2>{title}</h2>
+        {hint ? <p>{hint}</p> : null}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+function Empty({ icon, title, text }: { icon: string; title: string; text: string }): ReactElement {
+  return (
+    <div className="settings-empty">
+      <Icon name={icon} size={18} />
+      <div>
+        <div className="settings-empty-title">{title}</div>
+        <div className="settings-empty-text">{text}</div>
+      </div>
+    </div>
+  )
+}
+
+function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const theme = useAppStore((state) => state.theme)
+  const setTheme = useAppStore((state) => state.setTheme)
+  const locale = useAppStore((state) => state.locale)
+  const setLocale = useAppStore((state) => state.setLocale)
+  const modes = useAppStore((state) => state.modes)
+  const saveMode = useAppStore((state) => state.saveMode)
+  const deleteMode = useAppStore((state) => state.deleteMode)
+  const [editing, setEditing] = useState<ChatMode | null>(null)
+  const [form, setForm] = useState({ name: '', description: '', tools: [] as string[] })
+
+  const beginNew = (): void => {
+    setEditing({ id: `mode-${Date.now()}`, name: '', tools: [] })
+    setForm({ name: '', description: '', tools: [] })
+  }
+
+  const beginEdit = (mode: ChatMode): void => {
+    setEditing(mode)
+    setForm({ name: mode.name, description: mode.description ?? '', tools: [...mode.tools] })
+  }
+
+  const save = (): void => {
+    if (!editing || !form.name.trim()) return
+    saveMode({
+      ...editing,
+      name: form.name.trim(),
+      description: form.description.trim() || undefined,
+      tools: form.tools
+    })
+    setEditing(null)
+  }
+
+  return (
+    <>
+      <SectionHead title="常规" hint="外观与对话模式" />
+      <div className="settings-subhead">外观</div>
+      <div className="settings-list">
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">主题</div>
+            <div className="settings-row-sub">浅色 / 深色 / 跟随系统</div>
+          </div>
+          <div className="segmented">
+            {THEME_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                className={theme === option.id ? 'is-active' : ''}
+                type="button"
+                onClick={() => setTheme(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">语言</div>
+            <div className="settings-row-sub">界面语言，默认英文</div>
+          </div>
+          <div className="segmented">
+            <button
+              className={locale === 'en' ? 'is-active' : ''}
+              type="button"
+              onClick={() => setLocale('en')}
+            >
+              English
+            </button>
+            <button
+              className={locale === 'zh' ? 'is-active' : ''}
+              type="button"
+              onClick={() => setLocale('zh')}
+            >
+              中文
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-subhead market-head">
+        <span>对话模式</span>
+        <button className="settings-ghost" type="button" onClick={beginNew}>
+          新建模式
+        </button>
+      </div>
+
+      {editing ? (
+        <div className="settings-add-panel">
+          <div className="settings-form-grid">
+            <input
+              className="settings-input"
+              placeholder="模式名称，如 审查"
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+            />
+            <input
+              className="settings-input"
+              placeholder="一句话描述（可选）"
+              value={form.description}
+              onChange={(event) => setForm({ ...form, description: event.target.value })}
+            />
+            <div className="settings-form-field is-wide">
+              <div className="mode-custom-head">
+                <span>工具（不选 = 全部）</span>
+                <span className="settings-toolbar-count">
+                  {form.tools.length > 0 ? `${form.tools.length} 个` : '全部'}
+                </span>
+              </div>
+              <ToolChecklist
+                tools={snapshot.tools}
+                selected={form.tools}
+                onChange={(tools) => setForm({ ...form, tools })}
+              />
+            </div>
+          </div>
+          <div className="settings-form-footer">
+            <p className="settings-form-hint">新建会话时可选择这个模式</p>
+            <div className="settings-actions">
+              <button className="settings-ghost" type="button" onClick={() => setEditing(null)}>
+                取消
+              </button>
+              <button className="settings-button" type="button" disabled={!form.name.trim()} onClick={save}>
+                保存模式
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="settings-list">
+        {modes.map((mode) => {
+          const preset = PRESET_MODES.some((item) => item.id === mode.id)
+          return (
+            <div className="settings-row" key={mode.id}>
+              <div className="settings-row-main">
+                <div className="settings-row-title">
+                  {mode.name}
+                  <span className="tag">
+                    {mode.all ? '全部工具' : mode.tools.length === 0 ? '不使用工具' : `${mode.tools.length} 个工具`}
+                  </span>
+                  {preset ? <span className="tag">内置</span> : null}
+                </div>
+                <div className="settings-row-sub">{mode.description || '没有描述'}</div>
+                <div className="settings-row-sub mode-tools-line">
+                  {mode.all ? '工具：全部' : mode.tools.length > 0 ? `工具：${mode.tools.join(' · ')}` : '工具：无（仅聊天）'}
+                </div>
+              </div>
+              {preset ? null : (
+                <>
+                  <button className="settings-ghost" type="button" onClick={() => beginEdit(mode)}>
+                    编辑
+                  </button>
+                  <button
+                    className="settings-ghost is-danger-text"
+                    type="button"
+                    onClick={() => deleteMode(mode.id)}
+                  >
+                    删除
+                  </button>
+                </>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const setDefaultModel = useAppStore((state) => state.setDefaultModel)
+  const setModelEnabled = useAppStore((state) => state.setModelEnabled)
+  const addModel = useAppStore((state) => state.addModel)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const defaultModel = snapshot.defaultModel
+  const [showAdd, setShowAdd] = useState(false)
+  const updateModel = useAppStore((state) => state.updateModel)
+  const [editModel, setEditModel] = useState<{
+    provider: string
+    id: string
+    name: string
+    contextWindow: string
+    maxTokens: string
+    reasoning: boolean
+  } | null>(null)
+  const providers = [...new Set(snapshot.models.map((model) => model.provider))]
+  const [query, setQuery] = useState('')
+  const shownModels = snapshot.models.filter((model) => {
+    if (!query.trim()) return true
+    return `${model.name} ${model.provider}/${model.id}`.toLowerCase().includes(query.trim().toLowerCase())
+  })
+  const [form, setForm] = useState({
+    provider: '',
+    id: '',
+    name: '',
+    contextWindow: '',
+    maxTokens: '',
+    baseUrl: '',
+    api: 'openai-completions',
+    apiKey: '',
+    reasoning: true
+  })
+  const isNewProvider = !!form.provider && !providers.includes(form.provider)
+
+  const submit = (): void => {
+    if (!form.provider.trim() || !form.id.trim()) return
+    addModel({
+      provider: form.provider.trim(),
+      id: form.id.trim(),
+      name: form.name.trim() || undefined,
+      contextWindow: Number(form.contextWindow) || undefined,
+      maxTokens: Number(form.maxTokens) || undefined,
+      reasoning: form.reasoning,
+      ...(isNewProvider
+        ? { baseUrl: form.baseUrl.trim(), api: form.api, apiKey: form.apiKey.trim() || undefined }
+        : {})
+    })
+    setForm({ provider: '', id: '', name: '', contextWindow: '', maxTokens: '', baseUrl: '', api: 'openai-completions', apiKey: '', reasoning: true })
+  }
+
+  return (
+    <>
+      <SectionHead
+        title="模型"
+        hint={`${snapshot.models.length} 个可用模型 · 开关控制是否出现在选择器，默认模型决定新建会话`}
+        action={
+          <div className="settings-actions">
+            <button className="settings-ghost" type="button" onClick={() => setShowAdd(!showAdd)}>
+              {showAdd ? '收起' : '添加模型'}
+            </button>
+            <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.models)}>
+              打开 models.json
+            </button>
+          </div>
+        }
+      />
+
+      {showAdd ? (
+        <div className="settings-add-panel">
+          <div className="settings-form-grid">
+            <input
+              className="settings-input"
+              list="model-providers"
+              placeholder="provider，如 magpie"
+              value={form.provider}
+              onChange={(event) => setForm({ ...form, provider: event.target.value })}
+            />
+            <datalist id="model-providers">
+              {providers.map((provider) => (
+                <option key={provider} value={provider} />
+              ))}
+            </datalist>
+            <input
+              className="settings-input"
+              placeholder="模型 id，如 deepseek-v4"
+              value={form.id}
+              onChange={(event) => setForm({ ...form, id: event.target.value })}
+            />
+            <input
+              className="settings-input"
+              placeholder="显示名称（可选）"
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+            />
+            <input
+              className="settings-input"
+              type="number"
+              placeholder="上下文窗口（可选）"
+              value={form.contextWindow}
+              onChange={(event) => setForm({ ...form, contextWindow: event.target.value })}
+            />
+            <input
+              className="settings-input"
+              type="number"
+              placeholder="最大输出（可选）"
+              value={form.maxTokens}
+              onChange={(event) => setForm({ ...form, maxTokens: event.target.value })}
+            />
+            {isNewProvider ? (
+              <>
+                <input
+                  className="settings-input is-wide"
+                  placeholder="baseUrl，如 https://api.example.com/v1"
+                  value={form.baseUrl}
+                  onChange={(event) => setForm({ ...form, baseUrl: event.target.value })}
+                />
+                <select
+                  className="settings-input is-select"
+                  value={form.api}
+                  onChange={(event) => setForm({ ...form, api: event.target.value })}
+                >
+                  <option value="openai-completions">openai-completions</option>
+                  <option value="openai-responses">openai-responses</option>
+                  <option value="anthropic-messages">anthropic-messages</option>
+                  <option value="google-generative-ai">google-generative-ai</option>
+                </select>
+                <input
+                  className="settings-input is-wide"
+                  placeholder="apiKey（新 provider 建议填写）"
+                  value={form.apiKey}
+                  onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
+                />
+              </>
+            ) : null}
+            <label className="settings-check">
+              <input
+                type="checkbox"
+                checked={form.reasoning}
+                onChange={(event) => setForm({ ...form, reasoning: event.target.checked })}
+              />
+              推理模型
+            </label>
+          </div>
+          <div className="settings-form-footer">
+            <p className="settings-form-hint">新模型写入 models.json，立即出现在模型选择器；已有会话需新建后使用。</p>
+            <button
+              className="settings-button"
+              type="button"
+              disabled={busy || !form.provider.trim() || !form.id.trim()}
+              onClick={submit}
+            >
+              {busy ? '添加中…' : '添加模型'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {editModel ? (
+        <div className="settings-add-panel">
+          <div className="settings-form-grid">
+            <input
+              className="settings-input"
+              placeholder="显示名称"
+              value={editModel.name}
+              onChange={(event) => setEditModel({ ...editModel, name: event.target.value })}
+            />
+            <input
+              className="settings-input"
+              type="number"
+              placeholder="上下文窗口"
+              value={editModel.contextWindow}
+              onChange={(event) => setEditModel({ ...editModel, contextWindow: event.target.value })}
+            />
+            <input
+              className="settings-input"
+              type="number"
+              placeholder="最大输出"
+              value={editModel.maxTokens}
+              onChange={(event) => setEditModel({ ...editModel, maxTokens: event.target.value })}
+            />
+            <label className="settings-check">
+              <input
+                type="checkbox"
+                checked={editModel.reasoning}
+                onChange={(event) => setEditModel({ ...editModel, reasoning: event.target.checked })}
+              />
+              推理模型
+            </label>
+          </div>
+          <div className="settings-form-footer">
+            <p className="settings-form-hint mono">
+              {editModel.provider}/{editModel.id}
+            </p>
+            <div className="settings-actions">
+              <button className="settings-ghost" type="button" onClick={() => setEditModel(null)}>
+                取消
+              </button>
+              <button
+                className="settings-button"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  updateModel({
+                    provider: editModel.provider,
+                    id: editModel.id,
+                    name: editModel.name,
+                    contextWindow: Number(editModel.contextWindow) || undefined,
+                    maxTokens: Number(editModel.maxTokens) || undefined,
+                    reasoning: editModel.reasoning
+                  })
+                  setEditModel(null)
+                }}
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {snapshot.models.length > 8 ? (
+        <div className="settings-toolbar">
+          <input
+            className="settings-input is-search"
+            placeholder="按名称 / provider / id 过滤"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <span className="settings-toolbar-count">
+            {shownModels.length} / {snapshot.models.length}
+          </span>
+        </div>
+      ) : null}
+
+      <div className="settings-list">
+        {shownModels.map((model: ModelInfo) => {
+          const isDefault = defaultModel?.provider === model.provider && defaultModel?.modelId === model.id
+          const isCurrent =
+            snapshot.currentModel?.provider === model.provider && snapshot.currentModel?.id === model.id
+          const isEnabled = model.enabled !== false
+          return (
+            <div className={`settings-row ${isEnabled ? '' : 'is-dimmed'}`} key={`${model.provider}/${model.id}`}>
+              <div className="settings-row-main">
+                <div className="settings-row-title">
+                  <ProviderIcon provider={model.provider} modelId={model.id} modelName={model.name} size={14} />
+                  {model.name || model.id}
+                  {model.reasoning ? <span className="tag">推理</span> : null}
+                  {model.auth === false ? <span className="tag is-warn">未配置凭据</span> : null}
+                  {isCurrent ? <span className="tag is-accent">当前会话</span> : null}
+                  {isDefault ? <span className="tag is-accent">默认</span> : null}
+                </div>
+                <div className="settings-row-sub">
+                  <span className="mono">
+                    {model.provider}/{model.id}
+                  </span>
+                  <span className="dot-sep" />
+                  <span>{model.contextWindow ? `${Math.round(model.contextWindow / 1000)}k 上下文` : '上下文未知'}</span>
+                </div>
+              </div>
+              <button
+                className="settings-ghost"
+                type="button"
+                onClick={() =>
+                  setEditModel({
+                    provider: model.provider,
+                    id: model.id,
+                    name: model.name || model.id,
+                    contextWindow: String(model.contextWindow || ''),
+                    maxTokens: String(model.maxTokens || ''),
+                    reasoning: !!model.reasoning
+                  })
+                }
+              >
+                编辑
+              </button>
+              <button
+                className={`settings-button ${isDefault ? 'is-disabled' : ''}`}
+                type="button"
+                disabled={isDefault}
+                onClick={() => setDefaultModel(model)}
+              >
+                {isDefault ? '当前默认' : '设为默认'}
+              </button>
+              <button
+                className={`switch ${isEnabled ? 'is-on' : ''}`}
+                type="button"
+                title={isEnabled ? '从模型选择器隐藏' : '在模型选择器中显示'}
+                aria-pressed={isEnabled}
+                onClick={() => setModelEnabled(model.provider, model.id, !isEnabled)}
+              >
+                <span />
+              </button>
+            </div>
+          )
+        })}
+        {snapshot.models.length === 0 ? (
+          <Empty
+            icon="cpu"
+            title="没有可用模型"
+            text="用上方表单添加模型，或检查 provider 凭据与 models.json。"
+          />
+        ) : null}
+      </div>
+    </>
+  )
+}
+
+function SkillsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const setSkillManual = useAppStore((state) => state.setSkillManual)
+  const addSkill = useAppStore((state) => state.addSkill)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const [form, setForm] = useState({ name: '', description: '', body: '' })
+  const [showAdd, setShowAdd] = useState(false)
+  const [source, setSource] = useState('')
+  const installSkill = useAppStore((state) => state.installSkill)
+  const [query, setQuery] = useState('')
+  const shownSkills = snapshot.skills.filter((skill) => {
+    if (!query.trim()) return true
+    return `${skill.name} ${skill.description}`.toLowerCase().includes(query.trim().toLowerCase())
+  })
+
+  const submit = (): void => {
+    if (!form.name.trim()) return
+    addSkill({ name: form.name.trim(), description: form.description.trim(), body: form.body })
+    setForm({ name: '', description: '', body: '' })
+  }
+
+  return (
+    <>
+      <SectionHead
+        title="技能"
+        hint="开关 = 仅手动调用（不给模型自动调用）；改动重载会话后生效"
+        action={
+          <div className="settings-actions">
+            <button className="settings-ghost" type="button" onClick={() => setShowAdd(!showAdd)}>
+              {showAdd ? '收起' : '添加技能'}
+            </button>
+            <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.agentDir)}>
+              打开 agent 目录
+            </button>
+          </div>
+        }
+      />
+
+      {showAdd ? (
+        <div className="settings-add-panel">
+          <div className="settings-form-grid">
+            <input
+              className="settings-input"
+              placeholder="技能名称，如 deploy-check"
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+            />
+            <input
+              className="settings-input is-wide"
+              placeholder="一句话描述（模型据此判断何时使用）"
+              value={form.description}
+              onChange={(event) => setForm({ ...form, description: event.target.value })}
+            />
+            <textarea
+              className="settings-textarea is-wide"
+              rows={5}
+              placeholder="技能正文（Markdown），例如步骤、命令与注意事项"
+              value={form.body}
+              onChange={(event) => setForm({ ...form, body: event.target.value })}
+            />
+          </div>
+          <div className="settings-form-footer">
+            <p className="settings-form-hint">写入 ~/.pi/agent/skills/&lt;slug&gt;/SKILL.md；创建后自动重载会话。</p>
+            <button className="settings-button" type="button" disabled={busy || !form.name.trim()} onClick={submit}>
+              {busy ? '创建中…' : '创建技能'}
+            </button>
+          </div>
+          <div className="settings-source-row">
+            <input
+              className="settings-input"
+              placeholder="或从本地路径 / GitHub 安装（含 SKILL.md）"
+              value={source}
+              onChange={(event) => setSource(event.target.value)}
+            />
+            <button
+              className="settings-button"
+              type="button"
+              disabled={busy || !source.trim()}
+              onClick={() => {
+                installSkill(source.trim())
+                setSource('')
+              }}
+            >
+              {busy ? '安装中…' : '安装'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {snapshot.skills.length > 8 ? (
+        <div className="settings-toolbar">
+          <input
+            className="settings-input is-search"
+            placeholder="按名称 / 描述过滤"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <span className="settings-toolbar-count">
+            {shownSkills.length} / {snapshot.skills.length}
+          </span>
+        </div>
+      ) : null}
+
+      <div className="settings-list">
+        {shownSkills.map((skill) => (
+          <div className="settings-row" key={skill.path}>
+            <div className="settings-row-main">
+              <div className="settings-row-title">
+                {skill.name}
+                {skill.disableModelInvocation ? <span className="tag is-warn">仅手动</span> : null}
+              </div>
+              <div className="settings-row-sub">{skill.description || '没有描述'}</div>
+              <div className="settings-row-path mono">{shortPath(skill.path)}</div>
+            </div>
+            <button className="settings-ghost" type="button" onClick={() => openPath(skill.path)}>
+              打开
+            </button>
+            <button
+              className={`switch ${skill.disableModelInvocation ? '' : 'is-on'}`}
+              type="button"
+              title={skill.disableModelInvocation ? '恢复模型可自动调用' : '设为仅手动调用'}
+              aria-pressed={!skill.disableModelInvocation}
+              onClick={() => setSkillManual(skill.path, !skill.disableModelInvocation)}
+            >
+              <span />
+            </button>
+          </div>
+        ))}
+        {snapshot.skills.length === 0 ? (
+          <Empty
+            icon="book"
+            title="还没有技能"
+            text="用上方表单创建，或把技能目录放到 ~/.pi/agent/skills 或项目的 .pi/skills 下。"
+          />
+        ) : null}
+      </div>
+      {snapshot.skillDiagnostics.length > 0 ? (
+        <div className="settings-warnings">
+          {snapshot.skillDiagnostics.map((item, index) => (
+            <div key={index}>{item}</div>
+          ))}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const reloadSession = useAppStore((state) => state.reloadSession)
+  const setSubagentSettings = useAppStore((state) => state.setSubagentSettings)
+  const setSubagentEnabled = useAppStore((state) => state.setSubagentEnabled)
+  const addSubagent = useAppStore((state) => state.addSubagent)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const subagents = snapshot.subagents
+  const [showAdd, setShowAdd] = useState(false)
+  const emptyForm = {
+    name: '',
+    displayName: '',
+    description: '',
+    tools: ['read', 'grep', 'find', 'ls'] as string[],
+    loadSkills: false,
+    loadExtensions: false,
+    mcp: false,
+    codemode: 'off' as 'off' | 'inherit' | 'on',
+    model: '',
+    thinking: '',
+    maxTurns: '',
+    inheritContext: false,
+    runInBackground: false,
+    prompt: ''
+  }
+  const [form, setForm] = useState(emptyForm)
+
+  const toggleTool = (tool: string): void => {
+    setForm((prev) => ({
+      ...prev,
+      tools: prev.tools.includes(tool)
+        ? prev.tools.filter((item) => item !== tool)
+        : [...prev.tools, tool]
+    }))
+  }
+
+  const submit = (): void => {
+    if (!form.name.trim()) return
+    addSubagent({
+      name: form.name.trim(),
+      displayName: form.displayName.trim() || undefined,
+      description: form.description.trim() || undefined,
+      tools: form.tools,
+      loadSkills: form.loadSkills,
+      loadExtensions: form.loadExtensions,
+      mcp: form.mcp,
+      codemode: form.codemode,
+      model: form.model.trim() || undefined,
+      thinking: form.thinking || undefined,
+      maxTurns: Number(form.maxTurns) > 0 ? Number(form.maxTurns) : undefined,
+      inheritContext: form.inheritContext,
+      runInBackground: form.runInBackground,
+      prompt: form.prompt.trim() || undefined
+    })
+    setForm(emptyForm)
+  }
+
+  return (
+    <>
+      <SectionHead
+        title="子代理"
+        hint="子代理的运行设置与配置；具体工具由内置运行时或扩展提供"
+        action={
+          <div className="settings-actions">
+            <button className="settings-ghost" type="button" onClick={() => setShowAdd(!showAdd)}>
+              {showAdd ? '收起' : '添加子代理'}
+            </button>
+            <button className="settings-ghost" type="button" onClick={reloadSession}>
+              重载会话
+            </button>
+          </div>
+        }
+      />
+
+      {showAdd ? (
+        <div className="settings-add-panel subagent-form">
+          <div className="settings-form-grid">
+            <input
+              className="settings-input"
+              placeholder="名称（slug），如 reviewer"
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+            />
+            <input
+              className="settings-input"
+              placeholder="显示名（可选）"
+              value={form.displayName}
+              onChange={(event) => setForm({ ...form, displayName: event.target.value })}
+            />
+            <input
+              className="settings-input is-wide"
+              placeholder="一句话描述（模型据此选择子代理）"
+              value={form.description}
+              onChange={(event) => setForm({ ...form, description: event.target.value })}
+            />
+          </div>
+
+          <div className="subagent-section">
+            <div className="subagent-label">系统指令</div>
+            <textarea
+              className="settings-textarea is-wide"
+              rows={5}
+              placeholder="Work autonomously on the delegated task. Keep the final answer concise and include important files, decisions, and remaining risks."
+              value={form.prompt}
+              onChange={(event) => setForm({ ...form, prompt: event.target.value })}
+            />
+          </div>
+
+          <div className="subagent-section">
+            <div className="subagent-label">工具</div>
+            <div className="subagent-options">
+              {SUBAGENT_TOOL_OPTIONS.map((tool) => (
+                <label className="subagent-option" key={tool}>
+                  <input
+                    className="subagent-checkbox"
+                    type="checkbox"
+                    checked={form.tools.includes(tool)}
+                    onChange={() => toggleTool(tool)}
+                  />
+                  <span className="mono">{tool}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="subagent-section">
+            <div className="subagent-label">资源</div>
+            <div className="subagent-options">
+              <label className="subagent-option">
+                <input
+                  className="subagent-checkbox"
+                  type="checkbox"
+                  checked={form.loadSkills}
+                  onChange={(event) => setForm({ ...form, loadSkills: event.target.checked })}
+                />
+                <span>加载技能</span>
+              </label>
+              <label className="subagent-option">
+                <input
+                  className="subagent-checkbox"
+                  type="checkbox"
+                  checked={form.loadExtensions}
+                  onChange={(event) => setForm({ ...form, loadExtensions: event.target.checked })}
+                />
+                <span>加载扩展</span>
+              </label>
+              <label className="subagent-option">
+                <input
+                  className="subagent-checkbox"
+                  type="checkbox"
+                  checked={form.mcp}
+                  onChange={(event) => setForm({ ...form, mcp: event.target.checked })}
+                />
+                <span>连接 MCP 服务器</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="subagent-section">
+            <div className="subagent-label">代码模式</div>
+            <select
+              className="settings-input subagent-select"
+              value={form.codemode}
+              onChange={(event) =>
+                setForm({ ...form, codemode: event.target.value as 'off' | 'inherit' | 'on' })
+              }
+            >
+              <option value="off">禁用</option>
+              <option value="inherit">跟随父会话</option>
+              <option value="on">启用</option>
+            </select>
+            <p className="settings-form-hint">
+              「跟随父会话」沿用父会话当前的代码模式启用状态。代码模式内的工具权限仍取自此配置的工具列表；更改对之后新建的子代理生效。
+            </p>
+          </div>
+
+          <div className="subagent-grid3">
+            <label className="subagent-field">
+              <span className="subagent-label">指定模型</span>
+              <input
+                className="settings-input"
+                placeholder="provider/model（留空跟随父会话）"
+                value={form.model}
+                onChange={(event) => setForm({ ...form, model: event.target.value })}
+              />
+            </label>
+            <label className="subagent-field">
+              <span className="subagent-label">思考级别</span>
+              <select
+                className="settings-input subagent-select"
+                value={form.thinking}
+                onChange={(event) => setForm({ ...form, thinking: event.target.value })}
+              >
+                {SUBAGENT_THINKING_OPTIONS.map((option) => (
+                  <option key={option.value || 'inherit'} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="subagent-field">
+              <span className="subagent-label">最大轮次</span>
+              <input
+                className="settings-input"
+                type="number"
+                min={1}
+                placeholder="不限"
+                value={form.maxTurns}
+                onChange={(event) => setForm({ ...form, maxTurns: event.target.value })}
+              />
+            </label>
+          </div>
+
+          <div className="subagent-options subagent-toggles">
+            <label className="subagent-option">
+              <input
+                className="subagent-checkbox"
+                type="checkbox"
+                checked={form.inheritContext}
+                onChange={(event) => setForm({ ...form, inheritContext: event.target.checked })}
+              />
+              <span>继承父会话上下文</span>
+            </label>
+            <label className="subagent-option">
+              <input
+                className="subagent-checkbox"
+                type="checkbox"
+                checked={form.runInBackground}
+                onChange={(event) => setForm({ ...form, runInBackground: event.target.checked })}
+              />
+              <span>默认在后台运行</span>
+            </label>
+          </div>
+
+          <div className="settings-form-footer">
+            <p className="settings-form-hint">
+              写入 ~/.pi/agent/agents/&lt;name&gt;.md；同名配置不会被覆盖。
+            </p>
+            <button className="settings-button" type="button" disabled={busy || !form.name.trim()} onClick={submit}>
+              {busy ? '创建中…' : '创建子代理'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div className="settings-subhead">运行设置</div>
+      <div className="settings-list">
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">启用内置子代理</div>
+            <div className="settings-row-sub">关闭后不再加载内置子代理运行时</div>
+          </div>
+          <button
+            className={`switch ${subagents.enabled ? 'is-on' : ''}`}
+            type="button"
+            aria-pressed={subagents.enabled}
+            onClick={() => setSubagentSettings({ enabled: !subagents.enabled })}
+          >
+            <span />
+          </button>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">并发上限</div>
+            <div className="settings-row-sub">1–32，默认 10</div>
+          </div>
+          <input
+            key={subagents.maxConcurrent}
+            className="settings-input is-number"
+            type="number"
+            min={1}
+            max={32}
+            defaultValue={subagents.maxConcurrent}
+            onBlur={(event) => {
+              const value = Number(event.target.value)
+              if (Number.isFinite(value) && value !== subagents.maxConcurrent) {
+                setSubagentSettings({ maxConcurrent: value })
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur()
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="settings-subhead">配置文件 · {subagents.profiles.length}</div>
+      <div className="settings-list">
+        {subagents.profiles.map((profile) => (
+          <div className={`settings-row ${profile.enabled ? '' : 'is-dimmed'}`} key={profile.path}>
+            <div className="settings-row-main">
+              <div className="settings-row-title">
+                {profile.displayName || profile.name}
+                {profile.displayName && profile.displayName !== profile.name ? (
+                  <span className="tag mono">{profile.name}</span>
+                ) : null}
+                <span className="tag">{profile.scope === 'project' ? '项目' : '全局'}</span>
+                {profile.model ? <span className="tag mono">{profile.model}</span> : null}
+              </div>
+              <div className="settings-row-sub">{profile.description || '没有描述'}</div>
+              <div className="settings-row-meta">
+                <span>
+                  <span className="meta-label">工具</span>{' '}
+                  {profile.tools.length > 0 ? profile.tools.join(', ') : '无'}
+                </span>
+                {profile.loadSkills ? <span>技能</span> : null}
+                {profile.loadExtensions ? <span>扩展</span> : null}
+                {profile.mcp ? <span>MCP</span> : null}
+                {profile.codemode !== 'off' ? (
+                  <span>
+                    <span className="meta-label">代码模式</span>{' '}
+                    {profile.codemode === 'inherit' ? '跟随父会话' : '启用'}
+                  </span>
+                ) : null}
+                {profile.thinking ? (
+                  <span>
+                    <span className="meta-label">思考</span> {profile.thinking}
+                  </span>
+                ) : null}
+                {profile.maxTurns ? (
+                  <span>
+                    <span className="meta-label">轮次</span> {profile.maxTurns}
+                  </span>
+                ) : null}
+              </div>
+              <div className="settings-row-path mono">{shortPath(profile.path)}</div>
+            </div>
+            <button className="settings-ghost" type="button" onClick={() => openPath(profile.path)}>
+              打开
+            </button>
+            <button
+              className={`switch ${profile.enabled ? 'is-on' : ''}`}
+              type="button"
+              aria-pressed={profile.enabled}
+              onClick={() => setSubagentEnabled(profile.path, !profile.enabled)}
+            >
+              <span />
+            </button>
+          </div>
+        ))}
+        {subagents.profiles.length === 0 ? (
+          <Empty
+            icon="users"
+            title="还没有子代理配置"
+            text="在 ~/.pi/agent/agents 或项目的 .agents/agents 下放一个带 frontmatter 的 .md 配置。"
+          />
+        ) : null}
+      </div>
+
+      <div className="settings-subhead">当前可用工具 · {snapshot.subagentTools.length}</div>
+      <div className="settings-list">
+        {snapshot.subagentTools.map((tool) => (
+          <div className="settings-row" key={tool.name}>
+            <div className="settings-row-main">
+              <div className="settings-row-title mono">{tool.name}</div>
+              <div className="settings-row-sub">{tool.description || '没有描述'}</div>
+            </div>
+          </div>
+        ))}
+        {snapshot.subagentTools.length === 0 ? (
+          <div className="settings-muted">
+            当前会话没有 agent 类工具。安装提供 subagent 工具的扩展后，重载会话即可使用。
+          </div>
+        ) : null}
+      </div>
+    </>
+  )
+}
+
+function PackageRow({ source }: { source: string }): ReactElement {
+  const removePackage = useAppStore((state) => state.removePackage)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const removing = useAppStore((state) => state.removingSource === source)
+  const [confirming, setConfirming] = useState(false)
+
+  return (
+    <div className="settings-row">
+      <div className="settings-row-main">
+        <div className="settings-row-title mono">{source}</div>
+      </div>
+      {confirming ? (
+        <div className="settings-actions">
+          <button className="settings-ghost" type="button" onClick={() => setConfirming(false)}>
+            取消
+          </button>
+          <button
+            className="settings-button is-danger"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              removePackage(source)
+              setConfirming(false)
+            }}
+          >
+            {removing ? (
+              <>
+                <span className="spinner" />
+                移除中…
+              </>
+            ) : (
+              '确认移除'
+            )}
+          </button>
+        </div>
+      ) : (
+        <button className="settings-ghost" type="button" disabled={busy} onClick={() => setConfirming(true)}>
+          移除
+        </button>
+      )}
+    </div>
+  )
+}
+
+function MarketCard({ pkg }: { pkg: (typeof PACKAGE_MARKET)[number] }): ReactElement {
+  const installPackage = useAppStore((state) => state.installPackage)
+  const removePackage = useAppStore((state) => state.removePackage)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const installingSource = useAppStore((state) => state.installingSource)
+  const removingSource = useAppStore((state) => state.removingSource)
+  const installed = useAppStore((state) => state.settings?.packages.includes(pkg.source) ?? false)
+  const [confirming, setConfirming] = useState(false)
+  const removing = removingSource === pkg.source
+
+  return (
+    <div className="market-card">
+      <div className="market-card-head">
+        <span className="market-name mono">{pkg.name}</span>
+        {pkg.featured ? <span className="tag is-accent">推荐</span> : null}
+      </div>
+      <p className="market-desc">{pkg.description}</p>
+      <div className="market-foot">
+        <span className="market-tags">{pkg.tags.join(' · ')}</span>
+        {installed ? (
+          confirming || removing ? (
+            <div className="settings-actions">
+              {removing ? (
+                <span className="settings-busy">
+                  <span className="spinner" />
+                  卸载中…
+                </span>
+              ) : (
+                <>
+                  <button className="settings-ghost" type="button" onClick={() => setConfirming(false)}>
+                    取消
+                  </button>
+                  <button
+                    className="settings-button is-danger"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      removePackage(pkg.source)
+                      setConfirming(false)
+                    }}
+                  >
+                    确认卸载
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <button
+              className="settings-ghost market-remove"
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirming(true)}
+            >
+              卸载
+            </button>
+          )
+        ) : (
+          <button
+            className="settings-button"
+            type="button"
+            disabled={busy}
+            onClick={() => installPackage(pkg.source)}
+          >
+            {installingSource === pkg.source ? (
+              <>
+                <span className="spinner" />
+                安装中…
+              </>
+            ) : (
+              '安装'
+            )}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PluginsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const reloadSession = useAppStore((state) => state.reloadSession)
+  const installPackage = useAppStore((state) => state.installPackage)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const installingSource = useAppStore((state) => state.installingSource)
+  const settingsError = useAppStore((state) => state.settingsError)
+  const [source, setSource] = useState('')
+  const [submitted, setSubmitted] = useState('')
+  const [query, setQuery] = useState('')
+
+  const market = PACKAGE_MARKET.filter((pkg) => {
+    if (!query.trim()) return true
+    const haystack = `${pkg.name} ${pkg.description} ${pkg.tags.join(' ')}`.toLowerCase()
+    return haystack.includes(query.trim().toLowerCase())
+  })
+
+  const submit = (): void => {
+    const value = source.trim()
+    if (!value) return
+    setSubmitted(value)
+    installPackage(value)
+    setSource('')
+  }
+
+  return (
+    <>
+      <SectionHead
+        title="插件与扩展"
+        hint="安装/移除 pi package（npm: / git:），扩展执行在 agent 进程里，重载会话后生效"
+        action={
+          <div className="settings-actions">
+            <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.extensions)}>
+              扩展目录
+            </button>
+            <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.packages)}>
+              插件目录
+            </button>
+            <button className="settings-ghost" type="button" onClick={reloadSession}>
+              重载会话
+            </button>
+          </div>
+        }
+      />
+
+      <div className="settings-form">
+        <input
+          className="settings-input"
+          placeholder="npm:pi-xxx 或 git:https://github.com/owner/repo"
+          value={source}
+          onChange={(event) => setSource(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') submit()
+          }}
+        />
+        <button className="settings-button" type="button" disabled={busy || !source.trim()} onClick={submit}>
+          {installingSource && installingSource === submitted ? (
+            <>
+              <span className="spinner" />
+              安装中…
+            </>
+          ) : (
+            '安装'
+          )}
+        </button>
+      </div>
+      {settingsError ? (
+        <div className="settings-error" title={settingsError}>
+          {settingsError}
+        </div>
+      ) : null}
+
+      <div className="market-head">
+        <span className="settings-subhead">插件市场 · 精选</span>
+        <input
+          className="settings-input is-search"
+          placeholder="搜索插件 / 标签"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <div className="market-grid">
+        {market.map((pkg) => (
+          <MarketCard key={pkg.source} pkg={pkg} />
+        ))}
+        {market.length === 0 ? <div className="settings-muted">没有匹配的插件</div> : null}
+      </div>
+
+      <div className="settings-subhead">已声明 packages</div>
+      <div className="settings-list">
+        {snapshot.packages.map((pkg) => (
+          <PackageRow key={pkg} source={pkg} />
+        ))}
+        {snapshot.packages.length === 0 ? <div className="settings-muted">没有配置 packages</div> : null}
+      </div>
+
+      <div className="settings-subhead">已加载扩展 · {snapshot.extensions.length}</div>
+      <div className="settings-list">
+        {snapshot.extensions.map((extension) => (
+          <div className="settings-row" key={extension.path}>
+            <div className="settings-row-main">
+              <div className="settings-row-title mono">{shortPath(extension.path)}</div>
+              <div className="settings-row-sub">
+                {extension.tools.length} 个工具
+                {extension.commands.length > 0 ? ` · ${extension.commands.length} 个命令` : ''}
+                {extension.hidden ? ' · 隐藏' : ''}
+              </div>
+              {extension.tools.length > 0 ? (
+                <div className="settings-row-path mono">{extension.tools.join(', ')}</div>
+              ) : null}
+            </div>
+          </div>
+        ))}
+        {snapshot.extensions.length === 0 ? <div className="settings-muted">没有加载到扩展</div> : null}
+      </div>
+
+      {snapshot.extensionErrors.length > 0 || snapshot.extensionWarnings.length > 0 ? (
+        <div className="settings-warnings">
+          {snapshot.extensionErrors.map((item, index) => (
+            <div key={`e${index}`}>错误 · {item}</div>
+          ))}
+          {snapshot.extensionWarnings.map((item, index) => (
+            <div key={`w${index}`}>警告 · {item}</div>
+          ))}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function McpRow({ server }: { server: McpServerInfo }): ReactElement {
+  const setMcpEnabled = useAppStore((state) => state.setMcpEnabled)
+  const removeMcpServer = useAppStore((state) => state.removeMcpServer)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const [confirming, setConfirming] = useState(false)
+
+  return (
+    <div className="settings-row">
+      <div className="settings-row-main">
+        <div className="settings-row-title">
+          {server.name}
+          <span className="tag">{server.scope === 'project' ? '项目' : '全局'}</span>
+          <span className="tag">{server.transport}</span>
+          {server.toolCount > 0 ? <span className="tag">{server.toolCount} 个直出工具</span> : null}
+        </div>
+        {server.description ? <div className="settings-row-sub">{server.description}</div> : null}
+        <div className="settings-row-path mono">{shortPath(server.source)}</div>
+      </div>
+      {confirming ? (
+        <div className="settings-actions">
+          <button className="settings-ghost" type="button" onClick={() => setConfirming(false)}>
+            取消
+          </button>
+          <button
+            className="settings-button is-danger"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              removeMcpServer(server.name, server.scope)
+              setConfirming(false)
+            }}
+          >
+            确认移除
+          </button>
+        </div>
+      ) : (
+        <button className="settings-ghost" type="button" disabled={busy} onClick={() => setConfirming(true)}>
+          移除
+        </button>
+      )}
+      <button
+        className={`switch ${server.enabled ? 'is-on' : ''}`}
+        type="button"
+        aria-pressed={server.enabled}
+        title={server.enabled ? '停用' : '启用'}
+        onClick={() => setMcpEnabled(server.name, !server.enabled, server.scope)}
+      >
+        <span />
+      </button>
+    </div>
+  )
+}
+
+const MCP_JSON_SAMPLE = `{
+  "filesystem": {
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+  }
+}`
+
+const MCP_FORMATS: Array<{ label: string; value: string }> = [
+  { label: 'URL', value: 'https://mcp.example.com/mcp' },
+  { label: '命令行', value: 'npx -y @modelcontextprotocol/server-everything' },
+  { label: 'pi mcp add', value: 'pi mcp add docs --url https://mcp.example.com/mcp' },
+  {
+    label: 'claude mcp add',
+    value: 'claude mcp add --transport http docs https://mcp.example.com/mcp'
+  },
+  {
+    label: 'claude mcp add-json',
+    value: 'claude mcp add-json docs \'{"type":"http","url":"https://mcp.example.com/mcp"}\''
+  },
+  { label: 'codex mcp add', value: 'codex mcp add fetch -- uvx mcp-server-fetch' },
+  {
+    label: 'gemini mcp add',
+    value: 'gemini mcp add --transport http docs https://mcp.example.com/mcp'
+  },
+  {
+    label: 'code --add-mcp',
+    value: 'code --add-mcp \'{"name":"fetch","command":"uvx","args":["mcp-server-fetch"]}\''
+  },
+  {
+    label: 'mcpServers 配置（Claude / Cursor / Gemini）',
+    value: '{"mcpServers":{"fetch":{"command":"uvx","args":["mcp-server-fetch"]}}}'
+  },
+  {
+    label: 'VS Code 的 mcp.json',
+    value: '{"servers":{"docs":{"type":"http","url":"https://mcp.example.com/mcp"}}}'
+  },
+  {
+    label: 'Zed 设置',
+    value: '{"context_servers":{"fetch":{"command":"uvx","args":["mcp-server-fetch"]}}}'
+  },
+  {
+    label: 'opencode 配置',
+    value: '{"mcp":{"docs":{"type":"remote","url":"https://mcp.example.com/mcp"}}}'
+  },
+  { label: '单个服务器的 JSON', value: '{"type":"http","url":"https://mcp.example.com/mcp"}' },
+  {
+    label: '按名称列出的服务器（JSON）',
+    value: '{"fetch":{"command":"uvx","args":["mcp-server-fetch"]}}'
+  }
+]
+
+function McpTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const reloadSession = useAppStore((state) => state.reloadSession)
+  const addMcpServer = useAppStore((state) => state.addMcpServer)
+  const busy = useAppStore((state) => state.settingsBusy)
+  const [scope, setScope] = useState<'global' | 'project'>('global')
+  const [json, setJson] = useState(MCP_JSON_SAMPLE)
+  const [name, setName] = useState('')
+  const target = scope === 'project' ? snapshot.paths.mcpProject : snapshot.paths.mcp
+
+  return (
+    <>
+      <SectionHead
+        title="MCP"
+        hint="支持 mcpServers / VS Code / Zed / opencode、单个服务器与 URL / 命令 / 各 CLI 命令；可选择全局或当前项目，重载会话后连接生效"
+        action={
+          <div className="settings-actions">
+            <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.mcp)}>
+              全局配置
+            </button>
+            {snapshot.paths.mcpProject ? (
+              <button
+                className="settings-ghost"
+                type="button"
+                onClick={() => openPath(snapshot.paths.mcpProject)}
+              >
+                项目配置
+              </button>
+            ) : null}
+            <button className="settings-ghost" type="button" onClick={reloadSession}>
+              重载会话
+            </button>
+          </div>
+        }
+      />
+
+      <div className="settings-subhead market-head">
+        <span>添加服务</span>
+        <div className="segmented">
+          <button
+            className={scope === 'global' ? 'is-active' : ''}
+            type="button"
+            onClick={() => setScope('global')}
+          >
+            全局
+          </button>
+          <button
+            className={scope === 'project' ? 'is-active' : ''}
+            type="button"
+            onClick={() => setScope('project')}
+          >
+            项目
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-add-panel">
+        <input
+          className="settings-input is-wide"
+          placeholder="名称（可选：单服务器 JSON / URL / 命令时使用）"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <textarea
+          className="settings-textarea is-wide mono"
+          rows={6}
+          value={json}
+          onChange={(event) => setJson(event.target.value)}
+          spellCheck={false}
+        />
+        <details className="mcp-formats">
+          <summary>支持的格式（点击填入示例）</summary>
+          <div className="mcp-format-list">
+            {MCP_FORMATS.map((item) => (
+              <button
+                key={item.label}
+                className="mcp-format"
+                type="button"
+                onClick={() => setJson(item.value)}
+              >
+                <span className="mcp-format-label">{item.label}</span>
+                <span className="mcp-format-value">{item.value}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+        <div className="settings-form-footer">
+          <p className="settings-form-hint mono">
+            写入 {target || '项目 .pi/mcp.json'}（项目级需项目被信任后生效）
+          </p>
+          <button
+            className="settings-button"
+            type="button"
+            disabled={busy || !json.trim()}
+            onClick={() => addMcpServer({ scope, json, name: name.trim() || undefined })}
+          >
+            {busy ? '写入中…' : '添加配置'}
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-subhead">已配置 · {snapshot.mcpServers.length}</div>
+      <div className="settings-list">
+        {snapshot.mcpServers.map((server) => (
+          <McpRow key={`${server.scope}-${server.name}`} server={server} />
+        ))}
+        {snapshot.mcpServers.length === 0 ? (
+          <Empty icon="plug" title="没有配置 MCP 服务" text="在上方粘贴 JSON 配置，或直接编辑 mcp.json。" />
+        ) : null}
+      </div>
+      {snapshot.mcpErrors.length > 0 ? (
+        <div className="settings-warnings">
+          {snapshot.mcpErrors.map((item, index) => (
+            <div key={index}>{item}</div>
+          ))}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function ArchivedRow({
+  item,
+  selected,
+  onToggle
+}: {
+  item: ArchivedSession
+  selected: boolean
+  onToggle: () => void
+}): ReactElement {
+  const restoreArchived = useAppStore((state) => state.restoreArchived)
+  const deleteArchived = useAppStore((state) => state.deleteArchived)
+  const [confirming, setConfirming] = useState(false)
+  const title = item.name || item.firstMessage || '空会话'
+  const date = new Date(item.archivedAt)
+  const archivedAt = `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, '0')} ${String(
+    date.getHours()
+  ).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  return (
+    <div className="settings-row archive-row">
+      <input
+        className="archive-checkbox"
+        type="checkbox"
+        checked={selected}
+        onChange={onToggle}
+        aria-label="选择会话"
+      />
+      <div className="settings-row-main">
+        <div className="settings-row-title">{title}</div>
+        <div className="settings-row-sub">
+          {workspaceName(item.cwd)} · {archivedAt}
+          {item.messageCount ? ` · ${item.messageCount} 条消息` : ''}
+        </div>
+      </div>
+      <div className="settings-actions">
+        {confirming ? (
+          <>
+            <button className="settings-ghost" type="button" onClick={() => setConfirming(false)}>
+              取消
+            </button>
+            <button
+              className="settings-button is-danger"
+              type="button"
+              onClick={() => {
+                deleteArchived(item.file)
+                setConfirming(false)
+              }}
+            >
+              确认删除
+            </button>
+          </>
+        ) : (
+          <>
+            <button className="settings-ghost" type="button" onClick={() => restoreArchived(item.file)}>
+              恢复
+            </button>
+            <button
+              className="settings-ghost archive-delete"
+              type="button"
+              onClick={() => setConfirming(true)}
+            >
+              永久删除
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ArchiveTab(): ReactElement {
+  const archived = useAppStore((state) => state.archived)
+  const loading = useAppStore((state) => state.archivedLoading)
+  const requestArchived = useAppStore((state) => state.requestArchived)
+  const deleteArchivedBatch = useAppStore((state) => state.deleteArchivedBatch)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [confirming, setConfirming] = useState(false)
+
+  useEffect(() => {
+    requestArchived()
+  }, [requestArchived])
+
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev
+      const valid = new Set(archived.map((item) => item.file))
+      const next = new Set([...prev].filter((file) => valid.has(file)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [archived])
+
+  const allSelected = archived.length > 0 && selected.size === archived.length
+
+  const toggleAll = (): void => {
+    setSelected(allSelected ? new Set() : new Set(archived.map((item) => item.file)))
+  }
+
+  const toggle = (file: string): void => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(file)) next.delete(file)
+      else next.add(file)
+      return next
+    })
+  }
+
+  return (
+    <>
+      <SectionHead
+        title="归档会话"
+        hint="归档的会话不会出现在侧栏，可随时恢复或永久删除"
+        action={
+          <button className="settings-ghost" type="button" onClick={requestArchived}>
+            刷新
+          </button>
+        }
+      />
+      {archived.length > 0 ? (
+        <div className="archive-toolbar">
+          <label className="archive-select-all">
+            <input
+              className="archive-checkbox"
+              type="checkbox"
+              checked={allSelected}
+              onChange={toggleAll}
+            />
+            <span>全选</span>
+          </label>
+          <span className="settings-toolbar-count">
+            {selected.size} / {archived.length}
+          </span>
+          <button
+            className="settings-button is-danger archive-batch"
+            type="button"
+            disabled={selected.size === 0}
+            onClick={() => setConfirming(true)}
+          >
+            批量删除
+          </button>
+        </div>
+      ) : null}
+      <div className="settings-list">
+        {archived.map((item) => (
+          <ArchivedRow
+            key={item.file}
+            item={item}
+            selected={selected.has(item.file)}
+            onToggle={() => toggle(item.file)}
+          />
+        ))}
+        {archived.length === 0 ? (
+          <div className="settings-muted">{loading ? '正在读取归档…' : '没有归档会话'}</div>
+        ) : null}
+      </div>
+
+      {confirming ? (
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setConfirming(false)
+          }}
+        >
+          <div className="modal confirm-modal" role="dialog" aria-label="永久删除选中的会话">
+            <div className="confirm-head">永久删除选中的会话？</div>
+            <p className="confirm-body">{`已选中 ${selected.size} 个会话，删除后无法恢复。`}</p>
+            <div className="modal-foot">
+              <button className="settings-ghost" type="button" onClick={() => setConfirming(false)}>
+                取消
+              </button>
+              <button
+                className="settings-button is-danger"
+                type="button"
+                onClick={() => {
+                  deleteArchivedBatch([...selected])
+                  setSelected(new Set())
+                  setConfirming(false)
+                }}
+              >
+                永久删除
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
+  const [info, setInfo] = useState<{
+    version: string
+    electron: string
+    node: string
+    pi: string | null
+  } | null>(null)
+  useEffect(() => {
+    void window.pi.appInfo().then(setInfo)
+  }, [])
+
+  return (
+    <div className="about-hero about-hero-solo">
+      <div className="about-mark">π</div>
+      <div className="about-meta">
+        <div className="about-name">Pi Desktop</div>
+        <div className="about-version">v{info?.version ?? '…'}</div>
+        <div className="about-pi">
+          <span>内置 pi</span>
+          <span className="about-pi-version">v{info?.pi ?? '…'}</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function SettingsPanel(): ReactElement | null {
+  const settingsOpen = useAppStore((state) => state.settingsOpen)
+  const settings = useAppStore((state) => state.settings)
+  const loading = useAppStore((state) => state.settingsLoading)
+  const closeSettings = useAppStore((state) => state.closeSettings)
+  const refreshSettings = useAppStore((state) => state.refreshSettings)
+  const active = useAppStore((state) => state.active)
+  const archivedCount = useAppStore((state) => state.archived.length)
+  const [tab, setTab] = useState<Tab>('general')
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') closeSettings()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [settingsOpen, closeSettings])
+
+  if (!settingsOpen) return null
+
+  const counts: Partial<Record<Tab, number>> = settings
+    ? {
+        models: settings.models.length,
+        skills: settings.skills.length,
+        subagents: settings.subagents.profiles.length,
+        plugins: settings.packages.length + settings.extensions.length,
+        mcp: settings.mcpServers.length,
+        archive: archivedCount
+      }
+    : {}
+
+  return (
+    <div
+      className="settings-overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) closeSettings()
+      }}
+    >
+      <div className="settings-panel" role="dialog" aria-label="设置">
+        <header className="settings-head">
+          <div className="settings-head-title">
+            <Icon name="gear" size={15} />
+            <span>设置</span>
+          </div>
+          <div className="settings-head-actions">
+            <button className="icon-button" type="button" title="重新扫描" onClick={refreshSettings}>
+              <Icon name="refresh" size={15} />
+            </button>
+            <button className="icon-button" type="button" title="关闭 (Esc)" onClick={closeSettings}>
+              <Icon name="x" size={15} />
+            </button>
+          </div>
+        </header>
+
+        <div className="settings-body">
+          <nav className="settings-nav">
+            {TABS.map((item) => (
+              <button
+                key={item.id}
+                className={`settings-nav-item ${tab === item.id ? 'is-active' : ''}`}
+                type="button"
+                onClick={() => setTab(item.id)}
+              >
+                <Icon name={item.icon} size={15} />
+                <span>{item.label}</span>
+                {counts[item.id] != null ? <span className="settings-nav-count">{counts[item.id]}</span> : null}
+              </button>
+            ))}
+          </nav>
+
+          <section className="settings-content">
+            {loading && !settings ? <div className="settings-loading">正在读取配置…</div> : null}
+            {!settings && !loading ? <div className="settings-loading">没有可用的配置信息</div> : null}
+            {settings ? (
+              <>
+                {tab === 'general' ? <GeneralTab snapshot={settings} /> : null}
+                {tab === 'models' ? <ModelsTab snapshot={settings} /> : null}
+                {tab === 'skills' ? <SkillsTab snapshot={settings} /> : null}
+                {tab === 'subagents' ? <SubagentsTab snapshot={settings} /> : null}
+                {tab === 'plugins' ? <PluginsTab snapshot={settings} /> : null}
+                {tab === 'mcp' ? <McpTab snapshot={settings} /> : null}
+                {tab === 'archive' ? <ArchiveTab /> : null}
+                {tab === 'about' ? <AboutTab snapshot={settings} /> : null}
+              </>
+            ) : null}
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}

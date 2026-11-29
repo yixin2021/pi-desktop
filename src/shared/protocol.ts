@@ -1,0 +1,442 @@
+/**
+ * Pi Desktop 三端共用协议。
+ * 所有消息都是可序列化 JSON，经 Electron IPC（renderer <-> main）和
+ * child_process IPC（main <-> agent host）转发，不做二次加工。
+ */
+
+export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+export interface ModelInfo {
+  provider: string
+  id: string
+  name: string
+  reasoning: boolean
+  contextWindow: number
+  maxTokens: number
+  thinkingLevels?: string[]
+  /** 该 provider 是否已配置凭据 */
+  auth?: boolean
+  /** 是否出现在模型选择器中（settings.enabledModels） */
+  enabled?: boolean
+}
+
+export interface SkillInfo {
+  name: string
+  description: string
+  path: string
+  disableModelInvocation: boolean
+}
+
+export interface ExtensionInfo {
+  path: string
+  tools: string[]
+  commands: string[]
+  hidden?: boolean
+}
+
+export interface ContextDetails {
+  tokens: number
+  contextWindow: number
+  percent: number
+  systemTokens: number
+  toolTokens: number
+  messageTokens: number
+}
+
+export interface WorkspaceFile {
+  path: string
+  name: string
+}
+
+export interface ToolInfo {
+  name: string
+  description: string
+  source: 'builtin' | 'mcp' | 'subagent' | 'extension' | 'other'
+}
+
+export interface ChatMode {
+  id: string
+  name: string
+  description?: string
+  /** 空数组 + all=false 表示不使用工具 */
+  tools: string[]
+  /** true 表示全部工具 */
+  all?: boolean
+}
+
+export interface McpServerInfo {
+  name: string
+  enabled: boolean
+  transport: 'stdio' | 'http' | 'unknown'
+  source: string
+  scope: 'global' | 'project'
+  toolCount: number
+  description?: string
+}
+
+export interface DirEntry {
+  name: string
+  path: string
+  type: 'dir' | 'file'
+}
+
+export interface SubagentProfileInfo {
+  name: string
+  displayName?: string
+  path: string
+  description: string
+  model: string
+  tools: string[]
+  loadSkills: boolean
+  loadExtensions: boolean
+  mcp: boolean
+  codemode: 'off' | 'inherit' | 'on'
+  thinking?: string
+  maxTurns?: number
+  inheritContext: boolean
+  runInBackground: boolean
+  promptMode: 'append' | 'replace'
+  enabled: boolean
+  scope: 'global' | 'project'
+}
+
+export interface SubagentSettingsInfo {
+  enabled: boolean
+  maxConcurrent: number
+  settingsPath: string
+  profiles: SubagentProfileInfo[]
+}
+
+export interface SettingsSnapshot {
+  cwd: string
+  agentDir: string
+  models: ModelInfo[]
+  currentModel?: ModelInfo
+  defaultModel?: { provider: string; modelId: string }
+  /** settings.json 里的 enabledModels；undefined 表示全部启用 */
+  enabledModels?: string[]
+  skills: SkillInfo[]
+  skillDiagnostics: string[]
+  packages: string[]
+  extensions: ExtensionInfo[]
+  extensionErrors: string[]
+  extensionWarnings: string[]
+  subagentTools: Array<{ name: string; description: string }>
+  subagents: SubagentSettingsInfo
+  tools: ToolInfo[]
+  activeTools: string[]
+  mcpServers: McpServerInfo[]
+  mcpErrors: string[]
+  paths: Record<string, string>
+}
+
+export interface UsageInfo {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  totalTokens: number
+  cost: number
+}
+
+export interface ContextInfo {
+  tokens: number | null
+  contextWindow: number | null
+  percent: number | null
+}
+
+export interface SessionMeta {
+  /** 会话 JSONL 绝对路径；新会话可能暂时为空（尚未落盘） */
+  file: string | null
+  id: string
+  cwd: string
+  name?: string
+  firstMessage?: string
+  created?: number
+  modified?: number
+  messageCount?: number
+}
+
+/** 已归档的会话（从侧栏移出，可在设置里恢复或永久删除） */
+export interface ArchivedSession {
+  file: string
+  id: string
+  cwd: string
+  name?: string
+  firstMessage?: string
+  messageCount?: number
+  archivedAt: number
+}
+
+export interface FilePreview {
+  path: string
+  content: string | null
+  size: number
+  truncated: boolean
+  binary: boolean
+  error?: string
+}
+
+export interface ToolDiff {
+  path: string | null
+  patch: string
+  additions: number
+  deletions: number
+  status?: 'added' | 'modified'
+  truncated?: boolean
+}
+
+export interface TurnFile {
+  path: string
+  additions: number
+  deletions: number
+  status: 'added' | 'modified'
+  patch: string
+}
+
+export interface ToolItem {
+  kind: 'tool'
+  id: string
+  toolCallId: string
+  toolName: string
+  args: unknown
+  output?: string
+  isError?: boolean
+  status: 'running' | 'done'
+  durationMs?: number
+  startedAt: number
+  diff?: ToolDiff
+}
+
+export interface UserItem {
+  kind: 'user'
+  id: string
+  text: string
+  at: number
+  /** 会话文件里的 entry id，用于编辑后截断重发 */
+  entryId?: string
+}
+
+export interface AssistantItem {
+  kind: 'assistant'
+  id: string
+  text: string
+  thinking: string
+  at: number
+  /** 是否仍在流式输出 */
+  streaming?: boolean
+}
+
+export interface TurnItem {
+  kind: 'turn'
+  id: string
+  tokens: number
+  durationMs: number
+  at: number
+  /** 该轮结束时的 session entry id，用于从这一轮分支 */
+  entryId?: string
+  /** 本轮新增/修改的文件 */
+  files?: TurnFile[]
+}
+
+export interface NoticeItem {
+  kind: 'notice'
+  id: string
+  level: 'info' | 'warn' | 'error'
+  text: string
+  at: number
+}
+
+export type UiItem = UserItem | AssistantItem | ToolItem | TurnItem | NoticeItem
+
+export interface ApprovalRequest {
+  requestId: string
+  toolCallId: string
+  toolName: string
+  args: unknown
+  at: number
+}
+
+export type HostCommand =
+  | { type: 'init'; cwd: string; model?: { provider: string; modelId: string } }
+  | { type: 'new-session'; cwd?: string; tools?: string[]; all?: boolean }
+  | { type: 'open-session'; file: string }
+  | { type: 'list-sessions' }
+  | { type: 'list-models' }
+  | {
+      type: 'prompt'
+      text: string
+      behavior?: 'steer' | 'followUp'
+      skill?: string
+      /** 编辑消息：截断到该用户消息之前再重新发送 */
+      editEntryId?: string
+      /** 编辑最新一条用户消息（没有 entry id 时使用） */
+      replaceLast?: boolean
+    }
+  | { type: 'list-files'; query?: string }
+  | { type: 'list-dir'; path?: string }
+  | { type: 'read-file'; path: string }
+  | { type: 'list-tree'; path?: string }
+  | { type: 'context-details' }
+  | { type: 'abort' }
+  | { type: 'set-model'; provider: string; modelId: string }
+  | { type: 'set-thinking'; level: ThinkingLevel }
+  | { type: 'approval'; requestId: string; decision: 'once' | 'always' | 'deny' }
+  | { type: 'set-session-name'; name: string }
+  | { type: 'settings-snapshot' }
+  | { type: 'set-mcp-enabled'; name: string; enabled: boolean; scope: 'global' | 'project' }
+  | { type: 'set-model-enabled'; provider: string; modelId: string; enabled: boolean }
+  | { type: 'set-default-model'; provider: string; modelId: string }
+  | {
+      type: 'add-model'
+      provider: string
+      id: string
+      name?: string
+      contextWindow?: number
+      maxTokens?: number
+      reasoning?: boolean
+      baseUrl?: string
+      api?: string
+      apiKey?: string
+    }
+  | { type: 'add-skill'; name: string; description: string; body: string }
+  | {
+      type: 'add-subagent'
+      name: string
+      displayName?: string
+      description?: string
+      tools?: string[]
+      loadSkills?: boolean
+      loadExtensions?: boolean
+      mcp?: boolean
+      codemode?: 'off' | 'inherit' | 'on'
+      model?: string
+      thinking?: string
+      maxTurns?: number
+      inheritContext?: boolean
+      runInBackground?: boolean
+      prompt?: string
+    }
+  | { type: 'set-active-tools'; tools: string[]; all?: boolean }
+  | {
+      type: 'update-model'
+      provider: string
+      id: string
+      name?: string
+      contextWindow?: number
+      maxTokens?: number
+      reasoning?: boolean
+    }
+  | { type: 'install-skill'; source: string }
+  | { type: 'set-skill-manual'; path: string; manual: boolean }
+  | { type: 'set-subagent-settings'; enabled?: boolean; maxConcurrent?: number }
+  | { type: 'set-subagent-enabled'; path: string; enabled: boolean }
+  | { type: 'install-package'; source: string }
+  | { type: 'remove-package'; source: string }
+  | { type: 'add-mcp-server'; scope: 'global' | 'project'; json: string; name?: string }
+  | { type: 'remove-mcp-server'; name: string; scope: 'global' | 'project' }
+  | { type: 'reload-session' }
+  | { type: 'branch-session'; entryId?: string; file?: string }
+  | { type: 'rename-session-file'; file: string; name: string }
+  | { type: 'archive-session'; file: string }
+  | { type: 'delete-session'; file: string }
+  | { type: 'list-archived' }
+  | { type: 'unarchive-session'; file: string }
+  | { type: 'delete-archived'; file: string }
+  | { type: 'delete-archived-batch'; files: string[] }
+  | { type: 'compact' }
+  | { type: 'shutdown' }
+
+export type HostEvent =
+  | { type: 'ready'; node: string; mode: 'pi' | 'mock'; pi?: string; cwd: string }
+  | {
+      type: 'session'
+      session: SessionMeta
+      messages: UiItem[]
+      model?: ModelInfo
+      thinking: ThinkingLevel
+      context?: ContextInfo
+    }
+  | { type: 'session-meta'; session: SessionMeta }
+  | { type: 'sessions'; sessions: SessionMeta[] }
+  | { type: 'models'; models: ModelInfo[]; current?: ModelInfo }
+  | { type: 'run-start' }
+  | { type: 'run-end'; aborted: boolean; entryId?: string; files?: TurnFile[] }
+  | { type: 'user-entry'; entryId: string }
+  | { type: 'text-delta'; delta: string }
+  | { type: 'thinking-delta'; delta: string }
+  | { type: 'assistant-end'; text: string; thinking: string }
+  | { type: 'tool-start'; toolCallId: string; toolName: string; args: unknown }
+  | { type: 'tool-update'; toolCallId: string; text: string }
+  | {
+      type: 'tool-end'
+      toolCallId: string
+      toolName: string
+      output: string
+      isError: boolean
+      durationMs?: number
+      diff?: ToolDiff
+    }
+  | ({ type: 'approval-required' } & Omit<ApprovalRequest, 'at'>)
+  | { type: 'approval-resolved'; requestId: string; decision: 'once' | 'always' | 'deny' }
+  | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
+  | { type: 'settings'; snapshot: SettingsSnapshot }
+  | { type: 'archived'; sessions: ArchivedSession[] }
+  | { type: 'settings-error'; message: string }
+  | { type: 'tools'; active: string[] }
+  | { type: 'files'; files: WorkspaceFile[] }
+  | { type: 'dir-entries'; path: string; entries: DirEntry[] }
+  | ({ type: 'file-preview' } & FilePreview)
+  | { type: 'tree-entries'; path: string; entries: DirEntry[] }
+  | { type: 'context-details'; details: ContextDetails }
+  | { type: 'status'; model?: ModelInfo; thinking?: ThinkingLevel; usage?: UsageInfo; context?: ContextInfo }
+  | { type: 'error'; message: string }
+
+/** 带工作区标识的 IPC 信封：主进程按 workspace 路由到各自的 agent host */
+export interface CommandEnvelope {
+  workspace: string
+  command: HostCommand
+}
+
+export interface HostEnvelope {
+  workspace: string
+  event: HostEvent
+}
+
+/** preload 暴露给 renderer 的 API */
+export interface PiBridge {
+  send(workspace: string, command: HostCommand): void
+  onEvent(listener: (envelope: HostEnvelope) => void): () => void
+  pickWorkspace(): Promise<string | null>
+  closeWorkspace(workspace: string): Promise<void>
+  openPath(path: string): Promise<string | null>
+  showInFolder(path: string): Promise<string | null>
+  getSettings(): Promise<DesktopSettings>
+  updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
+  openExternal(url: string): Promise<void>
+  appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }>
+}
+
+export interface DesktopSettings {
+  workspace: string | null
+  recentWorkspaces: string[]
+  theme: 'light' | 'dark' | 'system'
+  /** 界面语言，默认英文 */
+  locale?: 'en' | 'zh'
+  lastSessionFile: string | null
+  modes?: ChatMode[]
+  defaultModeId?: string
+  windowBounds?: { x?: number; y?: number; width: number; height: number }
+  /** 新建会话时使用的默认模型 */
+  defaultModel?: { provider: string; modelId: string }
+  /** 仅开发/自动化使用：启动后自动发送这条消息 */
+  devAutoprompt?: string
+  /** 仅开发/自动化使用：忽略上次会话，强制新建 */
+  devFreshSession?: boolean
+  /** 仅开发/自动化使用：自动同意一次工具审批 */
+  devAutoApprove?: boolean
+  /** 仅开发/自动化使用：默认展开所有工具卡片 */
+  devExpandTools?: boolean
+  /** 仅开发/自动化使用：按时间点自动切换工作区 */
+  devSwitchPlan?: Array<{ workspace: string; afterMs: number }>
+}
