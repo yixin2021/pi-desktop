@@ -8,7 +8,9 @@ import { ToolCard } from './ToolCard'
 
 function UserMessage({ item }: { item: UserItem }): ReactElement {
   const editUserMessage = useAppStore((state) => state.editUserMessage)
+  const openFilePanel = useAppStore((state) => state.openFilePanel)
   const [copied, setCopied] = useState(false)
+  const refs = item.refs ?? []
 
   const copy = (): void => {
     void navigator.clipboard
@@ -22,7 +24,29 @@ function UserMessage({ item }: { item: UserItem }): ReactElement {
 
   return (
     <div className="msg user">
-      <div className="user-bubble">{item.text}</div>
+      {refs.length > 0 ? (
+        <div className="user-refs">
+          {refs.map((ref) => (
+            <button
+              key={ref.id}
+              className={`user-ref ref-${ref.kind}`}
+              type="button"
+              title={ref.path || ref.relPath || ref.quote || ref.label}
+              onClick={() => {
+                if (ref.relPath) openFilePanel(ref.relPath)
+              }}
+            >
+              {ref.kind === 'image' && ref.dataUrl ? (
+                <img className="user-ref-thumb" src={ref.dataUrl} alt={ref.label} />
+              ) : (
+                <Icon name={ref.kind === 'quote' ? 'quote' : 'file'} size={11} />
+              )}
+              <span>{ref.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {item.text.trim() ? <div className="user-bubble">{item.text}</div> : null}
       <div className="user-actions">
         <button type="button" title="复制" onClick={copy}>
           <Icon name={copied ? 'check' : 'copy'} size={12} />

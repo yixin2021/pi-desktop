@@ -1,5 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactElement } from 'react'
-import type { ModelInfo, SkillInfo, ThinkingLevel } from '../../../shared/protocol'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactElement
+} from 'react'
+import type { ComposerRef, ModelInfo, SkillInfo, ThinkingLevel } from '../../../shared/protocol'
 import { useAppStore } from '../store/app-store'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
@@ -230,6 +240,43 @@ interface Suggestion {
 }
 
 const EMPTY_SKILLS: SkillInfo[] = []
+const EMPTY_REFS: ComposerRef[] = []
+
+/** 引用卡片：显示图标、名称与来源，可单独移除 */
+function RefChip({ refItem, onRemove }: { refItem: ComposerRef; onRemove: () => void }): ReactElement {
+  const [preview, setPreview] = useState(false)
+  const icon = refItem.kind === 'image' ? 'file' : refItem.kind === 'quote' ? 'quote' : 'file'
+  const title =
+    refItem.kind === 'quote'
+      ? refItem.quote
+      : refItem.path || refItem.relPath || refItem.label
+  return (
+    <div
+      className={`ref-chip ref-${refItem.kind} ${refItem.error ? 'is-error' : ''}`}
+      title={title}
+      onMouseEnter={() => {
+        if (refItem.kind === 'image' && refItem.dataUrl) setPreview(true)
+      }}
+      onMouseLeave={() => setPreview(false)}
+    >
+      {refItem.kind === 'image' && refItem.dataUrl ? (
+        <img className="ref-thumb" src={refItem.dataUrl} alt={refItem.label} />
+      ) : (
+        <Icon name={icon} size={12} />
+      )}
+      <span className="ref-label">{refItem.label}</span>
+      {refItem.error ? <span className="ref-error">{refItem.error}</span> : null}
+      <button className="ref-remove" type="button" title="移除引用" onClick={onRemove}>
+        <Icon name="x" size={10} />
+      </button>
+      {preview && refItem.dataUrl ? (
+        <div className="ref-preview">
+          <img src={refItem.dataUrl} alt={refItem.label} />
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 const BUILTIN_COMMANDS = [
   { id: 'new', label: '/new', desc: '新建会话' },
@@ -253,10 +300,16 @@ export function Composer(): ReactElement {
   const openSettings = useAppStore((state) => state.openSettings)
   const compactSession = useAppStore((state) => state.compactSession)
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
+  const [dragging, setDragging] = useState(false)
   const streaming = useAppStore((state) => (state.active ? state.slices[state.active]?.streaming ?? false : false))
   const sessionId = useAppStore((state) => (state.active ? state.slices[state.active]?.session?.id ?? null : null))
   const text = useAppStore((state) => state.composerDraft)
   const setText = useAppStore((state) => state.setComposerDraft)
+  const refs = useAppStore((state) => state.composerRefs ?? EMPTY_REFS)
+  const removeRef = useAppStore((state) => state.removeRef)
+  const addRefFiles = useAppStore((state) => state.addRefFiles)
+  const pickRefFiles = useAppStore((state) => state.pickRefFiles)
+  const referenceFiles = useAppStore((state) => state.referenceFiles)
   const focusToken = useAppStore((state) => state.composerFocusToken)
   const editing = useAppStore((state) => state.editingMessage)
   const cancelEdit = useAppStore((state) => state.cancelEdit)
@@ -293,10 +346,32 @@ export function Composer(): ReactElement {
   }, [suggestion])
 
   const submit = (): void => {
-    if (!text.trim()) return
+    if (!text.trim() && refs.length === 0) return
     sendPrompt(text)
     setText('')
     setSuggestion(null)
+  }
+
+  /** 拖入本机文件：只取真实路径，交给主进程读取 */
+  const onDrop = (event: DragEvent<HTMLDivElement>): void => {
+    const paths = Array.from(event.dataTransfer.files ?? [])
+      .map((file) => (file as File & { path?: string }).path)
+      .filter((path): path is string => typeof path === 'string' && path.length > 0)
+    if (paths.length === 0) return
+    event.preventDefault()
+    void window.pi.readRefFiles(paths).then((files) => addRefFiles(files))
+  }
+
+  /** 粘贴截图：剪贴板里有图片就作为引用，不再插入文本 */
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
+    const hasImage = Array.from(event.clipboardData?.items ?? []).some((item) =>
+      item.type.startsWith('image/')
+    )
+    if (!hasImage) return
+    event.preventDefault()
+    void window.pi.readClipboardImage().then((file) => {
+      if (file) addRefFiles([file])
+    })
   }
 
   const slashQuery = suggestion?.kind === 'slash' ? text.slice(suggestion.start + 1, suggestion.end) : ''
@@ -352,8 +427,9 @@ export function Composer(): ReactElement {
         setSuggestion({ ...suggestion, dir: entry.path, query: '', index: 0 })
         return
       }
-      const next = `${text.slice(0, suggestion.start)}${entry.path ?? ''} ${text.slice(suggestion.end)}`
-      setText(next)
+      // 选中文件后变成引用卡片，而不是把路径当普通文本写进输入框
+      if (entry.path) referenceFiles([entry.path])
+      setText(`${text.slice(0, suggestion.start)}${text.slice(suggestion.end)}`.replace(/\s{2,}/g, ' ').trimStart())
       setSuggestion(null)
       return
     }
@@ -497,7 +573,22 @@ export function Composer(): ReactElement {
           </div>
         </div>
       ) : null}
-      <div className="composer">
+      <div
+        className={`composer ${dragging ? 'is-dragging' : ''}`}
+        onDragOver={(event) => {
+          if (!event.dataTransfer?.types?.includes('Files')) return
+          event.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+          setDragging(false)
+        }}
+        onDrop={(event) => {
+          setDragging(false)
+          onDrop(event)
+        }}
+      >
         {editing ? (
           <div className="composer-edit">
             <Icon name="pencil" size={12} />
@@ -507,17 +598,36 @@ export function Composer(): ReactElement {
             </button>
           </div>
         ) : null}
-        <textarea
-          ref={ref}
-          value={text}
-          rows={1}
-          placeholder="给 pi 布置一个任务，Enter 发送，Shift+Enter 换行"
-          onChange={(event) => {
-            setText(event.target.value)
-            updateSuggestion(event.target.value, event.target.selectionStart ?? event.target.value.length)
-          }}
-          onKeyDown={onKeyDown}
-        />
+        {refs.length > 0 ? (
+          <div className="composer-refs">
+            {refs.map((refItem) => (
+              <RefChip key={refItem.id} refItem={refItem} onRemove={() => removeRef(refItem.id)} />
+            ))}
+          </div>
+        ) : null}
+        <div className="composer-input-row">
+          <button
+            className="composer-attach"
+            type="button"
+            title="引用本机文件或图片"
+            onClick={() => void pickRefFiles()}
+          >
+            <Icon name="plus" size={14} />
+          </button>
+          <textarea
+            ref={ref}
+            value={text}
+            rows={1}
+            placeholder="给 pi 布置一个任务，Enter 发送，Shift+Enter 换行"
+            onChange={(event) => {
+              setText(event.target.value)
+              updateSuggestion(event.target.value, event.target.selectionStart ?? event.target.value.length)
+            }}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+          />
+        </div>
+        {dragging ? <div className="composer-drop-hint">松开以引用这个文件</div> : null}
         <div className="composer-bar">
           <div className="composer-chips">
             <ModelMenu />
@@ -530,7 +640,13 @@ export function Composer(): ReactElement {
                 <Icon name="stop" size={14} />
               </button>
             ) : (
-              <button className="send-button" type="button" title="发送" disabled={!text.trim()} onClick={submit}>
+              <button
+                className="send-button"
+                type="button"
+                title="发送"
+                disabled={!text.trim() && refs.length === 0}
+                onClick={submit}
+              >
                 <Icon name="send" size={15} />
               </button>
             )}

@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { CommandEnvelope, DesktopSettings, HostCommand, HostEnvelope, PiBridge } from '../shared/protocol'
+import type {
+  CommandEnvelope,
+  DesktopSettings,
+  HostCommand,
+  HostEnvelope,
+  PiBridge,
+  RefFileData
+} from '../shared/protocol'
 
 const bridge: PiBridge = {
   send(workspace: string, command: HostCommand): void {
@@ -22,6 +29,15 @@ const bridge: PiBridge = {
   },
   showInFolder(path: string): Promise<string | null> {
     return ipcRenderer.invoke('pi:show-in-folder', path)
+  },
+  pickRefFiles(): Promise<RefFileData[]> {
+    return ipcRenderer.invoke('pi:pick-ref-files')
+  },
+  readRefFiles(paths: string[]): Promise<RefFileData[]> {
+    return ipcRenderer.invoke('pi:read-ref-files', paths)
+  },
+  readClipboardImage(): Promise<RefFileData | null> {
+    return ipcRenderer.invoke('pi:read-clipboard-image')
   },
   getSettings(): Promise<DesktopSettings> {
     return ipcRenderer.invoke('pi:get-settings')

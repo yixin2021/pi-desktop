@@ -177,6 +177,41 @@ export interface FilePreview {
   error?: string
 }
 
+/** 主进程读到的引用文件（来自文件选择器或拖拽） */
+export interface RefFileData {
+  path: string
+  name: string
+  size: number
+  kind: 'image' | 'text' | 'binary'
+  mimeType?: string
+  /** 图片预览用的 data URL */
+  dataUrl?: string
+  /** 文本文件内容（超限时为空，error 说明原因） */
+  content?: string
+  error?: string
+}
+
+/** 输入框里引用的一项：项目文件、本机文件、图片或对话片段 */
+export interface ComposerRef {
+  id: string
+  kind: 'file' | 'image' | 'quote'
+  /** 展示名，文件用文件名 */
+  label: string
+  /** 本机绝对路径（图片与外部文件有值） */
+  path?: string
+  /** 工作区相对路径；有值时按 @ 引用交给模型自己读 */
+  relPath?: string
+  /** 引用的对话文本 */
+  quote?: string
+  /** 图片预览 data URL */
+  dataUrl?: string
+  mimeType?: string
+  /** 外部文本文件内容，发送时内联给模型 */
+  content?: string
+  size?: number
+  error?: string
+}
+
 export interface ToolDiff {
   path: string | null
   patch: string
@@ -215,6 +250,8 @@ export interface UserItem {
   at: number
   /** 会话文件里的 entry id，用于编辑后截断重发 */
   entryId?: string
+  /** 这条消息附带的引用（文件/图片/片段），仅用于回显 */
+  refs?: ComposerRef[]
 }
 
 export interface AssistantItem {
@@ -272,6 +309,12 @@ export type HostCommand =
       editEntryId?: string
       /** 编辑最新一条用户消息（没有 entry id 时使用） */
       replaceLast?: boolean
+      /** 附带的本机图片（base64，不含 data: 前缀） */
+      images?: Array<{ data: string; mimeType: string }>
+      /** 需要内联进消息的外部文本文件 */
+      attachments?: Array<{ path: string; name: string; content: string }>
+      /** 仅用于回显的引用摘要 */
+      refs?: ComposerRef[]
     }
   | { type: 'list-files'; query?: string }
   | { type: 'list-dir'; path?: string }
@@ -411,6 +454,12 @@ export interface PiBridge {
   closeWorkspace(workspace: string): Promise<void>
   openPath(path: string): Promise<string | null>
   showInFolder(path: string): Promise<string | null>
+  /** 选择本机文件（支持图片），返回可直接引用的数据 */
+  pickRefFiles(): Promise<RefFileData[]>
+  /** 读取拖入或粘贴的本机文件 */
+  readRefFiles(paths: string[]): Promise<RefFileData[]>
+  /** 从剪贴板读取图片（截图粘贴） */
+  readClipboardImage(): Promise<RefFileData | null>
   getSettings(): Promise<DesktopSettings>
   updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
   openExternal(url: string): Promise<void>

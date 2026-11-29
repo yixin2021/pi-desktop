@@ -4,6 +4,7 @@ import type {
   ApprovalRequest,
   ArchivedSession,
   ChatMode,
+  ComposerRef,
   ContextDetails,
   DirEntry,
   ContextInfo,
@@ -12,6 +13,7 @@ import type {
   HostEvent,
   FilePreview,
   ModelInfo,
+  RefFileData,
   SessionMeta,
   SettingsSnapshot,
   ThinkingLevel,
@@ -156,6 +158,8 @@ interface AppState {
   treeLoading: Record<string, boolean>
   treeError: string | null
   composerDraft: string
+  /** 输入框里挂着的引用（项目文件 / 本机文件 / 图片 / 对话片段） */
+  composerRefs: ComposerRef[]
   composerFocusToken: number
   editingMessage: { id: string; text: string; entryId?: string } | null
   suppressRunEnd: boolean
@@ -251,6 +255,10 @@ interface AppState {
   showTree: () => void
   setComposerDraft: (text: string) => void
   referenceFiles: (paths: string[]) => void
+  addRefFiles: (files: RefFileData[]) => void
+  removeRef: (id: string) => void
+  clearRefs: () => void
+  pickRefFiles: () => Promise<void>
   quoteText: (text: string) => void
   editUserMessage: (itemId: string) => void
   cancelEdit: () => void
@@ -355,6 +363,7 @@ export const useAppStore = create<AppState>((set, get) => {
     treeLoading: {},
     treeError: null,
     composerDraft: '',
+    composerRefs: [],
     composerFocusToken: 0,
     editingMessage: null,
     suppressRunEnd: false,
@@ -779,7 +788,7 @@ export const useAppStore = create<AppState>((set, get) => {
         patchSlice(workspace, { sessionsLoading: true })
         startWorkspace(workspace)
       }
-      set({ editingMessage: null, composerDraft: '' })
+      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
       if (get().filePanelOpen) {
         set({
           activeFile: null,
@@ -815,7 +824,7 @@ export const useAppStore = create<AppState>((set, get) => {
     newSession() {
       const workspace = get().active
       if (!workspace) return
-      set({ editingMessage: null, composerDraft: '' })
+      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
       const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
       patchSlice(workspace, {
         session: null,
@@ -896,7 +905,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = get().active
       if (!workspace) return
       if (get().slices[workspace]?.streaming) return
-      set({ editingMessage: null, composerDraft: '' })
+      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
       patchSlice(workspace, {
         approvals: [],
         modeId: undefined,
@@ -909,10 +918,31 @@ export const useAppStore = create<AppState>((set, get) => {
     sendPrompt(text) {
       const workspace = get().active
       const trimmed = text.trim()
-      if (!workspace || !trimmed) return
+      const refs = get().composerRefs
+      if (!workspace) return
+      if (!trimmed && refs.length === 0) return
       const slice = get().slices[workspace]
       if (!slice) return
       const skillMatch = /^\/skill:([\w.-]+)\s*([\s\S]*)$/.exec(trimmed)
+      const body = skillMatch ? skillMatch[2] : trimmed
+      const images = refs
+        .filter((ref) => ref.kind === 'image' && ref.dataUrl && !ref.error)
+        .map((ref) => ({
+          data: (ref.dataUrl ?? '').replace(/^data:[^;]+;base64,/, ''),
+          mimeType: ref.mimeType ?? 'image/png'
+        }))
+        .filter((image) => image.data.length > 0)
+      const attachments = refs
+        .filter((ref) => ref.kind === 'file' && ref.content !== undefined && !ref.error)
+        .map((ref) => ({ path: ref.path ?? '', name: ref.label, content: ref.content ?? '' }))
+      const payload = {
+        text: body,
+        ...(skillMatch ? { skill: skillMatch[1] } : {}),
+        ...(images.length > 0 ? { images } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(refs.length > 0 ? { refs } : {})
+      }
+      const displayText = trimmed || '（引用）'
       const editing = get().editingMessage
       if (editing) {
         const index = slice.messages.findIndex(
@@ -920,30 +950,35 @@ export const useAppStore = create<AppState>((set, get) => {
         )
         const keep = index >= 0 ? slice.messages.slice(0, index) : slice.messages
         updateSlice(workspace, () => ({
-          messages: [...keep, { kind: 'user' as const, id: nextId('u'), text: trimmed, at: Date.now() }],
+          messages: [
+            ...keep,
+            { kind: 'user' as const, id: nextId('u'), text: displayText, at: Date.now(), ...(refs.length > 0 ? { refs } : {}) }
+          ],
           errorText: null,
           streaming: false,
           liveText: '',
           liveThinking: '',
           approvals: []
         }))
-        set({ editingMessage: null, composerDraft: '' })
+        set({ editingMessage: null, composerDraft: '', composerRefs: [] })
         window.pi.send(workspace, {
           type: 'prompt',
-          text: skillMatch ? skillMatch[2] : trimmed,
-          ...(skillMatch ? { skill: skillMatch[1] } : {}),
+          ...payload,
           ...(editing.entryId ? { editEntryId: editing.entryId } : { replaceLast: true })
         })
         return
       }
       updateSlice(workspace, (s) => ({
-        messages: [...s.messages, { kind: 'user', id: nextId('u'), text: trimmed, at: Date.now() }],
+        messages: [
+          ...s.messages,
+          { kind: 'user', id: nextId('u'), text: displayText, at: Date.now(), ...(refs.length > 0 ? { refs } : {}) }
+        ],
         errorText: null
       }))
+      if (refs.length > 0) set({ composerRefs: [] })
       window.pi.send(workspace, {
         type: 'prompt',
-        text: skillMatch ? skillMatch[2] : trimmed,
-        ...(skillMatch ? { skill: skillMatch[1] } : {}),
+        ...payload,
         ...(slice.streaming ? { behavior: 'steer' as const } : {})
       })
     },
@@ -1027,24 +1062,79 @@ export const useAppStore = create<AppState>((set, get) => {
 
     referenceFiles(paths) {
       if (paths.length === 0) return
-      const tokens = paths.map((path) => `@${path}`).join(' ')
-      const current = get().composerDraft.trim()
+      const workspace = get().active
+      const root = workspace ?? ''
+      const existing = get().composerRefs
+      const next: ComposerRef[] = []
+      for (const path of paths) {
+        const relPath =
+          root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
+        const id = `file:${relPath}`
+        if (existing.some((ref) => ref.id === id)) continue
+        next.push({ id, kind: 'file', label: basename(relPath), relPath })
+      }
+      if (next.length === 0) return
       set({
-        composerDraft: current ? `${current} ${tokens}` : tokens,
+        composerRefs: [...existing, ...next],
         composerFocusToken: get().composerFocusToken + 1
       })
+    },
+
+    addRefFiles(files) {
+      if (files.length === 0) return
+      const existing = get().composerRefs
+      const next: ComposerRef[] = []
+      for (const file of files) {
+        const kind: ComposerRef['kind'] = file.kind === 'image' ? 'image' : 'file'
+        const id = `${kind}:${file.path || file.name}`
+        if (existing.some((ref) => ref.id === id)) continue
+        next.push({
+          id,
+          kind,
+          label: file.name,
+          ...(file.path ? { path: file.path } : {}),
+          ...(file.dataUrl ? { dataUrl: file.dataUrl } : {}),
+          ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+          ...(file.content !== undefined ? { content: file.content } : {}),
+          ...(file.size ? { size: file.size } : {}),
+          ...(file.error ? { error: file.error } : {})
+        })
+      }
+      if (next.length === 0) return
+      set({
+        composerRefs: [...existing, ...next],
+        composerFocusToken: get().composerFocusToken + 1
+      })
+    },
+
+    removeRef(id) {
+      set({ composerRefs: get().composerRefs.filter((ref) => ref.id !== id) })
+    },
+
+    clearRefs() {
+      if (get().composerRefs.length === 0) return
+      set({ composerRefs: [] })
+    },
+
+    async pickRefFiles() {
+      const files = await window.pi.pickRefFiles()
+      if (files.length > 0) get().addRefFiles(files)
     },
 
     quoteText(text) {
       const trimmed = String(text ?? '').trim()
       if (!trimmed) return
-      const quoted = trimmed
-        .split(/\r?\n/)
-        .map((line) => `> ${line}`)
-        .join('\n')
-      const current = get().composerDraft.trim()
+      const id = `quote:${Date.now()}-${++idCounter}`
       set({
-        composerDraft: current ? `${current}\n${quoted}\n` : `${quoted}\n`,
+        composerRefs: [
+          ...get().composerRefs,
+          {
+            id,
+            kind: 'quote',
+            label: trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed,
+            quote: trimmed
+          }
+        ],
         composerFocusToken: get().composerFocusToken + 1
       })
     },
@@ -1068,12 +1158,13 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         editingMessage: { id: item.id, text: item.text, entryId: item.entryId },
         composerDraft: item.text,
+        composerRefs: item.refs ?? [],
         composerFocusToken: get().composerFocusToken + 1
       })
     },
 
     cancelEdit() {
-      set({ editingMessage: null, composerDraft: '' })
+      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
     },
 
     loadTree(path) {

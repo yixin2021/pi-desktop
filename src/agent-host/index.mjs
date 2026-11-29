@@ -2063,6 +2063,59 @@ async function promptWithSkill(skillName, text) {
   return `以下是技能「${skill.name}」的指令，请严格遵循它完成任务：\n\n${content}\n\n---\n\n任务：${task}`
 }
 
+/** 引用块上限：整条消息最多 512 KB 内联正文 */
+const MAX_INLINE_TOTAL_BYTES = 512 * 1024
+
+/**
+ * 把输入框里的引用展开成模型能读的内容：
+ * - 项目文件 → @相对路径（交给模型自己读，不重复塞正文）
+ * - 外部文本 → <file name="绝对路径">正文</file>
+ * - 对话片段 → 引用块
+ * - 图片 → 走 prompt 的 images 参数，这里只留一行说明
+ */
+function composePromptWithRefs(text, command) {
+  const refs = Array.isArray(command.refs) ? command.refs : []
+  const attachments = Array.isArray(command.attachments) ? command.attachments : []
+  const body = String(text ?? '')
+  if (refs.length === 0 && attachments.length === 0) return body
+
+  const blocks = []
+  let total = 0
+  for (const ref of refs) {
+    if (!ref || ref.error) continue
+    if (ref.kind === 'file' && ref.relPath) {
+      blocks.push(`@${ref.relPath}`)
+    }
+  }
+  for (const ref of refs) {
+    if (!ref || ref.error || ref.kind !== 'quote') continue
+    const quote = String(ref.quote ?? '').trim()
+    if (!quote) continue
+    blocks.push(
+      quote
+        .split(/\r?\n/)
+        .map((line) => `> ${line}`)
+        .join('\n')
+    )
+  }
+  for (const ref of refs) {
+    if (!ref || ref.error || ref.kind !== 'image') continue
+    blocks.push(`<image name="${ref.label}" />`)
+  }
+  for (const file of attachments) {
+    if (!file || typeof file.content !== 'string') continue
+    if (total + file.content.length > MAX_INLINE_TOTAL_BYTES) {
+      blocks.push(`<file name="${file.path}">（内容过大，已省略；请用 read 工具读取）</file>`)
+      continue
+    }
+    total += file.content.length
+    blocks.push(`<file name="${file.path}">\n${file.content}\n</file>`)
+  }
+  if (blocks.length === 0) return body
+  const header = blocks.join('\n')
+  return body ? `${header}\n\n---\n\n${body}` : header
+}
+
 async function buildSettingsSnapshot() {
   const { getAgentDir } = await ensureSdk()
   await ensureRuntime()
@@ -2465,9 +2518,19 @@ async function handlePi(command) {
         await truncateSessionForEdit(command.editEntryId, !!command.replaceLast)
       }
       const behavior = command.behavior
-      const text = command.skill ? await promptWithSkill(command.skill, command.text) : command.text
+      const baseText = command.skill ? await promptWithSkill(command.skill, command.text) : command.text
+      const text = composePromptWithRefs(baseText, command)
       const previousUserId = lastUserEntryId()
-      const promise = session.prompt(text, behavior ? { streamingBehavior: behavior } : undefined)
+      const images = Array.isArray(command.images)
+        ? command.images
+            .filter((image) => image && typeof image.data === 'string' && image.data.length > 0)
+            .map((image) => ({ type: 'image', data: image.data, mimeType: image.mimeType || 'image/png' }))
+        : []
+      const options = {
+        ...(behavior ? { streamingBehavior: behavior } : {}),
+        ...(images.length > 0 ? { images } : {})
+      }
+      const promise = session.prompt(text, options)
       announceUserEntry(previousUserId)
       promise.catch((error) => {
         send({ type: 'error', message: error instanceof Error ? error.message : String(error) })

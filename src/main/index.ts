@@ -1,7 +1,7 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, screen, shell } from 'electron'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import type { CommandEnvelope, DesktopSettings, HostEvent } from '../shared/protocol'
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, screen, shell } from 'electron'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
+import type { CommandEnvelope, DesktopSettings, HostEvent, RefFileData } from '../shared/protocol'
 import { getSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
 
@@ -192,9 +192,84 @@ function bundledPiVersion(): string | null {
   return piVersionCache
 }
 
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'])
+/** 文本引用上限：超过则不内联，只提示大小 */
+const MAX_REF_TEXT_BYTES = 256 * 1024
+/** 图片上限：超过让用户自己压缩，避免把大图塞进请求 */
+const MAX_REF_IMAGE_BYTES = 8 * 1024 * 1024
+
+function mimeOfExtension(path: string): string | undefined {
+  switch (extname(path).toLowerCase()) {
+    case '.png':
+      return 'image/png'
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg'
+    case '.gif':
+      return 'image/gif'
+    case '.webp':
+      return 'image/webp'
+    case '.bmp':
+      return 'image/bmp'
+    default:
+      return undefined
+  }
+}
+
+function looksBinary(buffer: Buffer): boolean {
+  const probe = buffer.subarray(0, Math.min(buffer.length, 4096))
+  for (const byte of probe) if (byte === 0) return true
+  return false
+}
+
+/** 把一个本机路径读成可引用的数据；失败时返回带 error 的条目而不是抛错 */
+function readRefFile(path: string): RefFileData {
+  const name = basename(path)
+  const base = { path, name, size: 0 }
+  if (!existsSync(path)) return { ...base, kind: 'binary', error: '文件不存在' }
+  let size = 0
+  try {
+    const stats = statSync(path)
+    if (stats.isDirectory()) return { ...base, kind: 'binary', error: '不支持引用文件夹' }
+    size = stats.size
+  } catch (error) {
+    return { ...base, kind: 'binary', error: String(error) }
+  }
+
+  const mimeType = mimeOfExtension(path)
+  if (mimeType) {
+    if (size > MAX_REF_IMAGE_BYTES) {
+      return { ...base, size, kind: 'image', mimeType, error: '图片超过 8 MB，请先压缩' }
+    }
+    try {
+      const buffer = readFileSync(path)
+      if (buffer.length === 0) return { ...base, size, kind: 'image', mimeType, error: '无法解析这张图片' }
+      return {
+        ...base,
+        size,
+        kind: 'image',
+        mimeType,
+        dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`
+      }
+    } catch (error) {
+      return { ...base, size, kind: 'image', mimeType, error: String(error) }
+    }
+  }
+
+  if (size > MAX_REF_TEXT_BYTES) {
+    return { ...base, size, kind: 'text', error: '文件超过 256 KB，请改用 @ 引用让 pi 自己读' }
+  }
+  try {
+    const buffer = readFileSync(path)
+    if (looksBinary(buffer)) return { ...base, size, kind: 'binary', error: '二进制文件，无法内联' }
+    return { ...base, size, kind: 'text', content: buffer.toString('utf8') }
+  } catch (error) {
+    return { ...base, size, kind: 'text', error: String(error) }
+  }
+}
+
 function registerIpc(): void {
-  ipcMain.on('pi:send', (_event, envelope: CommandEnvelope) => {
-    if (!envelope || typeof envelope.workspace !== 'string' || !envelope.command) return
+  ipcMain.on('pi:send', (_event, envelope: CommandEnvelope) => {    if (!envelope || typeof envelope.workspace !== 'string' || !envelope.command) return
     if (!isExistingWorkspace(envelope.workspace)) {
       broadcast(envelope.workspace, { type: 'error', message: `工作区不存在：${envelope.workspace}` })
       return
@@ -240,6 +315,48 @@ function registerIpc(): void {
     if (!existsSync(path)) return '文件不存在'
     shell.showItemInFolder(path)
     return null
+  })
+
+  ipcMain.handle('pi:pick-ref-files', async (): Promise<RefFileData[]> => {
+    const result = await dialog.showOpenDialog({
+      title: '引用本机文件或图片',
+      properties: ['openFile', 'multiSelections']
+    })
+    if (result.canceled) return []
+    return result.filePaths.map(readRefFile)
+  })
+
+  ipcMain.handle('pi:read-ref-files', (_event, paths: unknown): RefFileData[] => {
+    if (!Array.isArray(paths)) return []
+    return paths
+      .filter((path): path is string => typeof path === 'string' && path.length > 0)
+      .slice(0, 12)
+      .map(readRefFile)
+  })
+
+  ipcMain.handle('pi:read-clipboard-image', async (): Promise<RefFileData | null> => {
+    try {
+      const items = await clipboard.read()
+      for (const item of items) {
+        const type = item.types.find((candidate) => candidate.startsWith('image/'))
+        if (!type) continue
+        const blob = (await item.getType(type)) as Blob
+        if (!blob || blob.size === 0 || blob.size > MAX_REF_IMAGE_BYTES) continue
+        const buffer = Buffer.from(await blob.arrayBuffer())
+        return {
+          path: '',
+          name: `剪贴板图片.${type.split('/')[1] ?? 'png'}`,
+          size: buffer.length,
+          kind: 'image',
+          mimeType: type,
+          dataUrl: `data:${type};base64,${buffer.toString('base64')}`
+        }
+      }
+      return null
+    } catch (error) {
+      log(`[clipboard] read failed ${String(error)}`)
+      return null
+    }
   })
 
   ipcMain.handle('pi:open-external', async (_event, url: string) => {
