@@ -1153,7 +1153,8 @@ export const useAppStore = create<AppState>((set, get) => {
         patchSlice(workspace, { sessionsLoading: true })
         startWorkspace(workspace)
       }
-      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
+      // 切项目等于换一批会话，轨迹视图也跟着回对话
+      set({ editingMessage: null, composerDraft: '', composerRefs: [], mainView: 'chat' })
       // 文件区（树/预览/标签页）是全局状态：切项目必须清空，否则会残留上一个项目的树。
       // 面板没打开时也要清，否则下次打开会先渲染旧项目的文件列表。
       const wasPanelOpen = get().filePanelOpen
@@ -1283,7 +1284,8 @@ export const useAppStore = create<AppState>((set, get) => {
     newSession() {
       const workspace = get().active
       if (!workspace) return
-      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
+      // 新会话没有轨迹可看，回到对话
+      set({ editingMessage: null, composerDraft: '', composerRefs: [], mainView: 'chat' })
       const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
       patchSlice(workspace, {
         session: null,
@@ -1366,7 +1368,9 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = get().active
       if (!workspace) return
       if (get().slices[workspace]?.streaming) return
-      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
+      // 轨迹是「看这个会话」的临时视图，换会话就回到对话，
+      // 否则会拿上一个会话的轨迹页去配新会话的内容
+      set({ editingMessage: null, composerDraft: '', composerRefs: [], mainView: 'chat' })
       patchSlice(workspace, {
         approvals: [],
         modeId: undefined,
