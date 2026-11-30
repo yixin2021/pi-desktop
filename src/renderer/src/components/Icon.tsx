@@ -32,6 +32,12 @@ const paths: Record<string, ReactElement> = {
   cpu: <><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.6" /><path d="M6.6 1.8v2.4M9.4 1.8v2.4M6.6 11.8v2.4M9.4 11.8v2.4M1.8 6.6h2.4M1.8 9.4h2.4M11.8 6.6h2.4M11.8 9.4h2.4" /></>,
   panel: <><rect x="2.4" y="2.8" width="11.2" height="10.4" rx="2" /><path d="M6.2 2.8v10.4" /></>,
   'arrow-right': <path d="M3 8h10M9.4 4.4 13 8l-3.6 3.6" />,
+  monitor: (
+    <>
+      <rect x="2.2" y="3" width="11.6" height="7.4" rx="1.4" />
+      <path d="M6 13h4M8 10.4V13" />
+    </>
+  ),
   refresh: <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.6h-2.6" />,
   book: <><path d="M3 3.4h4.4c.9 0 1.6.7 1.6 1.6v7.6c0-.9-.7-1.6-1.6-1.6H3z" /><path d="M13 3.4H8.6c-.9 0-1.6.7-1.6 1.6v7.6c0-.9.7-1.6 1.6-1.6H13z" /></>,
   users: <><circle cx="6" cy="5.6" r="2.2" /><path d="M2.6 12.6c0-1.9 1.5-3.2 3.4-3.2s3.4 1.3 3.4 3.2" /><circle cx="11.4" cy="6.4" r="1.7" /><path d="M10.4 9.6c1.6 0 3 1.1 3 2.9" /></>,

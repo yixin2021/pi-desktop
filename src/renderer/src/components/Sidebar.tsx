@@ -33,7 +33,8 @@ export function Sidebar(): ReactElement {
   const chooseWorkspace = useAppStore((state) => state.chooseWorkspace)
   const switchWorkspace = useAppStore((state) => state.switchWorkspace)
   const closeWorkspace = useAppStore((state) => state.closeWorkspace)
-  const newSession = useAppStore((state) => state.newSession)
+  const openNewSession = useAppStore((state) => state.openNewSession)
+  const createSession = useAppStore((state) => state.createSession)
   const openSession = useAppStore((state) => state.openSession)
   const renameSessionFile = useAppStore((state) => state.renameSessionFile)
   const branchSessionFromFile = useAppStore((state) => state.branchSessionFromFile)
@@ -251,7 +252,7 @@ export function Sidebar(): ReactElement {
       <div className="sidebar-top" />
 
       <div className="sidebar-actions">
-        <button className="new-chat" onClick={newSession} type="button">
+        <button className="new-chat" onClick={openNewSession} type="button">
           <Icon name="plus" size={15} />
           <span>新建会话</span>
           <kbd>
@@ -380,6 +381,17 @@ export function Sidebar(): ReactElement {
                 <span className="workspace-item-name">{workspaceName(path)}</span>
                 {approvals > 0 ? <span className="workspace-badge">{approvals}</span> : null}
                 {running ? <span className="workspace-pulse" title="正在运行" /> : null}
+                <button
+                  className="workspace-new"
+                  type="button"
+                  title="在此项目中新建会话"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void createSession({ workspace: path })
+                  }}
+                >
+                  <Icon name="plus" size={11} />
+                </button>
                 <button
                   className="workspace-remove"
                   type="button"

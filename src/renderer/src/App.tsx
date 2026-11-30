@@ -85,7 +85,7 @@ function Welcome(): ReactElement {
 
 export default function App(): ReactElement {
   const init = useAppStore((state) => state.init)
-  const newSession = useAppStore((state) => state.newSession)
+  const openNewSession = useAppStore((state) => state.openNewSession)
   const active = useAppStore((state) => state.active)
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
   const initialized = useAppStore((state) => state.initialized)
@@ -101,12 +101,12 @@ export default function App(): ReactElement {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault()
-        newSession()
+        openNewSession()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [newSession])
+  }, [openNewSession])
 
   if (!initialized) return <div className="boot-splash" />
   if (!active) return <Welcome />

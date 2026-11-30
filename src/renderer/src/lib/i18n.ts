@@ -12,6 +12,26 @@ const DICT: Record<string, string> = {
   项目: 'Projects',
   打开项目: 'Open project',
   打开项目目录: 'Open project folder',
+  默认工作区: 'Default workspace',
+  不选则使用默认工作区: 'Leave empty to use the default workspace',
+  '打开其他项目…': 'Open another project…',
+  目标项目: 'Project',
+  '（当前）': ' (current)',
+  或新建分支: 'Or a new branch',
+  '新建 git 工作树': 'Create a git worktree',
+  '在项目同级创建独立目录，原目录不受影响':
+    'Creates a separate folder next to the project; the original stays untouched',
+  '请选择或填写分支名': 'Pick or type a branch name',
+  '请先选择项目': 'Select a project first',
+  '创建工作树失败': 'Failed to create the worktree',
+  '切换分支失败': 'Failed to switch branch',
+  '没有可用的工作区，请先打开一个项目': 'No workspace available; open a project first',
+  '读取 git 信息…': 'Reading git info…',
+  没有本地分支: 'No local branches',
+  '在此项目中新建会话': 'New chat in this project',
+  预览: 'Preview',
+  源码: 'Source',
+  'Markdown 显示模式': 'Markdown display mode',
   搜索会话: 'Search sessions',
   还没有会话: 'No sessions yet',
   '今天要写点什么？': 'What should we build today?',
@@ -329,6 +349,13 @@ const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
   [/^(\d+) 个可用模型$/, (m) => `${m[1]} models`],
   [/^已从该轮创建会话分支$/, () => 'Branch created from this turn'],
   [/^已从当前会话创建分支$/, () => 'Branch created from this session'],
+  [/^已创建工作树 (.+)$/, (m) => `Worktree created at ${m[1]}`],
+  [/^已在 (.+) 上新建会话$/, (m) => `New chat started on ${m[1]}`],
+  [/^当前 (.+)$/, (m) => `current ${m[1]}`],
+  [/^跟随当前项目（(.+)）$/, (m) => `Follow current project (${m[1]})`],
+  [/^(.+)（当前）$/, (m) => `${m[1]} (current)`],
+  [/^(\d+) 行已折叠$/, (m) => `${m[1]} lines folded`],
+  [/^(\d+) 行导入$/, (m) => `${m[1]} imports`],
   [/^技能已创建$/, () => 'Skill created'],
   [/^技能已安装到 (.+)$/, (m) => `Skill installed to ${m[1]}`],
   [/^已添加模型 (.+)，新会话生效$/, (m) => `Model ${m[1]} added; applies to new sessions`],
@@ -347,8 +374,13 @@ const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
   [/^(\d+) 已选$/, (m) => `${m[1]} selected`]
 ]
 
+function lookup(text: string): string | undefined {
+  // 用 hasOwn 判断：否则 constructor / toString 这类词会命中原型链，把代码文案翻成函数源码
+  return Object.hasOwn(DICT, text) ? DICT[text] : undefined
+}
+
 function translateLiteral(text: string): string {
-  return DICT[text.trim()] ?? text
+  return lookup(text.trim()) ?? text
 }
 
 export function translate(text: string): string {
@@ -356,7 +388,7 @@ export function translate(text: string): string {
   const tail = text.match(/\s*$/)?.[0] ?? ''
   const core = text.trim()
   if (!core) return text
-  const exact = DICT[core]
+  const exact = lookup(core)
   if (exact) return `${lead}${exact}${tail}`
   for (const [pattern, render] of RULES) {
     const match = core.match(pattern)

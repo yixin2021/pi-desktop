@@ -215,7 +215,8 @@ export function ChatView(): ReactElement {
   }, [messages, liveText, liveThinking, approvals, streaming])
 
   const loading = !booted || sessionLoading || (sessionsLoading && messages.length === 0)
-  const empty = !loading && messages.length === 0 && !streaming
+  // 只有提示、没有对话内容时仍算空会话，欢迎卡片要保留
+  const empty = !loading && !streaming && !messages.some((item) => item.kind !== 'notice')
 
   return (
     <>
@@ -224,7 +225,12 @@ export function ChatView(): ReactElement {
           {loading ? (
             <SessionLoading />
           ) : empty ? (
-            <EmptyState />
+            <>
+              <EmptyState />
+              {messages.map((item) => (
+                <MessageView key={item.id} item={item} />
+              ))}
+            </>
           ) : (
             <>
               {messages.map((item) => (

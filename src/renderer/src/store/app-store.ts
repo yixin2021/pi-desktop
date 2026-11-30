@@ -34,6 +34,20 @@ export const PRESET_MODES: ChatMode[] = [
 
 export const DEFAULT_MODES = PRESET_MODES
 
+/** 输入框上方「新会话位置」的选择：项目 / 分支 / 是否新建工作树 */
+export interface SessionTarget {
+  /** 目标项目；null 表示跟随当前项目 */
+  project: string | null
+  /** 选中的已有分支 */
+  branch: string
+  /** 新建的分支名；有值时优先于 branch */
+  newBranch: string
+  /** 是否为新分支创建 git 工作树 */
+  worktree: boolean
+}
+
+const EMPTY_TARGET: SessionTarget = { project: null, branch: '', newBranch: '', worktree: false }
+
 export interface WsSlice {
   booted: boolean
   mode: 'pi' | 'mock' | null
@@ -74,6 +88,8 @@ export interface WsSlice {
   sessionLoading: boolean
   /** 会话列表加载失败原因（可在侧栏重试） */
   sessionsError: string | null
+  /** 会话加载完成后要补一条提示（例如已创建工作树） */
+  pendingNotice: string | null
 }
 
 const EMPTY_SLICE: WsSlice = {
@@ -107,7 +123,8 @@ const EMPTY_SLICE: WsSlice = {
   pendingOpenFile: null,
   sessionsLoading: true,
   sessionLoading: false,
-  sessionsError: null
+  sessionsError: null,
+  pendingNotice: null
 }
 
 function fileKey(workspace: string | null, path: string): string {
@@ -163,13 +180,20 @@ interface AppState {
   composerFocusToken: number
   editingMessage: { id: string; text: string; entryId?: string } | null
   suppressRunEnd: boolean
+  /** 输入框上方选择的下一条会话落点 */
+  sessionTarget: SessionTarget
 
   init: () => Promise<void>
   handleEvent: (workspace: string, event: HostEvent) => void
   switchWorkspace: (workspace: string) => Promise<void>
   closeWorkspace: (workspace: string) => Promise<void>
-  chooseWorkspace: () => Promise<void>
+  chooseWorkspace: () => Promise<string | null>
   newSession: () => void
+  openNewSession: () => Promise<void>
+  createSession: (input: { workspace: string; notice?: string }) => Promise<void>
+  setSessionTarget: (patch: Partial<SessionTarget>) => void
+  /** 按当前选择创建/切换会话，返回是否成功 */
+  applySessionTarget: () => Promise<boolean>
   openSession: (file: string) => void
   sendPrompt: (text: string) => void
   abort: () => void
@@ -367,6 +391,7 @@ export const useAppStore = create<AppState>((set, get) => {
     composerFocusToken: 0,
     editingMessage: null,
     suppressRunEnd: false,
+    sessionTarget: EMPTY_TARGET,
 
     async init() {
       if (initialized) return
@@ -442,9 +467,21 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         }
         case 'session': {
+          const pendingNotice = slice.pendingNotice
           patchSlice(workspace, {
             session: event.session,
-            messages: event.messages,
+            messages: pendingNotice
+              ? [
+                  ...event.messages,
+                  {
+                    kind: 'notice' as const,
+                    id: nextId('n'),
+                    level: 'info' as const,
+                    text: pendingNotice,
+                    at: Date.now()
+                  }
+                ]
+              : event.messages,
             currentModel: event.model ?? slice.currentModel,
             thinking: event.thinking,
             context: event.context ?? null,
@@ -461,7 +498,8 @@ export const useAppStore = create<AppState>((set, get) => {
             liveText: '',
             liveThinking: '',
             pendingOpenFile: null,
-            sessionLoading: false
+            sessionLoading: false,
+            pendingNotice: null
           })
           if (event.session.file && workspace === get().active) {
             void window.pi.updateSettings({ lastSessionFile: event.session.file })
@@ -817,8 +855,84 @@ export const useAppStore = create<AppState>((set, get) => {
 
     async chooseWorkspace() {
       const path = await window.pi.pickWorkspace()
-      if (!path) return
+      if (!path) return null
       await get().switchWorkspace(path)
+      return path
+    },
+
+    /** ⌘N / 侧栏「新建会话」：按输入框上方的选择新建 */
+    async openNewSession() {
+      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
+      const ok = await get().applySessionTarget()
+      if (ok) {
+        // 工作树/新分支只用一次，避免下次误建
+        set({ sessionTarget: { ...get().sessionTarget, worktree: false, newBranch: '' } })
+      }
+    },
+
+    setSessionTarget(patch) {
+      set({ sessionTarget: { ...get().sessionTarget, ...patch } })
+    },
+
+    /**
+     * 按输入框上方的选择创建会话：
+     * - 勾了 worktree 且是 git 项目：新建工作树目录并在那里开会话
+     * - 选了别的分支：先 checkout 再新建会话
+     * - 否则就在目标项目里新建会话
+     */
+    async applySessionTarget() {
+      const { sessionTarget } = get()
+      const workspace = sessionTarget.project ?? get().active
+      if (!workspace) return false
+      const branchName = (sessionTarget.newBranch.trim() || sessionTarget.branch).trim()
+
+      /** 失败原因直接留在对话里，避免「点了没反应」 */
+      const fail = (text: string): false => {
+        patchSlice(workspace, {
+          messages: [
+            ...(get().slices[workspace]?.messages ?? []),
+            { kind: 'notice', id: nextId('n'), level: 'error', text, at: Date.now() }
+          ]
+        })
+        return false
+      }
+
+      if (sessionTarget.worktree) {
+        if (!branchName) return fail('请先选择或填写分支名')
+        const result = await window.pi.createWorktree({
+          repo: workspace,
+          branch: branchName,
+          existing: !sessionTarget.newBranch.trim()
+        })
+        if (!result.path) return fail(result.error ?? '创建工作树失败')
+        await get().createSession({ workspace: result.path, notice: `已创建工作树 ${result.path}` })
+        return true
+      }
+
+      if (branchName) {
+        const info = await window.pi.gitInfo(workspace)
+        if (info.repo && branchName !== info.branch) {
+          const result = await window.pi.gitCheckout({ repo: workspace, branch: branchName })
+          if (!result.ok) return fail(`切换到 ${branchName} 失败：${result.error ?? '未知原因'}`)
+        }
+      }
+
+      await get().createSession({
+        workspace,
+        ...(branchName ? { notice: `已在 ${branchName} 上新建会话` } : {})
+      })
+      return true
+    },
+
+    /** 在指定项目里新建会话；项目不同则先切换过去 */
+    async createSession({ workspace, notice }) {
+      const alreadyBooted = !!get().slices[workspace]?.booted
+      if (get().active !== workspace) await get().switchWorkspace(workspace)
+      // 未启动的 host 拉到会话列表后会自动打开最近一个会话，这里强制改成新建
+      if (!alreadyBooted) forceNewWorkspace = workspace
+      get().newSession()
+      // newSession 会清空消息，提示要等会话真正加载后再补，否则会被覆盖
+      if (notice) patchSlice(workspace, { pendingNotice: notice })
     },
 
     newSession() {

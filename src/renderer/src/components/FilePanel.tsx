@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useAppStore } from '../store/app-store'
+import { FileViewer } from './FileViewer'
 import { Icon } from './Icon'
-
-function formatSize(size: number): string {
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${Math.round(size / 102.4) / 10} KB`
-  return `${Math.round(size / 104857.6) / 10} MB`
-}
 
 interface TreeMenu {
   x: number
@@ -72,7 +67,6 @@ export function FilePanel(): ReactElement | null {
 
   const preview = activeFile ? previews[activeFile] : undefined
   const loading = activeFile ? !!previewLoading[activeFile] : false
-  const fileName = activeFile?.split('/').pop() || '文件'
   const absolutePath = (path: string): string => {
     if (!workspace || !path) return ''
     if (path.startsWith('/')) return path
@@ -95,7 +89,7 @@ export function FilePanel(): ReactElement | null {
   }
 
   /** 在文件内容里框选文字后浮出「引用到对话」 */
-  const onSelectText = (event: React.MouseEvent<HTMLPreElement>): void => {
+  const onSelectText = (event: React.MouseEvent<HTMLElement>): void => {
     const selection = window.getSelection()
     const text = selection?.toString().trim()
     if (!selection || !text) {
@@ -260,23 +254,7 @@ export function FilePanel(): ReactElement | null {
           ) : preview.error ? (
             <div className="file-panel-empty is-error">{preview.error}</div>
           ) : (
-            <>
-              <div className="file-panel-meta">
-                <span className="file-panel-name">{fileName}</span>
-                <span className="file-panel-path mono">{preview.path}</span>
-                <span className="file-panel-size">{formatSize(preview.size)}</span>
-              </div>
-              {preview.binary ? (
-                <div className="file-panel-empty">二进制文件，无法预览</div>
-              ) : (
-                <>
-                  <pre className="file-panel-code" onMouseUp={onSelectText}>
-                    {preview.content}
-                  </pre>
-                  {preview.truncated ? <div className="file-panel-note">已截断，仅显示前 256 KB</div> : null}
-                </>
-              )}
-            </>
+            <FileViewer preview={preview} path={activeFile} onSelectText={onSelectText} />
           )}
         </div>
       ) : (

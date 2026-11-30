@@ -4,6 +4,7 @@ import { basename, extname, join } from 'node:path'
 import type { CommandEnvelope, DesktopSettings, HostEvent, RefFileData } from '../shared/protocol'
 import { getSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
+import { createWorktree, checkoutBranch, readGitInfo } from './git'
 
 const isDev = !app.isPackaged
 
@@ -361,6 +362,41 @@ function registerIpc(): void {
 
   ipcMain.handle('pi:open-external', async (_event, url: string) => {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
+  })
+
+  ipcMain.handle('pi:git-info', async (_event, path: string) => {
+    if (typeof path !== 'string' || !path) return { repo: false, branch: null, branches: [] }
+    return readGitInfo(path)
+  })
+
+  ipcMain.handle('pi:create-worktree', async (_event, input: unknown) => {
+    if (!input || typeof input !== 'object') return { path: null, error: '参数无效' }
+    const { repo, branch, existing, target } = input as {
+      repo?: unknown
+      branch?: unknown
+      existing?: unknown
+      target?: unknown
+    }
+    if (typeof repo !== 'string' || typeof branch !== 'string') {
+      return { path: null, error: '参数无效' }
+    }
+    const result = await createWorktree({
+      repo,
+      branch,
+      existing: existing === true,
+      ...(typeof target === 'string' && target ? { target } : {})
+    })
+    if (result.path) rememberWorkspace(result.path)
+    return result
+  })
+
+  ipcMain.handle('pi:git-checkout', async (_event, input: unknown) => {
+    if (!input || typeof input !== 'object') return { ok: false, error: '参数无效' }
+    const { repo, branch } = input as { repo?: unknown; branch?: unknown }
+    if (typeof repo !== 'string' || typeof branch !== 'string') {
+      return { ok: false, error: '参数无效' }
+    }
+    return checkoutBranch({ repo, branch })
   })
 
   ipcMain.handle('pi:app-info', () => ({

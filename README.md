@@ -47,6 +47,9 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 ### Projects & sessions
 
 - **Parallel projects**: one agent process per project; background work continues when you switch.
+- **Pick where a new chat lands**: the breadcrumb above the composer selects a project and, for git
+  repositories, a branch — tick `worktree` to start the chat inside a new git worktree.
+- Hover a project in the sidebar for a `+` that starts a chat in that project.
 - Sessions grouped by project, cross-project search, rename, loading skeletons and retry.
 - Hover a session for archive and a “⋯” menu; rename, branch, archive, or delete permanently.
 - Archived sessions can be restored or batch-deleted in Settings › Archive.
@@ -57,6 +60,9 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - **Right-side file panel** toggled from the header; the “File” tab is the project directory tree.
 - Click a file to open it in a **tab**; multiple files can stay open, switch and close independently.
   Switching projects reloads the tree and clears open files.
+- Files are **syntax highlighted** by type (TS / JS / Python / Go / Rust / Java / Swift / SQL / YAML …)
+  and functions, classes and import blocks can be **folded**.
+- Markdown files switch between **preview and source**.
 - Hover a file in the tree to reference it into the chat, or right-click for reference / open / reveal in Finder.
 - Select text inside a file preview to quote it into the composer, or use the quote button in the panel header.
 - Binary and oversized files (>256 KB) are flagged; open them in the default app if needed.

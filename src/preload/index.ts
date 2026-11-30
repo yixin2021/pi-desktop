@@ -2,10 +2,12 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   CommandEnvelope,
   DesktopSettings,
+  GitRepoInfo,
   HostCommand,
   HostEnvelope,
   PiBridge,
-  RefFileData
+  RefFileData,
+  WorktreeResult
 } from '../shared/protocol'
 
 const bridge: PiBridge = {
@@ -38,6 +40,20 @@ const bridge: PiBridge = {
   },
   readClipboardImage(): Promise<RefFileData | null> {
     return ipcRenderer.invoke('pi:read-clipboard-image')
+  },
+  gitInfo(path: string): Promise<GitRepoInfo> {
+    return ipcRenderer.invoke('pi:git-info', path)
+  },
+  createWorktree(input: {
+    repo: string
+    branch: string
+    existing: boolean
+    target?: string
+  }): Promise<WorktreeResult> {
+    return ipcRenderer.invoke('pi:create-worktree', input)
+  },
+  gitCheckout(input: { repo: string; branch: string }): Promise<{ ok: boolean; error?: string }> {
+    return ipcRenderer.invoke('pi:git-checkout', input)
   },
   getSettings(): Promise<DesktopSettings> {
     return ipcRenderer.invoke('pi:get-settings')

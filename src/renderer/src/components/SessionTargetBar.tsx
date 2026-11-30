@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import type { GitRepoInfo } from '../../../shared/protocol'
+import { useAppStore, workspaceName } from '../store/app-store'
+import { Icon } from './Icon'
+
+/**
+ * 输入框上方的「会话落点」卡片：
+ * 面包屑形式展示 项目 › 分支，可切换项目、切分支、新建分支、勾选 worktree。
+ * 选择在下一次「新建会话」时生效，不打断当前对话。
+ */
+export function SessionTargetBar(): ReactElement | null {
+  const active = useAppStore((state) => state.active)
+  const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
+  const target = useAppStore((state) => state.sessionTarget)
+  const setSessionTarget = useAppStore((state) => state.setSessionTarget)
+  const createSession = useAppStore((state) => state.createSession)
+  const chooseWorkspace = useAppStore((state) => state.chooseWorkspace)
+
+  const [git, setGit] = useState<GitRepoInfo | null>(null)
+  const [open, setOpen] = useState<'project' | 'branch' | null>(null)
+  const [addingBranch, setAddingBranch] = useState(false)
+  const [branchDraft, setBranchDraft] = useState('')
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  const project = target.project ?? active
+  const isRepo = !!git?.repo
+  const branch = target.newBranch.trim() || target.branch || git?.branch || ''
+
+  useEffect(() => {
+    let cancelled = false
+    if (!project) {
+      setGit(null)
+      return
+    }
+    window.pi
+      .gitInfo(project)
+      .then((info) => {
+        if (cancelled) return
+        setGit(info)
+        if (info.repo && !useAppStore.getState().sessionTarget.branch) {
+          setSessionTarget({ branch: info.branch ?? info.branches[0] ?? '' })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setGit({ repo: false, branch: null, branches: [], error: '读取 git 信息失败' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [project, setSessionTarget])
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent): void => {
+      if (rootRef.current?.contains(event.target as Node)) return
+      setOpen(null)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  if (!project) return null
+
+  const pickProject = async (path: string): Promise<void> => {
+    setOpen(null)
+    setSessionTarget({ project: path, branch: '', newBranch: '' })
+    if (path !== active) await createSession({ workspace: path })
+  }
+
+  const commitNewBranch = (): void => {
+    const name = branchDraft.trim()
+    setAddingBranch(false)
+    setBranchDraft('')
+    setOpen(null)
+    if (!name) return
+    setSessionTarget({ newBranch: name, branch: name })
+  }
+
+  return (
+    <div className="target-bar" ref={rootRef}>
+      <div className="target-trail">
+        <div className="target-item-wrap">
+          <button
+            className={`target-item ${open === 'project' ? 'is-open' : ''}`}
+            type="button"
+            title={project}
+            onClick={() => setOpen(open === 'project' ? null : 'project')}
+          >
+            <Icon name={target.project ? 'folder' : 'monitor'} size={13} />
+            <span className="target-item-text">{workspaceName(project)}</span>
+          </button>
+          {open === 'project' ? (
+            <div className="target-menu">
+              <button
+                className={`target-option ${!target.project ? 'is-active' : ''}`}
+                type="button"
+                onClick={() => void pickProject(active ?? '')}
+              >
+                <Icon name="monitor" size={12} />
+                <span className="target-option-text">跟随当前项目</span>
+                {!target.project ? <Icon name="check" size={12} /> : null}
+              </button>
+              {recentWorkspaces.map((path) => (
+                <button
+                  key={path}
+                  className={`target-option ${target.project === path ? 'is-active' : ''}`}
+                  type="button"
+                  title={path}
+                  onClick={() => void pickProject(path)}
+                >
+                  <Icon name="folder" size={12} />
+                  <span className="target-option-text">{workspaceName(path)}</span>
+                  {target.project === path ? <Icon name="check" size={12} /> : null}
+                </button>
+              ))}
+              <div className="target-menu-sep" />
+              <button
+                className="target-option"
+                type="button"
+                onClick={() => {
+                  setOpen(null)
+                  void chooseWorkspace()
+                }}
+              >
+                <Icon name="plus" size={12} />
+                <span>打开其他项目…</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {isRepo ? (
+          <>
+            <div className="target-item-wrap">
+              <button
+                className={`target-item ${open === 'branch' ? 'is-open' : ''}`}
+                type="button"
+                title={branch ? `分支 ${branch}` : '选择分支'}
+                onClick={() => setOpen(open === 'branch' ? null : 'branch')}
+              >
+                <Icon name="git-branch" size={13} />
+                <span className="target-item-text">{branch || '分支'}</span>
+              </button>
+              {open === 'branch' ? (
+                <div className="target-menu is-branch">
+                  {(git?.branches ?? []).map((name) => (
+                    <button
+                      key={name}
+                      className={`target-option ${branch === name ? 'is-active' : ''}`}
+                      type="button"
+                      onClick={() => {
+                        setOpen(null)
+                        setSessionTarget({ branch: name, newBranch: '' })
+                      }}
+                    >
+                      <Icon name="git-branch" size={12} />
+                      <span className="target-option-text">{name}</span>
+                      {branch === name ? <Icon name="check" size={12} /> : null}
+                    </button>
+                  ))}
+                  <div className="target-menu-sep" />
+                  {addingBranch ? (
+                    <input
+                      className="target-branch-input"
+                      autoFocus
+                      value={branchDraft}
+                      placeholder="新分支名"
+                      onChange={(event) => setBranchDraft(event.target.value)}
+                      onBlur={commitNewBranch}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          commitNewBranch()
+                        } else if (event.key === 'Escape') {
+                          setAddingBranch(false)
+                          setBranchDraft('')
+                          setOpen('branch')
+                        }
+                      }}
+                    />
+                  ) : (
+                    <button
+                      className="target-option"
+                      type="button"
+                      onClick={() => {
+                        setAddingBranch(true)
+                        setBranchDraft('')
+                      }}
+                    >
+                      <Icon name="plus" size={12} />
+                      <span className="target-option-text">新建分支…</span>
+                    </button>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            <label className="target-worktree" title="在项目同级创建独立目录，原目录不受影响">
+              <input
+                type="checkbox"
+                checked={target.worktree}
+                onChange={(event) => setSessionTarget({ worktree: event.target.checked })}
+              />
+              <span>worktree</span>
+            </label>
+          </>
+        ) : null}
+      </div>
+    </div>
+  )
+}

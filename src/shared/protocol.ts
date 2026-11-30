@@ -80,6 +80,41 @@ export interface DirEntry {
   type: 'dir' | 'file'
 }
 
+/** 项目目录的 git 状态（新建会话时用于选分支/工作树） */
+export interface GitRepoInfo {
+  /** 是否是 git 仓库 */
+  repo: boolean
+  /** 当前分支名；detached HEAD 时为 null */
+  branch: string | null
+  /** 本地分支列表 */
+  branches: string[]
+  /** 仓库根目录 */
+  root?: string
+  /** 工作区是否是 git 工作树（.git 是文件） */
+  worktree?: boolean
+  /** 失败原因（例如 git 不可用） */
+  error?: string
+}
+
+/** 新建工作树的结果 */
+export interface WorktreeResult {
+  /** 新工作树的绝对路径；失败时为 null */
+  path: string | null
+  branch?: string
+  error?: string
+}
+
+/** 文件内容里可折叠的一段（按语言解析出的方法/函数/类） */
+export interface CodeFold {
+  /** 折叠块的起始行（1 基） */
+  start: number
+  /** 折叠块的结束行（1 基，含） */
+  end: number
+  /** 展示的签名 */
+  label: string
+  kind: 'function' | 'class' | 'block' | 'import' | 'comment'
+}
+
 export interface SubagentProfileInfo {
   name: string
   displayName?: string
@@ -460,6 +495,19 @@ export interface PiBridge {
   readRefFiles(paths: string[]): Promise<RefFileData[]>
   /** 从剪贴板读取图片（截图粘贴） */
   readClipboardImage(): Promise<RefFileData | null>
+  /** 读取项目目录的 git 状态：是否仓库、当前分支、本地分支 */
+  gitInfo(path: string): Promise<GitRepoInfo>
+  /** 为项目创建 git 工作树，返回新目录 */
+  createWorktree(input: {
+    repo: string
+    branch: string
+    /** true 表示基于现有分支新建工作树，false 表示新建分支 */
+    existing: boolean
+    /** 新工作树目录；留空由主进程生成 */
+    target?: string
+  }): Promise<WorktreeResult>
+  /** 在当前项目里切换分支（会执行 git checkout） */
+  gitCheckout(input: { repo: string; branch: string }): Promise<{ ok: boolean; error?: string }>
   getSettings(): Promise<DesktopSettings>
   updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
   openExternal(url: string): Promise<void>

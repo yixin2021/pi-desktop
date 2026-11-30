@@ -13,6 +13,7 @@ import type { ComposerRef, ModelInfo, SkillInfo, ThinkingLevel } from '../../../
 import { useAppStore } from '../store/app-store'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
+import { SessionTargetBar } from './SessionTargetBar'
 
 const THINKING_LABELS: Record<string, string> = {
   off: '关闭',
@@ -565,6 +566,7 @@ export function Composer(): ReactElement {
           </div>
         </div>
       ) : null}
+      <SessionTargetBar />
       <div
         className={`composer ${dragging ? 'is-dragging' : ''}`}
         onDragOver={(event) => {
