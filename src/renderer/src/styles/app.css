@@ -2400,6 +2400,45 @@ button {
 
 .ws-group {
   margin-bottom: 2px;
+  position: relative;
+}
+
+/* 拖动排序：被拖起的项目半透明，插入位置用一条 2px 强调色横线标出 */
+.ws-group.is-dragging {
+  opacity: 0.4;
+}
+
+/* 拖动把手：平时隐藏，悬停项目行才出现，避免侧栏显得拥挤 */
+.ws-grip {
+  display: none;
+  place-items: center;
+  margin-left: -4px;
+  margin-right: -3px;
+  color: var(--label-4);
+  cursor: grab;
+}
+.workspace-item:hover .ws-grip {
+  display: grid;
+}
+.ws-group.is-dragging .ws-grip {
+  cursor: grabbing;
+}
+.ws-group.is-drop-before::before,
+.ws-group.is-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.ws-group.is-drop-before::before {
+  top: -1px;
+}
+.ws-group.is-drop-after::after {
+  bottom: -1px;
 }
 
 .ws-chevron {

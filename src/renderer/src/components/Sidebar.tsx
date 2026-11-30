@@ -43,6 +43,7 @@ export function Sidebar(): ReactElement {
   const openSettings = useAppStore((state) => state.openSettings)
   const retrySessions = useAppStore((state) => state.retrySessions)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
+  const setRecentWorkspaces = useAppStore((state) => state.setRecentWorkspaces)
 
   const allSessions = useAppStore((state) => state.allSessions)
   const sessionsLoaded = useAppStore((state) => state.sessionsLoaded)
@@ -101,6 +102,9 @@ export function Sidebar(): ReactElement {
     title: string
   } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ file: string; title: string } | null>(null)
+  /** 拖动排序：正在拖的项目，以及当前插入位置（下标，可等于列表长度） */
+  const [drag, setDrag] = useState<{ path: string; index: number } | null>(null)
+  const [dropIndex, setDropIndex] = useState<number | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
 
   const openMenu = (event: ReactMouseEvent, item: SessionMeta): void => {
@@ -157,6 +161,16 @@ export function Sidebar(): ReactElement {
       return
     }
     toggleExpanded(path)
+  }
+
+  /** 把 from 位置的项目插到 to 位置（to 是插入点下标，可等于长度） */
+  const reorderWorkspaces = (from: number, to: number): void => {
+    if (from === to || from === to - 1) return
+    const next = [...recentWorkspaces]
+    const [moved] = next.splice(from, 1)
+    if (!moved) return
+    next.splice(from < to ? to - 1 : to, 0, moved)
+    setRecentWorkspaces(next)
   }
 
   const renderSession = (item: SessionMeta): ReactElement => {
@@ -252,17 +266,73 @@ export function Sidebar(): ReactElement {
   /**
    * 渲染一个工作区分组。scratch=true 时表示内置默认工作区：
    * 不属于任何项目，所以没有「从列表移除」，图标与名称也不同。
+   * 项目分组可拖动排序；默认工作区固定在最下面，不参与排序。
    */
-  const renderWorkspaceGroup = (path: string, options: { scratch: boolean }): ReactElement => {
+  const renderWorkspaceGroup = (
+    path: string,
+    options: {
+      scratch: boolean
+      index?: number
+      dragging?: boolean
+      dropBefore?: boolean
+      dropAfter?: boolean
+    }
+  ): ReactElement => {
     const [running, approvals] = (status[path] ?? '0:0').split(':').map(Number)
     const isActive = path === active
     const isExpanded = expanded.has(path)
     const sessions = allSessions.filter((item) => item.cwd === path)
     const sessionsLoading = sessions.length === 0 && !sessionsLoaded
     const sessionsError = isActive ? activeSessionsError : null
-    const { scratch } = options
+    const { scratch, index, dragging, dropBefore, dropAfter } = options
+    const draggable = !scratch && index !== undefined
     return (
-      <div className={`ws-group ${isActive ? 'is-active' : ''} ${scratch ? 'is-scratch' : ''}`} key={path}>
+      <div
+        className={[
+          'ws-group',
+          isActive ? 'is-active' : '',
+          scratch ? 'is-scratch' : '',
+          dragging ? 'is-dragging' : '',
+          dropBefore ? 'is-drop-before' : '',
+          dropAfter ? 'is-drop-after' : ''
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        key={path}
+        {...(draggable
+          ? {
+              draggable: true,
+              onDragStart: (event: React.DragEvent<HTMLDivElement>) => {
+                event.dataTransfer.effectAllowed = 'move'
+                // Firefox 需要 setData 才会真正开始拖动
+                event.dataTransfer.setData('text/plain', path)
+                setDrag({ path, index: index! })
+                setDropIndex(null)
+              },
+              onDragEnd: () => {
+                setDrag(null)
+                setDropIndex(null)
+              },
+              onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
+                if (!drag || drag.path === path) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                const rect = event.currentTarget.getBoundingClientRect()
+                // 落点判定：越过中线上半区插到前面，下半区插到后面
+                setDropIndex(event.clientY < rect.top + rect.height / 2 ? index! : index! + 1)
+              },
+              onDrop: (event: React.DragEvent<HTMLDivElement>) => {
+                event.preventDefault()
+                const from = drag
+                const to = dropIndex
+                setDrag(null)
+                setDropIndex(null)
+                if (!from || to === null) return
+                reorderWorkspaces(from.index, to)
+              }
+            }
+          : {})}
+      >
         <div
           className={`workspace-item ${isActive ? 'is-active' : ''}`}
           role="button"
@@ -287,7 +357,13 @@ export function Sidebar(): ReactElement {
           >
             <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11} />
           </button>
-          <Icon name={scratch ? 'sparkle' : 'folder'} size={14} />
+          {/* 拖动把手：只提示「可以拖」，实际拖动由整行承担，避免小目标难抓 */}
+          {draggable ? (
+            <span className="ws-grip" title="拖动调整项目顺序" aria-hidden="true">
+              <Icon name="grip" size={12} />
+            </span>
+          ) : null}
+          <Icon name={scratch ? 'note' : 'folder'} size={14} />
           <span className="workspace-item-name">{scratch ? '默认工作区' : workspaceName(path)}</span>
           {approvals > 0 ? <span className="workspace-badge">{approvals}</span> : null}
           {running ? <span className="workspace-pulse" title="正在运行" /> : null}
@@ -454,12 +530,22 @@ export function Sidebar(): ReactElement {
             )}
           </div>
         ) : null}
-        {(!searchOpen || !query) && scratchWorkspace ? (
-          renderWorkspaceGroup(scratchWorkspace, { scratch: true })
-        ) : null}
-        {(!searchOpen || !query) && recentWorkspaces.map((path) => renderWorkspaceGroup(path, { scratch: false }))}
+        {(!searchOpen || !query) &&
+          recentWorkspaces.map((path, index) =>
+            renderWorkspaceGroup(path, {
+              scratch: false,
+              index,
+              dragging: drag?.path === path,
+              dropBefore: dropIndex === index,
+              dropAfter: dropIndex === index + 1 && index === recentWorkspaces.length - 1
+            })
+          )}
         {(!searchOpen || !query) && recentWorkspaces.length === 0 ? (
           <div className="workspace-empty">还没有项目</div>
+        ) : null}
+        {/* 默认工作区不属于任何项目，固定排在项目列表最后 */}
+        {(!searchOpen || !query) && scratchWorkspace ? (
+          renderWorkspaceGroup(scratchWorkspace, { scratch: true })
         ) : null}
       </div>
 

@@ -16,6 +16,7 @@ const DICT: Record<string, string> = {
   默认工作区: 'Default workspace',
   '默认工作区（不属于任何项目）': 'Default workspace (not tied to a project)',
   '在默认工作区新建会话': 'New chat in the default workspace',
+  拖动调整项目顺序: 'Drag to reorder projects',
   '先用默认工作区（不属于任何项目）': 'Start in the default workspace (not tied to a project)',
   设为默认工作区: 'Set as default workspace',
   把默认工作区设为默认: 'Use the default workspace as default',

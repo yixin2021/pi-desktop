@@ -192,6 +192,8 @@ interface AppState {
   switchWorkspace: (workspace: string) => Promise<void>
   closeWorkspace: (workspace: string) => Promise<void>
   chooseWorkspace: () => Promise<string | null>
+  /** 项目列表拖动排序：写入新顺序并持久化 */
+  setRecentWorkspaces: (workspaces: string[]) => void
   newSession: () => void
   openNewSession: () => Promise<void>
   createSession: (input: { workspace: string; notice?: string }) => Promise<void>
@@ -878,6 +880,14 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!path) return null
       await get().switchWorkspace(path)
       return path
+    },
+
+    setRecentWorkspaces(workspaces) {
+      // 默认工作区不进项目列表，过滤掉防止拖动逻辑把它带进来
+      const scratch = get().scratchWorkspace
+      const next = workspaces.filter((item) => item !== scratch).slice(0, 12)
+      set({ recentWorkspaces: next })
+      void window.pi.updateSettings({ recentWorkspaces: next })
     },
 
     /** ⌘N / 侧栏「新建会话」：按输入框上方的选择新建 */
