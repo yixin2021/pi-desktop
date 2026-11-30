@@ -71,8 +71,8 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - Files are **syntax highlighted** by type (TS / JS / Python / Go / Rust / Java / Swift / SQL / YAML …)
   and functions, classes and import blocks can be **folded**.
 - Markdown files switch between **preview and source**.
-- Hover a file in the tree to reference it into the chat, or right-click for reference / open / reveal in Finder.
-- **Fullscreen a file** from the panel header (`Esc` to exit): code fills the window, Markdown keeps a comfortable line width.
+- Hover a file **or folder** in the tree to reference it into the chat; right-click for reference, open (files) and reveal in Finder.
+- **Fullscreen a file** from the panel header (`Esc` to exit): it fills the chat area while the sidebar stays visible; code fills the width, Markdown keeps a comfortable line width.
 - Select text inside a file preview to quote it into the composer, or use the quote button in the panel header.
 - Binary and oversized files (>256 KB) are flagged; open them in the default app if needed.
 - Right-click a changed file to reference it, open it in the panel, reveal it in Finder, or toggle its diff.
