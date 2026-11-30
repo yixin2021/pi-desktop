@@ -4297,24 +4297,25 @@ button {
 }
 
 /* ========== 输入框上方的「会话落点」面包屑：比输入框窄，独立一条 ========== */
-/* 与输入框同宽同位置，靠左右内边距收进圆角范围内；窗口变窄时一起缩 */
+/* 外层与输入框同宽同位置、随窗口一起缩，内容靠左右内边距收进输入框圆角内 */
 .target-bar {
   position: relative;
   z-index: 2;
   max-width: 800px;
   margin: 0 auto -1px;
   padding: 0 calc(var(--radius-panel) + 2px);
-  border: 0;
-  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
-  background: var(--chip);
+  background: transparent;
 }
+/* 背景画在内层，宽度才是真正比输入框窄的那一段 */
 .target-trail {
   height: 34px;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 2px;
+  padding: 0 8px;
   min-width: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: var(--chip);
 }
 .target-item-wrap {
   position: relative;
