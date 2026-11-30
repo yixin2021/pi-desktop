@@ -90,6 +90,19 @@ export function Sidebar(): ReactElement {
     setSearch('')
   }
 
+  /**
+   * 点会话项：先切到该会话所属项目再打开。
+   * 不切的话 openSession 会拿旧工作区去开，右侧文件树也就停在旧项目上。
+   */
+  const openSessionInProject = (item: SessionMeta): void => {
+    if (!item.file) return
+    if (item.cwd && item.cwd !== active) {
+      void switchWorkspace(item.cwd).then(() => openSession(item.file!))
+      return
+    }
+    openSession(item.file)
+  }
+
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(active ? [active] : []))
   /** 默认展开全部会话；用户可主动收起某个项目 */
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -219,11 +232,11 @@ export function Sidebar(): ReactElement {
         className={`session-subitem ${currentSession?.file === item.file ? 'is-active' : ''}`}
         role="button"
         tabIndex={0}
-        onClick={() => item.file && openSession(item.file)}
+        onClick={() => openSessionInProject(item)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
-            if (item.file) openSession(item.file)
+            openSessionInProject(item)
           }
         }}
         onContextMenu={(event) => openMenu(event, item)}
