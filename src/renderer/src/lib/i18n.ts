@@ -41,6 +41,8 @@ const DICT: Record<string, string> = {
   源码: 'Source',
   'Markdown 显示模式': 'Markdown display mode',
   搜索会话: 'Search sessions',
+  全屏查看: 'Fullscreen',
+  退出全屏: 'Exit fullscreen',
   跳到最新: 'Jump to latest',
   跳到最新消息: 'Jump to the latest message',
   还没有会话: 'No sessions yet',

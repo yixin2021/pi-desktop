@@ -12,6 +12,9 @@ const paths: Record<string, ReactElement> = {
   plus: <path d="M8 3.2v9.6M3.2 8h9.6" />,
   // 跳到最新消息
   'arrow-down': <path d="M8 3v9.6M4.4 9 8 12.7l3.6-3.7" />,
+  // 全屏查看 / 退出全屏
+  expand: <path d="M6.2 2.8H2.8v3.4M9.8 2.8h3.4v3.4M6.2 13.2H2.8V9.8M9.8 13.2h3.4V9.8" />,
+  collapse: <path d="M2.8 6.2h3.4V2.8M13.2 6.2H9.8V2.8M2.8 9.8h3.4v3.4M13.2 9.8H9.8v3.4" />,
   'chevron-down': <path d="m4 6 4 4 4-4" />,
   'chevron-right': <path d="m6 4 4 4-4 4" />,
   'chevron-left': <path d="m10 4-4 4 4 4" />,

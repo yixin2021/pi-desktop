@@ -32,6 +32,8 @@ export function FilePanel(): ReactElement | null {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<TreeMenu | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
+  /** 全屏查看：文件面板铺满整个窗口 */
+  const [fullscreen, setFullscreen] = useState(false)
   const [selection, setSelection] = useState<{ x: number; y: number; bottom: number; text: string } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   /** 记住最后打开的文件：切到「文件」树后跳转按钮仍然可用 */
@@ -40,6 +42,20 @@ export function FilePanel(): ReactElement | null {
   useEffect(() => {
     if (activeFile) setLastFile(activeFile)
   }, [activeFile])
+
+  // 全屏时 Esc 退出；面板关闭时也复位，避免下次打开还是全屏
+  useEffect(() => {
+    if (!fullscreen) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setFullscreen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [fullscreen])
+
+  useEffect(() => {
+    if (!open) setFullscreen(false)
+  }, [open])
 
   useEffect(() => {
     if (!menu) return
@@ -175,7 +191,7 @@ export function FilePanel(): ReactElement | null {
   }
 
   return (
-    <aside className="file-panel">
+    <aside className={`file-panel ${fullscreen ? 'is-fullscreen' : ''}`}>
       <header className="file-panel-head">
         <div className="file-panel-tabs">
           <button
@@ -223,6 +239,14 @@ export function FilePanel(): ReactElement | null {
             }}
           >
             <Icon name="quote" size={14} />
+          </button>
+          <button
+            className={`icon-button ${fullscreen ? 'is-active' : ''}`}
+            type="button"
+            title={fullscreen ? '退出全屏' : '全屏查看'}
+            onClick={() => setFullscreen(!fullscreen)}
+          >
+            <Icon name={fullscreen ? 'collapse' : 'expand'} size={14} />
           </button>
           <button className="icon-button" type="button" title="关闭" onClick={close}>
             <Icon name="x" size={14} />
