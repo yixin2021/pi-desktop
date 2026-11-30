@@ -314,6 +314,8 @@ let devAutoApprove = false
 let devAutopromptWorkspace: string | null = null
 let forceNewWorkspace: string | null = null
 const autopromptSent = new Set<string>()
+/** 工作区切换序号：并发切换时只有最后一次生效，避免 await 期间互相覆盖 */
+let switchSeq = 0
 
 function applyTheme(theme: ThemeMode): void {
   const dark =
@@ -560,13 +562,17 @@ export const useAppStore = create<AppState>((set, get) => {
           patchSlice(workspace, { activeTools: event.active })
           break
         case 'files':
+          // 文件面板/补全是全局单实例：只接受当前工作区的事件
+          if (workspace !== get().active) break
           set({ files: event.files })
           break
         case 'dir-entries':
+          if (workspace !== get().active) break
           set({ dirPath: event.path, dirEntries: event.entries })
           break
         case 'file-preview': {
-          const workspace = get().active
+          // 切项目后旧工作区的读文件响应才回来时，不能覆盖新项目的预览
+          if (workspace !== get().active) break
           const key = fileKey(workspace, event.path)
           set((state) => ({
             filePreviews: {
@@ -585,6 +591,9 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         }
         case 'tree-entries':
+          // 关键：目录树是全局状态。切项目时旧工作区的 list-tree 可能还在路上，
+          // 不校验归属就会把新项目的树覆盖成旧项目的文件列表。
+          if (workspace !== get().active) break
           set((state) => ({
             treeEntries: { ...state.treeEntries, [event.path]: event.entries },
             treeLoading: { ...state.treeLoading, [event.path]: false }
@@ -833,6 +842,8 @@ export const useAppStore = create<AppState>((set, get) => {
     async switchWorkspace(workspace) {
       const current = get()
       if (current.active === workspace) return
+      // 快速连点多个项目时，只有最后一次切换应该落地
+      const seq = ++switchSeq
       ensureSlice(workspace)
       // 默认工作区不属于任何项目，不进入项目列表，侧栏单独一组展示
       const isScratch = workspace === current.scratchWorkspace
@@ -842,6 +853,8 @@ export const useAppStore = create<AppState>((set, get) => {
           ? current.recentWorkspaces
           : [workspace, ...current.recentWorkspaces].slice(0, 12)
       await window.pi.updateSettings({ workspace, ...(isScratch ? {} : { recentWorkspaces: recent }) })
+      // await 期间用户可能又点了别的项目：这次切换已过期，直接放弃
+      if (seq !== switchSeq) return
       set({ active: workspace, recentWorkspaces: recent })
       const slice = get().slices[workspace]
       if (!slice.booted) {
@@ -849,18 +862,19 @@ export const useAppStore = create<AppState>((set, get) => {
         startWorkspace(workspace)
       }
       set({ editingMessage: null, composerDraft: '', composerRefs: [] })
-      if (get().filePanelOpen) {
-        set({
-          activeFile: null,
-          openFiles: [],
-          filePreviews: {},
-          filePreviewLoading: {},
-          treeEntries: {},
-          treeLoading: {},
-          treeError: null
-        })
-        get().loadTree('')
-      }
+      // 文件区（树/预览/标签页）是全局状态：切项目必须清空，否则会残留上一个项目的树。
+      // 面板没打开时也要清，否则下次打开会先渲染旧项目的文件列表。
+      const wasPanelOpen = get().filePanelOpen
+      set({
+        activeFile: null,
+        openFiles: [],
+        filePreviews: {},
+        filePreviewLoading: {},
+        treeEntries: {},
+        treeLoading: {},
+        treeError: null
+      })
+      if (wasPanelOpen) get().loadTree('')
     },
 
     async closeWorkspace(workspace) {
