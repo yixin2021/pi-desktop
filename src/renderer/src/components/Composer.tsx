@@ -193,7 +193,6 @@ function ThinkingMenu(): ReactElement {
   return (
     <div className="chip-wrap" ref={ref}>
       <button className={`chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
-        <Icon name="sparkle" size={13} />
         <span>{THINKING_LABELS[thinking] ?? thinking}</span>
         <Icon name="chevron-down" size={11} />
       </button>
