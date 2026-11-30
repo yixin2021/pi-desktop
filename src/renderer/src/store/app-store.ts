@@ -612,9 +612,11 @@ export const useAppStore = create<AppState>((set, get) => {
             liveThinking: '',
             approvals: [],
             turns: s.turns + 1,
-            runStartedAt: Date.now(),
-            runStartTokens: s.sessionTokens,
-            runStartIndex: s.messages.length,
+            // agent_start 每次 LLM 调用都会触发（工具调用后还会续跑），
+            // 所以只在真正开始新一轮时才记起点，否则最终耗时会只剩最后一段
+            runStartedAt: s.streaming ? s.runStartedAt : Date.now(),
+            runStartTokens: s.streaming ? s.runStartTokens : s.sessionTokens,
+            runStartIndex: s.streaming ? s.runStartIndex : s.messages.length,
             lastOutputTokens: 0
           }))
           break

@@ -4,6 +4,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { Composer } from './Composer'
 import { Icon } from './Icon'
 import { MessageView } from './MessageView'
+import { formatElapsed } from '../lib/duration'
 
 function EmptyState(): ReactElement {
   const sendPrompt = useAppStore((state) => state.sendPrompt)
@@ -42,8 +43,15 @@ function SessionLoading(): ReactElement {
 }
 
 function LiveMessage(): ReactElement {
-  const { liveText, liveThinking, approvals } = useWorkspace()
+  const { liveText, liveThinking, approvals, runStartedAt } = useWorkspace()
   const waitingApproval = approvals.length > 0
+  // 本轮实时耗时：每 500ms 刷新，等待模型响应时也能看到时间在走
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [])
+  const elapsed = runStartedAt ? formatElapsed(now - runStartedAt) : null
   // 仅当既没有文本也没有思考、且在等审批时，才让审批卡片完全接管
   if (!liveText.trim() && !liveThinking.trim() && waitingApproval) return <></>
   return (
@@ -56,6 +64,7 @@ function LiveMessage(): ReactElement {
               <span>正在思考</span>
               <span className="thinking-dot" />
               <span className="shimmer-text">推理中</span>
+              {elapsed ? <span className="live-elapsed">{elapsed}</span> : null}
             </div>
             <div className="thinking-body is-live">{liveThinking}</div>
           </div>
@@ -64,11 +73,13 @@ function LiveMessage(): ReactElement {
           <div className="live-text">
             {liveText}
             <span className="caret" />
+            {elapsed ? <span className="live-elapsed">{elapsed}</span> : null}
           </div>
         ) : waitingApproval ? null : (
           <div className="typing-row">
             <span className="spinner" />
             <span className="shimmer-text">{liveThinking.trim() ? '整理回答中' : '等待模型响应'}</span>
+            {elapsed ? <span className="live-elapsed">{elapsed}</span> : null}
           </div>
         )}
       </div>

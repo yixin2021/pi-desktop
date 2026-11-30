@@ -1,8 +1,9 @@
-import { useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import type { ToolItem } from '../../../shared/protocol'
 import { useAppStore } from '../store/app-store'
 import { DiffView } from './DiffView'
 import { Icon } from './Icon'
+import { formatDuration } from '../lib/duration'
 
 function iconFor(toolName: string): string {
   const name = toolName.toLowerCase()
@@ -28,19 +29,22 @@ function summaryOf(item: ToolItem, cwd: string | null): string {
   return keys.length ? keys.map((key) => `${key}=${String(args[key]).slice(0, 40)}`).join(' ') : ''
 }
 
-function duration(item: ToolItem): string {
-  if (item.durationMs != null) {
-    return item.durationMs < 1000 ? `${Math.round(item.durationMs)}ms` : `${(item.durationMs / 1000).toFixed(1)}s`
-  }
-  if (item.status === 'running') {
-    const seconds = Math.max(0, Math.round((Date.now() - item.startedAt) / 1000))
-    return `${seconds}s`
-  }
+function duration(item: ToolItem, now: number): string {
+  if (item.durationMs != null) return formatDuration(item.durationMs)
+  // 运行中的工具也实时计时，而不是等结束后才有数字
+  if (item.status === 'running') return formatDuration(Math.max(0, now - item.startedAt))
   return ''
 }
 
 export function ToolCard({ item }: { item: ToolItem }): ReactElement {
   const workspace = useAppStore((state) => state.active)
+  // 运行中的工具每秒刷新一次耗时
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (item.status !== 'running') return
+    const timer = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [item.status])
   const [expanded, setExpanded] = useState(() => useAppStore.getState().devExpandTools || false)
   const summary = useMemo(() => summaryOf(item, workspace), [item.args, workspace])
   const output = (item.output ?? '').trim()
@@ -64,7 +68,7 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
           ) : null}
           {status === 'running' ? <span className="spinner" /> : null}
           {status === 'error' ? <Icon name="x" size={12} /> : null}
-          <span className="tool-duration">{duration(item)}</span>
+          <span className="tool-duration">{duration(item, now)}</span>
           <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
         </span>
       </button>

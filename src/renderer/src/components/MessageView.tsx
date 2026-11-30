@@ -5,6 +5,7 @@ import { Icon } from './Icon'
 import { Markdown } from './Markdown'
 import { DiffView } from './DiffView'
 import { ToolCard } from './ToolCard'
+import { formatDuration } from '../lib/duration'
 
 function UserMessage({ item }: { item: UserItem }): ReactElement {
   const editUserMessage = useAppStore((state) => state.editUserMessage)
@@ -243,7 +244,7 @@ function TurnFiles({ item }: { item: TurnItem }): ReactElement | null {
 function TurnSummary({ item }: { item: TurnItem }): ReactElement {
   const tokens =
     item.tokens >= 1000 ? `${(item.tokens / 1000).toFixed(1)}k` : String(item.tokens)
-  const seconds = item.durationMs > 0 ? `${(item.durationMs / 1000).toFixed(1)}s` : '—'
+  const seconds = item.durationMs > 0 ? formatDuration(item.durationMs) : '—'
   const time = new Date(item.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   const branchSession = useAppStore((state) => state.branchSession)
   return (
