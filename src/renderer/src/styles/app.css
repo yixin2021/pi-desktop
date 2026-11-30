@@ -47,6 +47,11 @@ button {
 
 /* ------------------------------------------------------------------ 骨架 */
 
+:root {
+  /* 侧栏宽度：文件面板全屏时靠它避让，避免两处硬编码 */
+  --sidebar-width: 280px;
+}
+
 .app {
   display: flex;
   height: 100vh;
@@ -54,8 +59,8 @@ button {
 }
 
 .sidebar {
-  width: 280px;
-  flex: 0 0 280px;
+  width: var(--sidebar-width);
+  flex: 0 0 var(--sidebar-width);
   height: 100%;
   background: var(--sidebar-fill);
   border-right: 0.5px solid var(--border-3);
@@ -3892,14 +3897,17 @@ button {
   background: var(--bg-layer-1);
 }
 
-/* 全屏查看：铺满整个窗口，盖住侧栏与会话区（macOS 交通灯留给系统标题栏高度） */
+/* 全屏查看：铺满会话区，但不盖住左侧项目/会话列表 */
 .file-panel.is-fullscreen {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--sidebar-width, 280px);
   z-index: 40;
   width: auto;
   min-width: 0;
-  border-left: 0;
+  border-left: 0.5px solid var(--border-3);
   background: var(--bg-base);
   animation: file-fullscreen-in 0.16s var(--ease, ease);
 }

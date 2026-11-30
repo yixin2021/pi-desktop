@@ -8,6 +8,8 @@ interface TreeMenu {
   y: number
   path: string
   name: string
+  /** 目录只能引用，不能在文件面板里「打开」 */
+  dir: boolean
 }
 
 export function FilePanel(): ReactElement | null {
@@ -36,12 +38,6 @@ export function FilePanel(): ReactElement | null {
   const [fullscreen, setFullscreen] = useState(false)
   const [selection, setSelection] = useState<{ x: number; y: number; bottom: number; text: string } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
-  /** 记住最后打开的文件：切到「文件」树后跳转按钮仍然可用 */
-  const [lastFile, setLastFile] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (activeFile) setLastFile(activeFile)
-  }, [activeFile])
 
   // 全屏时 Esc 退出；面板关闭时也复位，避免下次打开还是全屏
   useEffect(() => {
@@ -88,8 +84,6 @@ export function FilePanel(): ReactElement | null {
     if (path.startsWith('/')) return path
     return `${workspace.replace(/\/$/, '')}/${path}`
   }
-  // 当前标签对应的文件：优先激活文件，其次最后打开的文件（树视图下）
-  const targetFile = activeFile ?? lastFile
   // 选区靠近面板顶部时把浮层放到下方，避免压住标签栏
   const selectionBelow = !!selection && selection.y < 120
 
@@ -144,8 +138,7 @@ export function FilePanel(): ReactElement | null {
             onClick={() => (isDir ? toggleDir(entry.path) : openFilePanel(entry.path))}
             onContextMenu={(event) => {
               event.preventDefault()
-              if (isDir) return
-              setMenu({ x: event.clientX, y: event.clientY, path: entry.path, name: entry.name })
+              setMenu({ x: event.clientX, y: event.clientY, path: entry.path, name: entry.name, dir: isDir })
             }}
           >
             {isDir ? (
@@ -156,19 +149,18 @@ export function FilePanel(): ReactElement | null {
             <Icon name={isDir ? 'folder' : 'file'} size={13} />
             <span className="tree-name">{entry.name}</span>
           </button>
-          {!isDir ? (
-            <button
-              className="tree-ref"
-              type="button"
-              title="引用到对话"
-              onClick={(event) => {
-                event.stopPropagation()
-                referenceFiles([entry.path])
-              }}
-            >
-              <Icon name="quote" size={11} />
-            </button>
-          ) : null}
+          {/* 文件和目录都可以引用到对话 */}
+          <button
+            className="tree-ref"
+            type="button"
+            title="引用到对话"
+            onClick={(event) => {
+              event.stopPropagation()
+              referenceFiles([entry.path])
+            }}
+          >
+            <Icon name="quote" size={11} />
+          </button>
         </div>
       )
       if (isDir && isOpen) {
@@ -229,25 +221,17 @@ export function FilePanel(): ReactElement | null {
           >
             <Icon name="refresh" size={14} />
           </button>
-          <button
-            className="icon-button"
-            type="button"
-            title="引用到对话"
-            disabled={!targetFile}
-            onClick={() => {
-              if (targetFile) referenceFiles([targetFile])
-            }}
-          >
-            <Icon name="quote" size={14} />
-          </button>
-          <button
-            className={`icon-button ${fullscreen ? 'is-active' : ''}`}
-            type="button"
-            title={fullscreen ? '退出全屏' : '全屏查看'}
-            onClick={() => setFullscreen(!fullscreen)}
-          >
-            <Icon name={fullscreen ? 'collapse' : 'expand'} size={14} />
-          </button>
+          {/* 全屏只对文件有意义：目录树本身就是列表，没有全屏的必要 */}
+          {activeFile ? (
+            <button
+              className={`icon-button ${fullscreen ? 'is-active' : ''}`}
+              type="button"
+              title={fullscreen ? '退出全屏' : '全屏查看'}
+              onClick={() => setFullscreen(!fullscreen)}
+            >
+              <Icon name={fullscreen ? 'collapse' : 'expand'} size={14} />
+            </button>
+          ) : null}
           <button className="icon-button" type="button" title="关闭" onClick={close}>
             <Icon name="x" size={14} />
           </button>
@@ -321,16 +305,18 @@ export function FilePanel(): ReactElement | null {
             <Icon name="quote" size={12} />
             引用到对话
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              openFilePanel(menu.path)
-              setMenu(null)
-            }}
-          >
-            <Icon name="file" size={12} />
-            在文件面板打开
-          </button>
+          {menu.dir ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                openFilePanel(menu.path)
+                setMenu(null)
+              }}
+            >
+              <Icon name="file" size={12} />
+              在文件面板打开
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
