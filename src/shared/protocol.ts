@@ -517,6 +517,8 @@ export interface PiBridge {
 export interface DesktopSettings {
   workspace: string | null
   recentWorkspaces: string[]
+  /** 新建会话默认落在哪个项目；null 表示跟随当前项目 */
+  defaultWorkspace?: string | null
   theme: 'light' | 'dark' | 'system'
   /** 界面语言，默认英文 */
   locale?: 'en' | 'zh'

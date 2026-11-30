@@ -149,6 +149,8 @@ interface AppState {
   archived: ArchivedSession[]
   archivedLoading: boolean
   recentWorkspaces: string[]
+  /** 新建会话的默认项目；null 表示跟随当前项目 */
+  defaultWorkspace: string | null
   theme: ThemeMode
   locale: Locale
   devExpandTools: boolean
@@ -192,6 +194,8 @@ interface AppState {
   openNewSession: () => Promise<void>
   createSession: (input: { workspace: string; notice?: string }) => Promise<void>
   setSessionTarget: (patch: Partial<SessionTarget>) => void
+  /** 设置新建会话的默认项目（null 表示跟随当前项目） */
+  setDefaultWorkspace: (workspace: string | null) => void
   /** 按当前选择创建/切换会话，返回是否成功 */
   applySessionTarget: () => Promise<boolean>
   openSession: (file: string) => void
@@ -361,6 +365,7 @@ export const useAppStore = create<AppState>((set, get) => {
     archived: [],
     archivedLoading: false,
     recentWorkspaces: [],
+    defaultWorkspace: null,
     theme: 'system',
     locale: 'en',
     devExpandTools: false,
@@ -411,6 +416,7 @@ export const useAppStore = create<AppState>((set, get) => {
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'standard',
         recentWorkspaces: settings.recentWorkspaces,
+        defaultWorkspace: settings.defaultWorkspace ?? null,
         active: workspace,
         initialized: true,
         slices: workspace
@@ -874,6 +880,11 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ sessionTarget: { ...get().sessionTarget, ...patch } })
     },
 
+    setDefaultWorkspace(workspace) {
+      set({ defaultWorkspace: workspace })
+      void window.pi.updateSettings({ defaultWorkspace: workspace })
+    },
+
     /**
      * 按输入框上方的选择创建会话：
      * - 勾了 worktree 且是 git 项目：新建工作树目录并在那里开会话
@@ -881,8 +892,9 @@ export const useAppStore = create<AppState>((set, get) => {
      * - 否则就在目标项目里新建会话
      */
     async applySessionTarget() {
-      const { sessionTarget } = get()
-      const workspace = sessionTarget.project ?? get().active
+      const { sessionTarget, defaultWorkspace } = get()
+      // 优先级：面包屑里临时选的项目 > 设置里的默认工作区 > 当前项目
+      const workspace = sessionTarget.project ?? defaultWorkspace ?? get().active
       if (!workspace) return false
       const branchName = (sessionTarget.newBranch.trim() || sessionTarget.branch).trim()
 

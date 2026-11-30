@@ -6,6 +6,7 @@ import type { DesktopSettings } from '../shared/protocol'
 const DEFAULTS: DesktopSettings = {
   workspace: null,
   recentWorkspaces: [],
+  defaultWorkspace: null,
   theme: 'system',
   lastSessionFile: null
 }
@@ -77,6 +78,7 @@ export function getSettings(): DesktopSettings {
 export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings {
   const next = { ...getSettings(), ...patch }
   if (next.workspace && !existsSync(next.workspace)) next.workspace = null
+  if (next.defaultWorkspace && !existsSync(next.defaultWorkspace)) next.defaultWorkspace = null
   next.recentWorkspaces = [...new Set(next.recentWorkspaces.filter((item) => existsSync(item)))].slice(0, 12)
   cached = next
   try {
