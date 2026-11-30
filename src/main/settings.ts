@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { DesktopSettings } from '../shared/protocol'
+import { SCRATCH_WORKSPACE as SCRATCH, type DesktopSettings } from '../shared/protocol'
 
 const DEFAULTS: DesktopSettings = {
   workspace: null,
@@ -78,7 +78,10 @@ export function getSettings(): DesktopSettings {
 export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings {
   const next = { ...getSettings(), ...patch }
   if (next.workspace && !existsSync(next.workspace)) next.workspace = null
-  if (next.defaultWorkspace && !existsSync(next.defaultWorkspace)) next.defaultWorkspace = null
+  // SCRATCH 是内置草稿目录的哨兵值，不做目录存在性校验
+  if (next.defaultWorkspace && next.defaultWorkspace !== SCRATCH && !existsSync(next.defaultWorkspace)) {
+    next.defaultWorkspace = null
+  }
   next.recentWorkspaces = [...new Set(next.recentWorkspaces.filter((item) => existsSync(item)))].slice(0, 12)
   cached = next
   try {

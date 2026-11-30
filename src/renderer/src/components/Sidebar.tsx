@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useAppStore, workspaceName } from '../store/app-store'
+import { useAppStore, workspaceLabel, workspaceName } from '../store/app-store'
 import type { SessionMeta } from '../../../shared/protocol'
 import { Icon } from './Icon'
 
@@ -42,6 +42,7 @@ export function Sidebar(): ReactElement {
   const deleteSessionFile = useAppStore((state) => state.deleteSessionFile)
   const openSettings = useAppStore((state) => state.openSettings)
   const retrySessions = useAppStore((state) => state.retrySessions)
+  const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
 
   const allSessions = useAppStore((state) => state.allSessions)
   const sessionsLoaded = useAppStore((state) => state.sessionsLoaded)
@@ -248,6 +249,114 @@ export function Sidebar(): ReactElement {
     )
   }
 
+  /**
+   * 渲染一个工作区分组。scratch=true 时表示内置默认工作区：
+   * 不属于任何项目，所以没有「从列表移除」，图标与名称也不同。
+   */
+  const renderWorkspaceGroup = (path: string, options: { scratch: boolean }): ReactElement => {
+    const [running, approvals] = (status[path] ?? '0:0').split(':').map(Number)
+    const isActive = path === active
+    const isExpanded = expanded.has(path)
+    const sessions = allSessions.filter((item) => item.cwd === path)
+    const sessionsLoading = sessions.length === 0 && !sessionsLoaded
+    const sessionsError = isActive ? activeSessionsError : null
+    const { scratch } = options
+    return (
+      <div className={`ws-group ${isActive ? 'is-active' : ''} ${scratch ? 'is-scratch' : ''}`} key={path}>
+        <div
+          className={`workspace-item ${isActive ? 'is-active' : ''}`}
+          role="button"
+          tabIndex={0}
+          title={scratch ? `默认工作区 ${path}` : path}
+          onClick={() => handleWorkspaceClick(path)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              handleWorkspaceClick(path)
+            }
+          }}
+        >
+          <button
+            className={`ws-chevron ${isExpanded ? 'is-open' : ''}`}
+            type="button"
+            title={isExpanded ? '收起会话' : '展开会话'}
+            onClick={(event) => {
+              event.stopPropagation()
+              toggleExpanded(path)
+            }}
+          >
+            <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11} />
+          </button>
+          <Icon name={scratch ? 'sparkle' : 'folder'} size={14} />
+          <span className="workspace-item-name">{scratch ? '默认工作区' : workspaceName(path)}</span>
+          {approvals > 0 ? <span className="workspace-badge">{approvals}</span> : null}
+          {running ? <span className="workspace-pulse" title="正在运行" /> : null}
+          <button
+            className="workspace-new"
+            type="button"
+            title={scratch ? '在默认工作区新建会话' : '在此项目中新建会话'}
+            onClick={(event) => {
+              event.stopPropagation()
+              void createSession({ workspace: path })
+            }}
+          >
+            <Icon name="plus" size={11} />
+          </button>
+          {scratch ? null : (
+            <button
+              className="workspace-remove"
+              type="button"
+              title="从列表移除（会停止该工作区的 agent）"
+              onClick={(event) => {
+                event.stopPropagation()
+                void closeWorkspace(path)
+              }}
+            >
+              <Icon name="x" size={10} />
+            </button>
+          )}
+        </div>
+        {isExpanded ? (
+          <div className="session-sublist">
+            {sessions.length > 0 ? (
+              <>
+                {(collapsed.has(path) ? sessions.slice(0, 8) : sessions).map(renderSession)}
+                {sessions.length > 8 ? (
+                  <button
+                    className="session-more"
+                    type="button"
+                    onClick={() =>
+                      setCollapsed((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(path)) next.delete(path)
+                        else next.add(path)
+                        return next
+                      })
+                    }
+                  >
+                    {collapsed.has(path) ? `还有 ${sessions.length - 8} 个会话` : '收起'}
+                  </button>
+                ) : null}
+              </>
+            ) : sessionsLoading ? (
+              <div className="session-skeleton" aria-busy="true" aria-label="会话加载中">
+                <span />
+                <span />
+                <span />
+              </div>
+            ) : sessionsError ? (
+              <button className="session-retry" type="button" title={sessionsError} onClick={retrySessions}>
+                加载失败，重试
+              </button>
+            ) : (
+              <div className="session-sublist-empty">{running ? '会话加载中…' : '还没有会话'}</div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <aside className="sidebar">
       <div className="sidebar-top" />
@@ -335,7 +444,7 @@ export function Sidebar(): ReactElement {
                   <span className="search-result-main">
                     <span className="search-result-title">{sessionTitle(item)}</span>
                     <span className="search-result-meta">
-                      {workspaceName(item.cwd)} · {relativeTime(item.modified)}
+                      {workspaceLabel(item.cwd, scratchWorkspace)} · {relativeTime(item.modified)}
                     </span>
                   </span>
                 </button>
@@ -345,106 +454,10 @@ export function Sidebar(): ReactElement {
             )}
           </div>
         ) : null}
-        {(!searchOpen || !query) && recentWorkspaces.map((path) => {
-          const [running, approvals] = (status[path] ?? '0:0').split(':').map(Number)
-          const isActive = path === active
-          const isExpanded = expanded.has(path)
-          const sessions = allSessions.filter((item) => item.cwd === path)
-          const sessionsLoading = sessions.length === 0 && !sessionsLoaded
-          const sessionsError = isActive ? activeSessionsError : null
-          return (
-            <div className={`ws-group ${isActive ? 'is-active' : ''}`} key={path}>
-              <div
-                className={`workspace-item ${isActive ? 'is-active' : ''}`}
-                role="button"
-                tabIndex={0}
-                title={path}
-                onClick={() => handleWorkspaceClick(path)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    handleWorkspaceClick(path)
-                  }
-                }}
-              >
-                <button
-                  className={`ws-chevron ${isExpanded ? 'is-open' : ''}`}
-                  type="button"
-                  title={isExpanded ? '收起会话' : '展开会话'}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    toggleExpanded(path)
-                  }}
-                >
-                  <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11} />
-                </button>
-                <Icon name="folder" size={14} />
-                <span className="workspace-item-name">{workspaceName(path)}</span>
-                {approvals > 0 ? <span className="workspace-badge">{approvals}</span> : null}
-                {running ? <span className="workspace-pulse" title="正在运行" /> : null}
-                <button
-                  className="workspace-new"
-                  type="button"
-                  title="在此项目中新建会话"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    void createSession({ workspace: path })
-                  }}
-                >
-                  <Icon name="plus" size={11} />
-                </button>
-                <button
-                  className="workspace-remove"
-                  type="button"
-                  title="从列表移除（会停止该工作区的 agent）"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    void closeWorkspace(path)
-                  }}
-                >
-                  <Icon name="x" size={10} />
-                </button>
-              </div>
-              {isExpanded ? (
-                <div className="session-sublist">
-                  {sessions.length > 0 ? (
-                    <>
-                      {(collapsed.has(path) ? sessions.slice(0, 8) : sessions).map(renderSession)}
-                      {sessions.length > 8 ? (
-                        <button
-                          className="session-more"
-                          type="button"
-                          onClick={() =>
-                            setCollapsed((prev) => {
-                              const next = new Set(prev)
-                              if (next.has(path)) next.delete(path)
-                              else next.add(path)
-                              return next
-                            })
-                          }
-                        >
-                          {collapsed.has(path) ? `还有 ${sessions.length - 8} 个会话` : '收起'}
-                        </button>
-                      ) : null}
-                    </>
-                  ) : sessionsLoading ? (
-                    <div className="session-skeleton" aria-busy="true" aria-label="会话加载中">
-                      <span />
-                      <span />
-                      <span />
-                    </div>
-                  ) : sessionsError ? (
-                    <button className="session-retry" type="button" title={sessionsError} onClick={retrySessions}>
-                      加载失败，重试
-                    </button>
-                  ) : (
-                    <div className="session-sublist-empty">{running ? '会话加载中…' : '还没有会话'}</div>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          )
-        })}
+        {(!searchOpen || !query) && scratchWorkspace ? (
+          renderWorkspaceGroup(scratchWorkspace, { scratch: true })
+        ) : null}
+        {(!searchOpen || !query) && recentWorkspaces.map((path) => renderWorkspaceGroup(path, { scratch: false }))}
         {(!searchOpen || !query) && recentWorkspaces.length === 0 ? (
           <div className="workspace-empty">还没有项目</div>
         ) : null}

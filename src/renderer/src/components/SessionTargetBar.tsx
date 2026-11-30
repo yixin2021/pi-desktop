@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { GitRepoInfo } from '../../../shared/protocol'
-import { useAppStore, useWorkspace, workspaceName } from '../store/app-store'
+import { SCRATCH_WORKSPACE } from '../../../shared/protocol'
+import { resolveWorkspace, useAppStore, useWorkspace, workspaceName } from '../store/app-store'
 import { Icon } from './Icon'
 
 /**
@@ -13,6 +14,7 @@ export function SessionTargetBar(): ReactElement | null {
   const active = useAppStore((state) => state.active)
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
   const defaultWorkspace = useAppStore((state) => state.defaultWorkspace)
+  const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const target = useAppStore((state) => state.sessionTarget)
   const setSessionTarget = useAppStore((state) => state.setSessionTarget)
   const setDefaultWorkspace = useAppStore((state) => state.setDefaultWorkspace)
@@ -27,15 +29,18 @@ export function SessionTargetBar(): ReactElement | null {
   /** 记录上一次读取 git 信息的项目，用于判断是否换了仓库 */
   const lastProject = useRef<string | null>(null)
 
-  const project = target.project ?? defaultWorkspace ?? active
-  const isRepo = !!git?.repo
+  // 落点只由「默认工作区设置」决定：设了就跟着它，没设就跟随当前项目
+  const project = resolveWorkspace(defaultWorkspace, scratchWorkspace, active)
+  const scratchDefault = defaultWorkspace === SCRATCH_WORKSPACE
+  const isScratch = !!project && !!scratchWorkspace && project === scratchWorkspace
+  const isRepo = !!git?.repo && !isScratch
   const branch = target.newBranch.trim() || target.branch || git?.branch || ''
   // 已经聊起来就不再需要选择落点
   const conversationStarted = streaming || messages.some((item) => item.kind !== 'notice')
 
   useEffect(() => {
     let cancelled = false
-    if (!project) {
+    if (!project || isScratch) {
       setGit(null)
       return
     }
@@ -96,71 +101,66 @@ export function SessionTargetBar(): ReactElement | null {
           <button
             className={`target-item ${open === 'project' ? 'is-open' : ''}`}
             type="button"
-            title={project}
+            title={isScratch ? '默认工作区（不属于任何项目）' : project}
             onClick={() => setOpen(open === 'project' ? null : 'project')}
           >
-            <Icon name={target.project ? 'folder' : 'monitor'} size={13} />
-            <span className="target-item-text">{workspaceName(project)}</span>
+            <Icon name={isScratch ? 'sparkle' : 'folder'} size={13} />
+            <span className="target-item-text">
+              {isScratch ? '默认工作区' : workspaceName(project)}
+            </span>
           </button>
           {open === 'project' ? (
             <div className="target-menu">
+              {/* 这里每一行都是「新建会话的默认落点」，勾选表示当前默认 */}
               <button
-                className={`target-option ${!target.project && !defaultWorkspace ? 'is-active' : ''}`}
+                className={`target-option ${!defaultWorkspace ? 'is-active' : ''}`}
                 type="button"
+                title="新建会话落在当前打开的项目"
                 onClick={() => {
                   setOpen(null)
-                  setSessionTarget({ project: null, branch: '', newBranch: '' })
+                  setSessionTarget({ branch: '', newBranch: '' })
+                  setDefaultWorkspace(null)
                 }}
               >
                 <Icon name="monitor" size={12} />
                 <span className="target-option-text">跟随当前项目</span>
-                {!target.project && !defaultWorkspace ? <Icon name="check" size={12} /> : null}
+                {!defaultWorkspace ? <Icon name="check" size={12} /> : null}
               </button>
-              {defaultWorkspace ? (
-                <button
-                  className={`target-option ${!target.project && defaultWorkspace ? 'is-active' : ''}`}
-                  type="button"
-                  title={`默认工作区 ${defaultWorkspace}`}
-                  onClick={() => {
-                    setOpen(null)
-                    setSessionTarget({ project: null, branch: '', newBranch: '' })
-                  }}
-                >
-                  <Icon name="sparkle" size={12} />
-                  <span className="target-option-text">默认工作区（{workspaceName(defaultWorkspace)}）</span>
-                  {!target.project && defaultWorkspace ? <Icon name="check" size={12} /> : null}
-                </button>
-              ) : null}
-              {recentWorkspaces.map((path) => (
-                <button
-                  key={path}
-                  className={`target-option ${target.project === path ? 'is-active' : ''}`}
-                  type="button"
-                  title={path}
-                  onClick={() => {
-                    setOpen(null)
-                    setSessionTarget({ project: path, branch: '', newBranch: '' })
-                  }}
-                >
-                  <Icon name="folder" size={12} />
-                  <span className="target-option-text">{workspaceName(path)}</span>
-                  {target.project === path ? <Icon name="check" size={12} /> : null}
-                </button>
-              ))}
-              <div className="target-menu-sep" />
               <button
-                className={`target-option ${defaultWorkspace === project ? 'is-active' : ''}`}
+                className={`target-option ${scratchDefault ? 'is-active' : ''}`}
                 type="button"
-                title="把当前项目设为新建会话的默认工作区"
+                title={scratchWorkspace ?? undefined}
                 onClick={() => {
                   setOpen(null)
-                  setDefaultWorkspace(project)
+                  setSessionTarget({ branch: '', newBranch: '' })
+                  setDefaultWorkspace(SCRATCH_WORKSPACE)
                 }}
               >
-                <Icon name="check" size={12} />
-                <span className="target-option-text">设为默认工作区</span>
-                {defaultWorkspace === project ? <Icon name="check" size={12} /> : null}
+                <Icon name="sparkle" size={12} />
+                <span className="target-option-text">默认工作区</span>
+                {scratchDefault ? <Icon name="check" size={12} /> : null}
               </button>
+              {recentWorkspaces.map((path) => {
+                const selected = defaultWorkspace === path
+                return (
+                  <button
+                    key={path}
+                    className={`target-option ${selected ? 'is-active' : ''}`}
+                    type="button"
+                    title={path}
+                    onClick={() => {
+                      setOpen(null)
+                      setSessionTarget({ branch: '', newBranch: '' })
+                      setDefaultWorkspace(path)
+                    }}
+                  >
+                    <Icon name="folder" size={12} />
+                    <span className="target-option-text">{workspaceName(path)}</span>
+                    {selected ? <Icon name="check" size={12} /> : null}
+                  </button>
+                )
+              })}
+              <div className="target-menu-sep" />
               <button
                 className="target-option"
                 type="button"

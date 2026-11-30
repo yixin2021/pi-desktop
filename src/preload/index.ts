@@ -55,6 +55,9 @@ const bridge: PiBridge = {
   gitCheckout(input: { repo: string; branch: string }): Promise<{ ok: boolean; error?: string }> {
     return ipcRenderer.invoke('pi:git-checkout', input)
   },
+  scratchWorkspace(): Promise<string> {
+    return ipcRenderer.invoke('pi:scratch-workspace')
+  },
   getSettings(): Promise<DesktopSettings> {
     return ipcRenderer.invoke('pi:get-settings')
   },

@@ -22,6 +22,7 @@ import type {
   UsageInfo,
   WorkspaceFile
 } from '../../../shared/protocol'
+import { SCRATCH_WORKSPACE } from '../../../shared/protocol'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 
@@ -35,10 +36,8 @@ export const PRESET_MODES: ChatMode[] = [
 
 export const DEFAULT_MODES = PRESET_MODES
 
-/** 输入框上方「新会话位置」的选择：项目 / 分支 / 是否新建工作树 */
+/** 输入框上方「新会话位置」的选择：分支 / 是否新建工作树（项目由默认工作区设置决定） */
 export interface SessionTarget {
-  /** 目标项目；null 表示跟随当前项目 */
-  project: string | null
   /** 选中的已有分支 */
   branch: string
   /** 新建的分支名；有值时优先于 branch */
@@ -47,7 +46,7 @@ export interface SessionTarget {
   worktree: boolean
 }
 
-const EMPTY_TARGET: SessionTarget = { project: null, branch: '', newBranch: '', worktree: false }
+const EMPTY_TARGET: SessionTarget = { branch: '', newBranch: '', worktree: false }
 
 export interface WsSlice {
   booted: boolean
@@ -150,8 +149,10 @@ interface AppState {
   archived: ArchivedSession[]
   archivedLoading: boolean
   recentWorkspaces: string[]
-  /** 新建会话的默认项目；null 表示跟随当前项目 */
+  /** 新建会话的默认落点；'scratch' 表示内置草稿目录，null 表示跟随当前项目 */
   defaultWorkspace: string | null
+  /** 内置草稿目录的真实路径（由主进程提供），不属于任何项目 */
+  scratchWorkspace: string | null
   theme: ThemeMode
   locale: Locale
   devExpandTools: boolean
@@ -369,6 +370,7 @@ export const useAppStore = create<AppState>((set, get) => {
     archivedLoading: false,
     recentWorkspaces: [],
     defaultWorkspace: null,
+    scratchWorkspace: null,
     theme: 'system',
     locale: 'en',
     devExpandTools: false,
@@ -412,6 +414,8 @@ export const useAppStore = create<AppState>((set, get) => {
       applyTheme(settings.theme)
 
       const workspace = settings.workspace
+      // 内置草稿目录由主进程创建，路径不落盘，启动时取一次
+      const scratch = await window.pi.scratchWorkspace().catch(() => '')
       set({
         theme: settings.theme,
         locale: settings.locale ?? 'en',
@@ -420,6 +424,7 @@ export const useAppStore = create<AppState>((set, get) => {
         currentModeId: settings.defaultModeId ?? 'standard',
         recentWorkspaces: settings.recentWorkspaces,
         defaultWorkspace: settings.defaultWorkspace ?? null,
+        scratchWorkspace: scratch || null,
         active: workspace,
         initialized: true,
         slices: workspace
@@ -827,11 +832,14 @@ export const useAppStore = create<AppState>((set, get) => {
       const current = get()
       if (current.active === workspace) return
       ensureSlice(workspace)
-      // 切换不改变项目顺序；只有新项目才追加到最近列表
-      const recent = current.recentWorkspaces.includes(workspace)
+      // 默认工作区不属于任何项目，不进入项目列表，侧栏单独一组展示
+      const isScratch = workspace === current.scratchWorkspace
+      const recent = isScratch
         ? current.recentWorkspaces
-        : [workspace, ...current.recentWorkspaces].slice(0, 12)
-      await window.pi.updateSettings({ workspace, recentWorkspaces: recent })
+        : current.recentWorkspaces.includes(workspace)
+          ? current.recentWorkspaces
+          : [workspace, ...current.recentWorkspaces].slice(0, 12)
+      await window.pi.updateSettings({ workspace, ...(isScratch ? {} : { recentWorkspaces: recent }) })
       set({ active: workspace, recentWorkspaces: recent })
       const slice = get().slices[workspace]
       if (!slice.booted) {
@@ -900,10 +908,12 @@ export const useAppStore = create<AppState>((set, get) => {
      */
     async applySessionTarget() {
       const { sessionTarget, defaultWorkspace } = get()
-      // 优先级：面包屑里临时选的项目 > 设置里的默认工作区 > 当前项目
-      const workspace = sessionTarget.project ?? defaultWorkspace ?? get().active
+      // 落点：设置里的默认工作区优先，没设就跟随当前项目
+      const workspace = resolveWorkspace(defaultWorkspace, get().scratchWorkspace, get().active)
       if (!workspace) return false
-      const branchName = (sessionTarget.newBranch.trim() || sessionTarget.branch).trim()
+      // 默认工作区不属于任何项目，没有分支/工作树概念
+      const isScratch = workspace === get().scratchWorkspace
+      const branchName = isScratch ? '' : (sessionTarget.newBranch.trim() || sessionTarget.branch).trim()
 
       /** 失败原因直接留在对话里，避免「点了没反应」 */
       const fail = (text: string): false => {
@@ -1694,3 +1704,22 @@ export function useWorkspace(): WsSlice {
 }
 
 export const workspaceName = (workspace: string | null): string => basename(workspace)
+
+/** 展示用的工作区名称：默认工作区用统一叫法，其余用目录名 */
+export function workspaceLabel(workspace: string | null, scratch: string | null): string {
+  return workspace && workspace === scratch ? '默认工作区' : workspaceName(workspace)
+}
+
+/**
+ * 把「会话落点」的取值解析成真实目录：
+ * 'scratch' 哨兵 → 内置草稿目录；空值 → 回落到当前项目。
+ */
+export function resolveWorkspace(
+  value: string | null | undefined,
+  scratch: string | null,
+  fallback: string | null
+): string | null {
+  if (!value) return fallback
+  if (value === SCRATCH_WORKSPACE) return scratch
+  return value
+}

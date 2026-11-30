@@ -270,6 +270,17 @@ button {
   white-space: nowrap;
 }
 
+/* 默认工作区：不属于任何项目，弱化一点，和项目区分开 */
+.ws-group.is-scratch .workspace-item {
+  color: var(--label-3);
+}
+.ws-group.is-scratch .workspace-item.is-active {
+  color: var(--label-1);
+}
+.ws-group.is-scratch + .ws-group {
+  margin-top: 2px;
+}
+
 .workspace-remove {
   position: absolute;
   right: 2px;
@@ -1651,6 +1662,25 @@ button {
 }
 .welcome-button:hover {
   background: var(--ink-button-hover);
+}
+
+/* 默认工作区入口：次要动作，弱化成文字按钮 */
+.welcome-scratch {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--label-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+.welcome-scratch:hover {
+  background: var(--chip);
+  color: var(--label-1);
 }
 
 .welcome-recents {
@@ -4422,6 +4452,15 @@ button {
 }
 .target-option.is-active {
   color: var(--label-1);
+}
+/* 动作行（设为默认）：已完成时置灰，避免和「当前落点」的勾选混淆 */
+.target-option.is-action:disabled {
+  color: var(--label-4);
+  cursor: default;
+}
+.target-option.is-action:disabled:hover {
+  background: transparent;
+  color: var(--label-4);
 }
 .target-option-text {
   flex: 1;

@@ -5,6 +5,7 @@ import type { CommandEnvelope, DesktopSettings, HostEvent, RefFileData } from '.
 import { getSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
 import { createWorktree, checkoutBranch, readGitInfo } from './git'
+import { ensureScratchWorkspace } from './scratch'
 
 const isDev = !app.isPackaged
 
@@ -398,6 +399,8 @@ function registerIpc(): void {
     }
     return checkoutBranch({ repo, branch })
   })
+
+  ipcMain.handle('pi:scratch-workspace', () => ensureScratchWorkspace())
 
   ipcMain.handle('pi:app-info', () => ({
     version: app.getVersion(),

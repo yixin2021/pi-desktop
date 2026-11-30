@@ -510,16 +510,26 @@ export interface PiBridge {
   }): Promise<WorktreeResult>
   /** 在当前项目里切换分支（会执行 git checkout） */
   gitCheckout(input: { repo: string; branch: string }): Promise<{ ok: boolean; error?: string }>
+  /** 内置默认工作区路径：不属于任何项目的草稿目录 */
+  scratchWorkspace(): Promise<string>
   getSettings(): Promise<DesktopSettings>
   updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
   openExternal(url: string): Promise<void>
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }>
 }
 
+/** `defaultWorkspace` 取这个哨兵值时，表示内置草稿目录（不属于任何项目） */
+export const SCRATCH_WORKSPACE = 'scratch'
+
 export interface DesktopSettings {
   workspace: string | null
   recentWorkspaces: string[]
-  /** 新建会话默认落在哪个项目；null 表示跟随当前项目 */
+  /**
+   * 新建会话的默认落点：
+   * - `'scratch'`：内置草稿目录（不属于任何项目）
+   * - 绝对路径：指定项目
+   * - `null` / 缺省：跟随当前项目
+   */
   defaultWorkspace?: string | null
   theme: 'light' | 'dark' | 'system'
   /** 界面语言，默认英文 */

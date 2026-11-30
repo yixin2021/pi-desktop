@@ -1,6 +1,6 @@
 import { useEffect, type ReactElement } from 'react'
 import { startI18n } from './lib/i18n'
-import { useAppStore, useWorkspace, workspaceName } from './store/app-store'
+import { useAppStore, useWorkspace, workspaceLabel, workspaceName } from './store/app-store'
 import { ChatView } from './components/ChatView'
 import { Icon } from './components/Icon'
 import { ToolsDialog } from './components/ToolsDialog'
@@ -11,6 +11,7 @@ import { SelectionQuote } from './components/SelectionQuote'
 
 function Header(): ReactElement {
   const active = useAppStore((state) => state.active)
+  const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
   const filePanelOpen = useAppStore((state) => state.filePanelOpen)
   const { session, messages, streaming } = useWorkspace()
@@ -18,13 +19,15 @@ function Header(): ReactElement {
   const firstUser = messages.find((item) => item.kind === 'user')
   const fallback = firstUser && firstUser.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ') : '新会话'
   const title = session?.name || (fallback.length > 42 ? `${fallback.slice(0, 42)}…` : fallback)
+  // 默认工作区不属于任何项目，用统一名称而不是目录名
+  const workspaceLabelText = workspaceLabel(active, scratchWorkspace)
 
   return (
     <header className="main-header">
       <div className="header-title">
         <span className="header-name">{title}</span>
         <span className="header-path" title={active ?? ''}>
-          {workspaceName(active)}
+          {workspaceLabelText}
         </span>
       </div>
       <div className="header-actions">
@@ -51,6 +54,7 @@ function Welcome(): ReactElement {
   const chooseWorkspace = useAppStore((state) => state.chooseWorkspace)
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
   const switchWorkspace = useAppStore((state) => state.switchWorkspace)
+  const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
 
   return (
     <div className="welcome">
@@ -62,6 +66,17 @@ function Welcome(): ReactElement {
           <Icon name="folder" size={16} />
           选择工作区
         </button>
+        {scratchWorkspace ? (
+          <button
+            className="welcome-scratch"
+            type="button"
+            title={scratchWorkspace}
+            onClick={() => void switchWorkspace(scratchWorkspace)}
+          >
+            <Icon name="sparkle" size={14} />
+            先用默认工作区（不属于任何项目）
+          </button>
+        ) : null}
         {recentWorkspaces.length > 0 ? (
           <div className="welcome-recents">
             <span className="welcome-recents-label">最近</span>
