@@ -2,7 +2,9 @@
 
 **English** | [中文](README.zh-CN.md)
 
-A macOS desktop client for the [pi coding agent](https://pi.dev).
+**A macOS desktop client for the [pi coding agent](https://pi.dev)** — a native app for `pi`, with chat,
+tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
+terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
 
 Early-stage project — no packaged release yet.
 
@@ -47,8 +49,12 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 ### Projects & sessions
 
 - **Parallel projects**: one agent process per project; background work continues when you switch.
-- **Pick where a new chat lands**: the breadcrumb above the composer selects a project and, for git
-  repositories, a branch — tick `worktree` to start the chat inside a new git worktree.
+- **Built-in default workspace**: `~/.pi/desktop-workspace`, not tied to any project — handy for quick
+  questions, drafts and experiments. It gets its own group at the top of the sidebar, has no
+  “remove from list” action, and never mixes into your project list.
+- **Pick where a new chat lands**: the breadcrumb above the composer selects the default workspace,
+  a project, or “follow the current project”; for git repositories you can also pick a branch and
+  tick `worktree` to start the chat inside a new git worktree.
 - Hover a project in the sidebar for a `+` that starts a chat in that project.
 - Sessions grouped by project, cross-project search, rename, loading skeletons and retry.
 - Hover a session for archive and a “⋯” menu; rename, branch, archive, or delete permanently.
