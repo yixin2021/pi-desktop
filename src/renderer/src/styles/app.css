@@ -4302,11 +4302,13 @@ button {
   position: relative;
   z-index: 2;
   max-width: 800px;
-  margin: 0 auto -1px;
+  /* 不再向上负边距压进输入框，避免盖住输入框的上边线 */
+  margin: 0 auto;
   padding: 0 calc(var(--radius-panel) + 2px);
   background: transparent;
 }
-/* 背景画在内层，宽度才是真正比输入框窄的那一段 */
+/* 背景画在内层，宽度才是真正比输入框窄的那一段；
+   与输入框上边线严丝合缝（不留缝也不压线），下方不设圆角 */
 .target-trail {
   height: 34px;
   display: flex;

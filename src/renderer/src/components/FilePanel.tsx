@@ -72,9 +72,8 @@ export function FilePanel(): ReactElement | null {
     if (path.startsWith('/')) return path
     return `${workspace.replace(/\/$/, '')}/${path}`
   }
-  // 当前标签对应的绝对路径：优先激活文件，其次最后打开的文件（树视图下）
+  // 当前标签对应的文件：优先激活文件，其次最后打开的文件（树视图下）
   const targetFile = activeFile ?? lastFile
-  const activeAbsolute = targetFile ? absolutePath(previews[targetFile]?.path ?? targetFile) : ''
   // 选区靠近面板顶部时把浮层放到下方，避免压住标签栏
   const selectionBelow = !!selection && selection.y < 120
 
@@ -224,17 +223,6 @@ export function FilePanel(): ReactElement | null {
             }}
           >
             <Icon name="quote" size={14} />
-          </button>
-          <button
-            className="icon-button"
-            type="button"
-            title="在默认应用打开"
-            disabled={!activeAbsolute}
-            onClick={() => {
-              if (activeAbsolute) void window.pi.openPath(activeAbsolute)
-            }}
-          >
-            <Icon name="external" size={14} />
           </button>
           <button className="icon-button" type="button" title="关闭" onClick={close}>
             <Icon name="x" size={14} />
