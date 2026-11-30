@@ -210,7 +210,8 @@ interface AppState {
   chooseWorkspace: () => Promise<string | null>
   /** 项目列表拖动排序：写入新顺序并持久化 */
   setRecentWorkspaces: (workspaces: string[]) => void
-  newSession: () => void
+  /** 在指定项目里新建会话；不传则用当前项目 */
+  newSession: (workspace?: string) => void
   openNewSession: () => Promise<void>
   createSession: (input: { workspace: string; notice?: string }) => Promise<void>
   setSessionTarget: (patch: Partial<SessionTarget>) => void
@@ -1274,18 +1275,37 @@ export const useAppStore = create<AppState>((set, get) => {
     async createSession({ workspace, notice }) {
       const alreadyBooted = !!get().slices[workspace]?.booted
       if (get().active !== workspace) await get().switchWorkspace(workspace)
+      // 连点别的项目时 switchWorkspace 会放弃本次切换，这里补一次，
+      // 否则新会话会建在上一个项目里
+      if (get().active !== workspace) {
+        ensureSlice(workspace)
+        set({ active: workspace })
+        if (!get().slices[workspace]?.booted) {
+          patchSlice(workspace, { sessionsLoading: true })
+          startWorkspace(workspace)
+        }
+      }
       // 未启动的 host 拉到会话列表后会自动打开最近一个会话，这里强制改成新建
       if (!alreadyBooted) forceNewWorkspace = workspace
-      get().newSession()
+      // 显式传目标项目：switchWorkspace 可能因连点被判定过期而没更新 active，
+      // 这时若让 newSession 自己取 active，就会在上一个项目里建会话
+      get().newSession(workspace)
       // newSession 会清空消息，提示要等会话真正加载后再补，否则会被覆盖
       if (notice) patchSlice(workspace, { pendingNotice: notice })
     },
 
-    newSession() {
-      const workspace = get().active
+    newSession(target) {
+      const workspace = target ?? get().active
       if (!workspace) return
-      // 新会话没有轨迹可看，回到对话
-      set({ editingMessage: null, composerDraft: '', composerRefs: [], mainView: 'chat' })
+      // 新会话没有轨迹可看，回到对话；顺带把 active 对齐到目标项目，
+      // 否则界面顶部还显示上一个项目
+      set({
+        editingMessage: null,
+        composerDraft: '',
+        composerRefs: [],
+        mainView: 'chat',
+        ...(target ? { active: target } : {})
+      })
       const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
       patchSlice(workspace, {
         session: null,
