@@ -13,6 +13,7 @@ import type {
   HostEvent,
   FilePreview,
   ModelInfo,
+  NotifyInput,
   RefFileData,
   SessionMeta,
   SettingsSnapshot,
@@ -148,6 +149,10 @@ interface AppState {
   sessionsLoaded: boolean
   archived: ArchivedSession[]
   archivedLoading: boolean
+  /** 跑完但用户还没看的会话，键为 `${workspace}\u0000${file}` */
+  unreadSessions: Record<string, true>
+  /** 待审批的会话，键同上：会话列表要靠它标出「在等权限」 */
+  pendingApprovalSessions: Record<string, true>
   recentWorkspaces: string[]
   /** 新建会话的默认落点；'scratch' 表示内置草稿目录，null 表示跟随当前项目 */
   defaultWorkspace: string | null
@@ -203,6 +208,11 @@ interface AppState {
   /** 按当前选择创建/切换会话，返回是否成功 */
   applySessionTarget: () => Promise<boolean>
   openSession: (file: string) => void
+  /** 打开会话并把它的未读标记清掉 */
+  openSessionAndRead: (workspace: string, file: string) => void
+  /** 标记某会话已有新结果（跑完但没看） */
+  markSessionUnread: (workspace: string, file: string) => void
+  clearSessionUnread: (workspace: string, file: string) => void
   sendPrompt: (text: string) => void
   abort: () => void
   decide: (requestId: string, decision: 'once' | 'always' | 'deny', workspace?: string) => void
@@ -372,6 +382,8 @@ export const useAppStore = create<AppState>((set, get) => {
     sessionsLoaded: false,
     archived: [],
     archivedLoading: false,
+    unreadSessions: {},
+    pendingApprovalSessions: {},
     recentWorkspaces: [],
     defaultWorkspace: null,
     scratchWorkspace: null,
@@ -431,6 +443,10 @@ export const useAppStore = create<AppState>((set, get) => {
         scratchWorkspace: scratch || null,
         active: workspace,
         initialized: true,
+        // 这两个是纯内存态：上次运行留下的待审批/未读没有意义，
+        // 不清掉就会出现「角标有数、点进去却什么都没有」
+        unreadSessions: {},
+        pendingApprovalSessions: {},
         slices: workspace
           ? { [workspace]: emptySlice(settings.devFreshSession ? null : settings.lastSessionFile) }
           : {}
@@ -693,7 +709,7 @@ export const useAppStore = create<AppState>((set, get) => {
             )
           }))
           break
-        case 'approval-required':
+        case 'approval-required': {
           updateSlice(workspace, (s) => ({
             approvals: [
               ...s.approvals,
@@ -706,17 +722,43 @@ export const useAppStore = create<AppState>((set, get) => {
               }
             ]
           }))
+          const file = get().slices[workspace]?.session?.file ?? null
+          if (file) {
+            set((state) => ({
+              pendingApprovalSessions: { ...state.pendingApprovalSessions, [sessionKey(workspace, file)]: true }
+            }))
+            notifyDesktop({
+              kind: 'approval',
+              title: '等待授权',
+              body: `${workspaceName(workspace)} · ${event.toolName} 需要你的确认`,
+              workspace,
+              sessionFile: file
+            })
+          }
           if (devAutoApprove) {
             const requestId = event.requestId
             const target = workspace
             setTimeout(() => get().decide(requestId, 'once', target), 1500)
           }
           break
-        case 'approval-resolved':
+        }
+        case 'approval-resolved': {
           updateSlice(workspace, (s) => ({
             approvals: s.approvals.filter((item) => item.requestId !== event.requestId)
           }))
+          const file = get().slices[workspace]?.session?.file ?? null
+          // 还有别的待审批就不清标记，否则会话会看起来「已处理」
+          if (file && (get().slices[workspace]?.approvals.length ?? 0) === 0) {
+            const key = sessionKey(workspace, file)
+            set((state) => {
+              if (!state.pendingApprovalSessions[key]) return {}
+              const next = { ...state.pendingApprovalSessions }
+              delete next[key]
+              return { pendingApprovalSessions: next }
+            })
+          }
           break
+        }
         case 'run-end':
           if (get().suppressRunEnd) {
             set({ suppressRunEnd: false })
@@ -790,6 +832,24 @@ export const useAppStore = create<AppState>((set, get) => {
           window.pi.send(workspace, { type: 'list-sessions' })
           // agent 可能改过文件：刷新已打开文件的预览与目录树，避免看到旧内容
           if (!event.aborted) get().refreshAfterRun(workspace, event.files)
+          // 会话跑完：标未读 + 弹通知。正看着这个会话就不用提醒了
+          {
+            const slice = get().slices[workspace]
+            const file = slice?.session?.file ?? null
+            // 只有「这个会话正显示在屏幕上、且窗口有焦点」才算看过。
+            // document.hidden 只在最小化/隐藏时为 true，失焦时为 false，所以要用 hasFocus()
+            const looking = get().active === workspace && !document.hidden && document.hasFocus()
+            if (file && !event.aborted && !looking) {
+              get().markSessionUnread(workspace, file)
+              notifyDesktop({
+                kind: 'run-end',
+                title: '会话已完成',
+                body: `${workspaceName(workspace)} · ${slice?.session?.name ?? '会话已跑完'}`,
+                workspace,
+                sessionFile: file
+              })
+            }
+          }
           break
         case 'notice':
           updateSlice(workspace, (s) => ({
@@ -1084,6 +1144,34 @@ export const useAppStore = create<AppState>((set, get) => {
         sessionLoading: true
       })
       window.pi.send(workspace, { type: 'open-session', file })
+    },
+
+    openSessionAndRead(workspace, file) {
+      get().clearSessionUnread(workspace, file)
+      if (get().active === workspace) {
+        get().openSession(file)
+        return
+      }
+      // 别的项目的会话：先切项目，切换完成后再打开
+      void get()
+        .switchWorkspace(workspace)
+        .then(() => get().openSession(file))
+    },
+
+    markSessionUnread(workspace, file) {
+      set((state) => ({
+        unreadSessions: { ...state.unreadSessions, [sessionKey(workspace, file)]: true }
+      }))
+    },
+
+    clearSessionUnread(workspace, file) {
+      set((state) => {
+        const key = sessionKey(workspace, file)
+        if (!state.unreadSessions[key]) return {}
+        const next = { ...state.unreadSessions }
+        delete next[key]
+        return { unreadSessions: next }
+      })
     },
 
     sendPrompt(text) {
@@ -1730,6 +1818,18 @@ export function useWorkspace(): WsSlice {
 }
 
 export const workspaceName = (workspace: string | null): string => basename(workspace)
+
+/** 会话级状态（未读/待审批）的键：工作区与会话文件组合，避免同名会话串号 */
+export const sessionKey = (workspace: string, file: string): string => `${workspace}\u0000${file}`
+
+/** 弹系统通知。窗口在前台时由主进程拦掉，这里不用重复判断 */
+function notifyDesktop(input: NotifyInput): void {
+  try {
+    window.pi.notify(input)
+  } catch {
+    // 通知失败不该影响主流程
+  }
+}
 
 /** 展示用的工作区名称：默认工作区用统一叫法，其余用目录名 */
 export function workspaceLabel(workspace: string | null, scratch: string | null): string {

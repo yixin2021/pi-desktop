@@ -5,6 +5,8 @@ import type {
   GitRepoInfo,
   HostCommand,
   HostEnvelope,
+  NotifyInput,
+  NotifyTarget,
   PiBridge,
   RefFileData,
   WorktreeResult
@@ -69,6 +71,14 @@ const bridge: PiBridge = {
   },
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }> {
     return ipcRenderer.invoke('pi:app-info')
+  },
+  notify(input: NotifyInput): void {
+    ipcRenderer.send('pi:notify', input)
+  },
+  onNotifyClick(listener: (target: NotifyTarget) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, target: NotifyTarget): void => listener(target)
+    ipcRenderer.on('pi:notify-click', handler)
+    return () => ipcRenderer.removeListener('pi:notify-click', handler)
   }
 }
 

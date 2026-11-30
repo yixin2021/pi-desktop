@@ -2549,6 +2549,23 @@ button {
   background: var(--active);
   color: var(--label-1);
 }
+
+/* 会话级标记：未读结果 / 等待授权。不占宽度，靠 margin-left:auto 顶到时间前面 */
+.session-flag {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.session-flag.is-unread {
+  background: var(--accent);
+}
+.session-flag.is-approval {
+  background: var(--warn-text);
+  /* 等授权比「有新结果」更急，加一圈呼吸感 */
+  box-shadow: 0 0 0 3px var(--warn-bg);
+}
 .session-subitem .session-title {
   font-size: 12px;
 }

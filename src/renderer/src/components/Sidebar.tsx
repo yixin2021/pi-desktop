@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useAppStore, workspaceLabel, workspaceName } from '../store/app-store'
+import { useAppStore, sessionKey, workspaceLabel, workspaceName } from '../store/app-store'
 import type { SessionMeta } from '../../../shared/protocol'
 import { Icon } from './Icon'
 
@@ -36,6 +36,7 @@ export function Sidebar(): ReactElement {
   const openNewSession = useAppStore((state) => state.openNewSession)
   const createSession = useAppStore((state) => state.createSession)
   const openSession = useAppStore((state) => state.openSession)
+  const openSessionAndRead = useAppStore((state) => state.openSessionAndRead)
   const renameSessionFile = useAppStore((state) => state.renameSessionFile)
   const branchSessionFromFile = useAppStore((state) => state.branchSessionFromFile)
   const archiveSession = useAppStore((state) => state.archiveSession)
@@ -50,10 +51,21 @@ export function Sidebar(): ReactElement {
 
   const status = useAppStore(
     useShallow((state) => {
-      const map: Record<string, string> = {}
+      const map: Record<string, boolean> = {}
       for (const path of state.recentWorkspaces) {
-        const slice = state.slices[path]
-        map[path] = `${slice?.streaming ? 1 : 0}:${slice?.approvals.length ?? 0}`
+        map[path] = state.slices[path]?.streaming === true
+      }
+      return map
+    })
+  )
+
+  /** 会话级标记：未读结果 / 正在等授权 */
+  const sessionFlags = useAppStore(
+    useShallow((state) => {
+      const map: Record<string, 'unread' | 'approval'> = {}
+      for (const key of Object.keys(state.pendingApprovalSessions)) map[key] = 'approval'
+      for (const key of Object.keys(state.unreadSessions)) {
+        if (!map[key]) map[key] = 'unread'
       }
       return map
     })
@@ -93,14 +105,17 @@ export function Sidebar(): ReactElement {
   /**
    * 点会话项：先切到该会话所属项目再打开。
    * 不切的话 openSession 会拿旧工作区去开，右侧文件树也就停在旧项目上。
+   * 同时清掉未读标记——用户既然点开了，就算看过了。
    */
   const openSessionInProject = (item: SessionMeta): void => {
     if (!item.file) return
+    const target = item.cwd || active
+    if (!target) return
     if (item.cwd && item.cwd !== active) {
-      void switchWorkspace(item.cwd).then(() => openSession(item.file!))
+      openSessionAndRead(item.cwd, item.file)
       return
     }
-    openSession(item.file)
+    openSessionAndRead(target, item.file)
   }
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(active ? [active] : []))
@@ -188,6 +203,7 @@ export function Sidebar(): ReactElement {
 
   const renderSession = (item: SessionMeta): ReactElement => {
     const key = item.file ?? item.id
+    const flag = item.file ? sessionFlags[sessionKey(item.cwd, item.file)] : undefined
     if (editing?.file === key) {
       return (
         <input
@@ -248,6 +264,11 @@ export function Sidebar(): ReactElement {
       >
         <Icon name="message" size={13} />
         <span className="session-title">{sessionTitle(item)}</span>
+        {flag === 'approval' ? (
+          <span className="session-flag is-approval" title="正在等待授权" />
+        ) : flag === 'unread' ? (
+          <span className="session-flag is-unread" title="有新的结果" />
+        ) : null}
         <span className="session-time">{relativeTime(item.modified)}</span>
         {item.file ? (
           <span className="session-actions">
@@ -291,7 +312,7 @@ export function Sidebar(): ReactElement {
       dropAfter?: boolean
     }
   ): ReactElement => {
-    const [running, approvals] = (status[path] ?? '0:0').split(':').map(Number)
+    const running = status[path] === true
     const isActive = path === active
     const isExpanded = expanded.has(path)
     const sessions = allSessions.filter((item) => item.cwd === path)
@@ -378,7 +399,7 @@ export function Sidebar(): ReactElement {
           ) : null}
           <Icon name="folder" size={14} />
           <span className="workspace-item-name">{scratch ? '默认工作区' : workspaceName(path)}</span>
-          {approvals > 0 ? <span className="workspace-badge">{approvals}</span> : null}
+          {/* 提醒放到每个会话上：项目级数字对不上具体哪条会话，看着就是个错数 */}
           {running ? <span className="workspace-pulse" title="正在运行" /> : null}
           <button
             className="workspace-new"

@@ -1,7 +1,14 @@
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, screen, shell } from 'electron'
+import { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, screen, shell } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
-import type { CommandEnvelope, DesktopSettings, HostEvent, RefFileData } from '../shared/protocol'
+import type {
+  CommandEnvelope,
+  DesktopSettings,
+  HostEvent,
+  NotifyInput,
+  NotifyTarget,
+  RefFileData
+} from '../shared/protocol'
 import { getSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
 import { createWorktree, checkoutBranch, readGitInfo } from './git'
@@ -402,12 +409,55 @@ function registerIpc(): void {
 
   ipcMain.handle('pi:scratch-workspace', () => ensureScratchWorkspace())
 
+  ipcMain.on('pi:notify', (_event, input: NotifyInput) => {
+    showNotification(input)
+  })
+
   ipcMain.handle('pi:app-info', () => ({
     version: app.getVersion(),
     electron: process.versions.electron,
     node: process.versions.node,
     pi: bundledPiVersion()
   }))
+}
+
+/**
+ * 系统通知：窗口在前台时直接跳过——人就在屏幕前，再弹一次只会打扰。
+ * 点击通知要能回到对应会话，所以把目标信息随通知带回去。
+ */
+function showNotification(input: NotifyInput): void {
+  if (!Notification.isSupported()) {
+    log('[notify] 系统不支持通知')
+    return
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isFocused() && !mainWindow.isMinimized()) {
+      log(`[notify] 跳过（窗口在前台）: ${input.title}`)
+      return
+    }
+  }
+  const notification = new Notification({
+    title: input.title,
+    body: input.body,
+    silent: false
+  })
+  notification.on('show', () => log(`[notify] 已弹出: ${input.title}`))
+  notification.on('failed', (_event, error) => log(`[notify] 失败: ${error}`))
+  notification.on('click', () => {
+    const target: NotifyTarget = {
+      kind: input.kind,
+      workspace: input.workspace,
+      sessionFile: input.sessionFile
+    }
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+      mainWindow.webContents.send('pi:notify-click', target)
+    }
+    if (process.platform === 'darwin') app.dock?.show()
+  })
+  notification.show()
 }
 
 if (!app.requestSingleInstanceLock()) {

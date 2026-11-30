@@ -112,6 +112,14 @@ export default function App(): ReactElement {
 
   useEffect(() => startI18n(locale), [locale])
 
+  // 点系统通知：切到对应项目并打开那个会话
+  useEffect(() => {
+    return window.pi.onNotifyClick((target) => {
+      if (!target.sessionFile) return
+      useAppStore.getState().openSessionAndRead(target.workspace, target.sessionFile)
+    })
+  }, [])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {

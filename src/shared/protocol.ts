@@ -516,6 +516,25 @@ export interface PiBridge {
   updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
   openExternal(url: string): Promise<void>
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }>
+  /** 弹系统通知；窗口在前台时主进程会直接忽略 */
+  notify(input: NotifyInput): void
+  /** 点通知后回到对应会话：主进程把目标回传给渲染进程 */
+  onNotifyClick(listener: (target: NotifyTarget) => void): () => void
+}
+
+export interface NotifyInput {
+  kind: 'run-end' | 'approval'
+  title: string
+  body: string
+  /** 点击通知时要打开的会话 */
+  workspace: string
+  sessionFile: string | null
+}
+
+export interface NotifyTarget {
+  kind: 'run-end' | 'approval'
+  workspace: string
+  sessionFile: string | null
 }
 
 /** `defaultWorkspace` 取这个哨兵值时，表示内置草稿目录（不属于任何项目） */
