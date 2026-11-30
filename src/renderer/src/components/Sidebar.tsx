@@ -89,7 +89,8 @@ export function Sidebar(): ReactElement {
   }
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(active ? [active] : []))
-  const [showAll, setShowAll] = useState<Set<string>>(new Set())
+  /** 默认展开全部会话；用户可主动收起某个项目 */
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [editing, setEditing] = useState<{ file: string; value: string } | null>(null)
   const [menu, setMenu] = useState<{
     x: number
@@ -408,13 +409,13 @@ export function Sidebar(): ReactElement {
                 <div className="session-sublist">
                   {sessions.length > 0 ? (
                     <>
-                      {(showAll.has(path) ? sessions : sessions.slice(0, 8)).map(renderSession)}
+                      {(collapsed.has(path) ? sessions.slice(0, 8) : sessions).map(renderSession)}
                       {sessions.length > 8 ? (
                         <button
                           className="session-more"
                           type="button"
                           onClick={() =>
-                            setShowAll((prev) => {
+                            setCollapsed((prev) => {
                               const next = new Set(prev)
                               if (next.has(path)) next.delete(path)
                               else next.add(path)
@@ -422,7 +423,7 @@ export function Sidebar(): ReactElement {
                             })
                           }
                         >
-                          {showAll.has(path) ? '收起' : `还有 ${sessions.length - 8} 个会话`}
+                          {collapsed.has(path) ? `还有 ${sessions.length - 8} 个会话` : '收起'}
                         </button>
                       ) : null}
                     </>

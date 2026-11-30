@@ -191,6 +191,17 @@ function ThinkingMenu(): ReactElement {
   const [open, setOpen] = useState(false)
   const ref = useOutsideClose(() => setOpen(false))
 
+  // 档位以模型实际支持的为准；模型没上报时退回默认 5 档
+  const supported = currentModel?.thinkingLevels
+  const steps = useMemo<ThinkingLevel[]>(() => {
+    if (!currentModel) return THINKING_STEPS
+    if (!currentModel.reasoning) return ['off']
+    if (!supported || supported.length === 0) return THINKING_STEPS
+    const allowed = new Set(supported)
+    const filtered = THINKING_STEPS.filter((step) => allowed.has(step))
+    return filtered.length > 0 ? filtered : THINKING_STEPS
+  }, [currentModel, supported])
+
   return (
     <div className="chip-wrap" ref={ref}>
       <button className={`chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
@@ -200,7 +211,7 @@ function ThinkingMenu(): ReactElement {
       {open ? (
         <div className="popover thinking-popover">
           <div className="popover-group">思考强度</div>
-          {THINKING_STEPS.map((step) => (
+          {steps.map((step) => (
             <button
               key={step}
               className={`thinking-item ${step === thinking ? 'is-active' : ''}`}

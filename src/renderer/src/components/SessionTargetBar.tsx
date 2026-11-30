@@ -24,6 +24,8 @@ export function SessionTargetBar(): ReactElement | null {
   const [addingBranch, setAddingBranch] = useState(false)
   const [branchDraft, setBranchDraft] = useState('')
   const rootRef = useRef<HTMLDivElement | null>(null)
+  /** 记录上一次读取 git 信息的项目，用于判断是否换了仓库 */
+  const lastProject = useRef<string | null>(null)
 
   const project = target.project ?? defaultWorkspace ?? active
   const isRepo = !!git?.repo
@@ -42,8 +44,13 @@ export function SessionTargetBar(): ReactElement | null {
       .then((info) => {
         if (cancelled) return
         setGit(info)
-        if (info.repo && !useAppStore.getState().sessionTarget.branch) {
-          setSessionTarget({ branch: info.branch ?? info.branches[0] ?? '' })
+        if (!info.repo) return
+        // 换了项目就跟着换成该仓库的当前分支；同一项目内保留用户手选的分支
+        const switchedProject = lastProject.current !== project
+        lastProject.current = project
+        const current = useAppStore.getState().sessionTarget
+        if (switchedProject || !current.branch) {
+          setSessionTarget({ branch: info.branch ?? info.branches[0] ?? '', newBranch: '' })
         }
       })
       .catch(() => {

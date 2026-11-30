@@ -208,6 +208,17 @@ let sessionCounter = 0
 
 // ---------------------------------------------------------------- 工具函数
 
+/** 模型实际可选的思考档位：thinkingLevelMap 里值为 null 的档位不支持 */
+const ALL_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+function thinkingLevelsOf(model) {
+  if (!model?.reasoning) return ['off']
+  const map = model.thinkingLevelMap
+  if (!map || typeof map !== 'object') return ALL_THINKING_LEVELS
+  const levels = ALL_THINKING_LEVELS.filter((level) => map[level] !== null)
+  return levels.length > 0 ? levels : ['off']
+}
+
 function toModelInfo(model) {
   if (!model) return undefined
   return {
@@ -216,7 +227,8 @@ function toModelInfo(model) {
     name: model.name ?? model.id,
     reasoning: !!model.reasoning,
     contextWindow: model.contextWindow ?? 0,
-    maxTokens: model.maxTokens ?? 0
+    maxTokens: model.maxTokens ?? 0,
+    thinkingLevels: thinkingLevelsOf(model)
   }
 }
 

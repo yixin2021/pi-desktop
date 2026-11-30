@@ -17,6 +17,7 @@ import type {
   SessionMeta,
   SettingsSnapshot,
   ThinkingLevel,
+  TurnFile,
   UiItem,
   UsageInfo,
   WorkspaceFile
@@ -292,6 +293,8 @@ interface AppState {
   cancelEdit: () => void
   loadTree: (path?: string) => void
   refreshTree: () => void
+  /** 一轮结束后刷新受影响的文件预览与目录树 */
+  refreshAfterRun: (workspace: string, files?: TurnFile[]) => void
   fetchContextDetails: () => void
   requestSettings: () => void
   retrySessions: () => void
@@ -766,6 +769,8 @@ export const useAppStore = create<AppState>((set, get) => {
           })
           // 一轮结束后刷新会话列表，让新会话立刻出现在侧栏
           window.pi.send(workspace, { type: 'list-sessions' })
+          // agent 可能改过文件：刷新已打开文件的预览与目录树，避免看到旧内容
+          if (!event.aborted) get().refreshAfterRun(workspace, event.files)
           break
         case 'notice':
           updateSlice(workspace, (s) => ({
@@ -884,6 +889,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ defaultWorkspace: workspace })
       void window.pi.updateSettings({ defaultWorkspace: workspace })
     },
+
 
     /**
      * 按输入框上方的选择创建会话：
@@ -1314,6 +1320,41 @@ export const useAppStore = create<AppState>((set, get) => {
         treeError: null
       })
       for (const path of targets) window.pi.send(workspace, { type: 'list-tree', path })
+    },
+
+    /**
+     * 一轮对话结束后刷新文件区：
+     * 本轮改过的文件重新读取（含新建文件），并把已展开的目录树刷新一遍。
+     */
+    refreshAfterRun(workspace, files) {
+      if (get().active !== workspace) return
+      const changed = new Set((files ?? []).map((file) => fileKey(workspace, file.path)))
+
+      // 本轮改动过、且当前正开着的文件：丢掉缓存重新读
+      const open = get().openFiles
+      const stale = open.filter((path) => changed.has(path))
+      if (stale.length > 0) {
+        set((state) => {
+          const filePreviews = { ...state.filePreviews }
+          for (const path of stale) delete filePreviews[path]
+          return {
+            filePreviews,
+            filePreviewLoading: {
+              ...state.filePreviewLoading,
+              ...Object.fromEntries(stale.map((path) => [path, true]))
+            }
+          }
+        })
+        for (const path of stale) window.pi.send(workspace, { type: 'read-file', path })
+      }
+
+      // 目录树只刷新展开过的层级，避免整棵树重拉
+      const paths = Object.keys(get().treeEntries)
+      if (paths.length === 0) return
+      set({
+        treeLoading: { ...get().treeLoading, ...Object.fromEntries(paths.map((path) => [path, true])) }
+      })
+      for (const path of paths) window.pi.send(workspace, { type: 'list-tree', path })
     },
 
     fetchContextDetails() {
