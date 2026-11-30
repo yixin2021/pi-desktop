@@ -541,11 +541,55 @@ button {
 
 /* ------------------------------------------------------------------ 对话 */
 
+/* 会话滚动区 + 浮动的「回到开头」按钮 */
+.chat-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .chat-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.chat-jump {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--bg-elevated, var(--bg-base));
+  box-shadow: var(--shadow-soft);
+  color: var(--label-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  z-index: 5;
+  animation: chat-jump-in 0.14s var(--ease, ease);
+}
+.chat-jump:hover {
+  color: var(--label-1);
+  border-color: var(--border-3, var(--border-2));
+}
+@keyframes chat-jump-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .chat-column {

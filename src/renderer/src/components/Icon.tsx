@@ -10,6 +10,8 @@ const strokeProps = {
 
 const paths: Record<string, ReactElement> = {
   plus: <path d="M8 3.2v9.6M3.2 8h9.6" />,
+  // 跳到最新消息
+  'arrow-down': <path d="M8 3v9.6M4.4 9 8 12.7l3.6-3.7" />,
   'chevron-down': <path d="m4 6 4 4 4-4" />,
   'chevron-right': <path d="m6 4 4 4-4 4" />,
   'chevron-left': <path d="m10 4-4 4 4 4" />,

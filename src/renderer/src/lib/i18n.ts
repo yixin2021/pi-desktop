@@ -41,6 +41,8 @@ const DICT: Record<string, string> = {
   源码: 'Source',
   'Markdown 显示模式': 'Markdown display mode',
   搜索会话: 'Search sessions',
+  跳到最新: 'Jump to latest',
+  跳到最新消息: 'Jump to the latest message',
   还没有会话: 'No sessions yet',
   '今天要写点什么？': 'What should we build today?',
   'pi 会直接读写当前工作区，执行命令前会先征求你的同意。':

@@ -204,13 +204,19 @@ export function ChatView(): ReactElement {
     useWorkspace()
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const stickToBottom = useRef(true)
+  /** 往上翻历史、离开底部时浮出「跳到最新」 */
+  const [showJump, setShowJump] = useState(false)
 
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
     const onScroll = (): void => {
-      stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+      stickToBottom.current = atBottom
+      // 停在底部时不打扰阅读；往上翻才浮出
+      setShowJump(!atBottom)
     }
+    onScroll()
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
   }, [])
@@ -225,31 +231,49 @@ export function ChatView(): ReactElement {
   // 只有提示、没有对话内容时仍算空会话，欢迎卡片要保留
   const empty = !loading && !streaming && !messages.some((item) => item.kind !== 'notice')
 
+  /** 跳到最新：滚到底部并恢复自动跟随 */
+  const jumpToLatest = (): void => {
+    const el = scrollRef.current
+    if (!el) return
+    stickToBottom.current = true
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    setShowJump(false)
+  }
+
   return (
     <>
-      <div className="chat-scroll" ref={scrollRef}>
-        <div className="chat-column">
-          {loading ? (
-            <SessionLoading />
-          ) : empty ? (
-            <>
-              <EmptyState />
-              {messages.map((item) => (
-                <MessageView key={item.id} item={item} />
-              ))}
-            </>
-          ) : (
-            <>
-              {messages.map((item) => (
-                <MessageView key={item.id} item={item} />
-              ))}
-              {streaming ? <LiveMessage /> : null}
-              {approvals.map((request) => (
-                <ApprovalCard key={request.requestId} request={request} />
-              ))}
-            </>
-          )}
+      <div className="chat-area">
+        <div className="chat-scroll" ref={scrollRef}>
+          <div className="chat-column">
+            {loading ? (
+              <SessionLoading />
+            ) : empty ? (
+              <>
+                <EmptyState />
+                {messages.map((item) => (
+                  <MessageView key={item.id} item={item} />
+                ))}
+              </>
+            ) : (
+              <>
+                {messages.map((item) => (
+                  <MessageView key={item.id} item={item} />
+                ))}
+                {streaming ? <LiveMessage /> : null}
+                {approvals.map((request) => (
+                  <ApprovalCard key={request.requestId} request={request} />
+                ))}
+              </>
+            )}
+          </div>
         </div>
+        {/* 往上翻历史时浮出，一键跳到最新消息 */}
+        {showJump ? (
+          <button className="chat-jump" type="button" title="跳到最新消息" onClick={jumpToLatest}>
+            <Icon name="arrow-down" size={12} />
+            跳到最新
+          </button>
+        ) : null}
       </div>
       <div className="composer-wrap">
         <div className="composer-mask" />
