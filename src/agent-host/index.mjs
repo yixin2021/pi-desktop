@@ -258,14 +258,38 @@ function toolCallsOf(message) {
 function usageOf(message) {
   const usage = message?.usage
   if (!usage) return undefined
+  const input = usage.input ?? 0
+  const output = usage.output ?? 0
+  const cacheRead = usage.cacheRead ?? 0
+  const cacheWrite = usage.cacheWrite ?? 0
   return {
-    input: usage.input ?? 0,
-    output: usage.output ?? 0,
-    cacheRead: usage.cacheRead ?? 0,
-    cacheWrite: usage.cacheWrite ?? 0,
-    totalTokens: usage.totalTokens ?? 0,
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    // 个别 provider 不报 totalTokens，按分项兜底，否则状态栏会一直是 0
+    totalTokens: usage.totalTokens ?? input + output + cacheRead + cacheWrite,
     cost: usage.cost?.total ?? 0
   }
+}
+
+/** 整个会话的累计用量：恢复历史会话时让状态栏立刻有数，而不是等到下一轮 */
+function sessionUsage(agentSession) {
+  const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 }
+  let seen = false
+  for (const message of agentSession?.messages ?? []) {
+    if (message?.role !== 'assistant') continue
+    const usage = usageOf(message)
+    if (!usage) continue
+    seen = true
+    total.input += usage.input
+    total.output += usage.output
+    total.cacheRead += usage.cacheRead
+    total.cacheWrite += usage.cacheWrite
+    total.totalTokens += usage.totalTokens
+    total.cost += usage.cost
+  }
+  return seen ? total : undefined
 }
 
 function contextInfo() {
@@ -2474,7 +2498,8 @@ async function startPiSession({ file, newCwd, model, tools, all, sessionManager:
     messages: buildTranscript(created),
     model: toModelInfo(created.model),
     thinking,
-    context: contextInfo()
+    context: contextInfo(),
+    usage: sessionUsage(created)
   })
 }
 

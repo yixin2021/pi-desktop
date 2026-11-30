@@ -82,6 +82,13 @@ function formatTokens(value: number): string {
   return String(value)
 }
 
+/** 大窗口下几 k 的用量取整后就是 0%，看着像没生效，小于 1% 时给一位小数 */
+function formatPercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  if (value < 1) return value.toFixed(1)
+  return String(Math.round(value))
+}
+
 function StatusBar(): ReactElement {
   const {
     context,
@@ -144,7 +151,7 @@ function StatusBar(): ReactElement {
       {panel === 'context' ? (
         <div className="status-panel">
           <div className="status-panel-head">
-            <span className="status-panel-title">上下文已用 {Math.round(percent)}%</span>
+            <span className="status-panel-title">上下文已用 {formatPercent(percent)}%</span>
             <strong>
               ~{formatTokens(usedTokens)} / {formatTokens(windowSize)}
             </strong>
@@ -185,7 +192,7 @@ function StatusBar(): ReactElement {
             className="context-ring"
             style={{ background: `conic-gradient(var(--accent) ${percent}%, var(--border-2) 0)` }}
           />
-          上下文 {Math.round(percent)}%
+          上下文 {formatPercent(percent)}%
         </button>
       </div>
     </div>

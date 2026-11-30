@@ -434,6 +434,8 @@ export type HostEvent =
       model?: ModelInfo
       thinking: ThinkingLevel
       context?: ContextInfo
+      /** 恢复历史会话时的累计用量，让状态栏直接有数而不是等下一轮 */
+      usage?: UsageInfo
     }
   | { type: 'session-meta'; session: SessionMeta }
   | { type: 'sessions'; sessions: SessionMeta[] }
