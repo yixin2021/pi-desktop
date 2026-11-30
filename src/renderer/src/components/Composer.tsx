@@ -190,7 +190,10 @@ function ThinkingMenu(): ReactElement {
   )
   const setThinking = useAppStore((state) => state.setThinking)
   const [open, setOpen] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const ref = useOutsideClose(() => setOpen(false))
+  const index = Math.max(0, THINKING_STEPS.indexOf(thinking))
+  const percent = (index / (THINKING_STEPS.length - 1)) * 100
 
   return (
     <div className="chip-wrap" ref={ref}>
@@ -203,20 +206,35 @@ function ThinkingMenu(): ReactElement {
         <div className="popover thinking-popover">
           <div className="thinking-slider-head">
             <span>思考强度</span>
-            <span className="thinking-slider-value">{THINKING_LABELS[thinking] ?? thinking}</span>
+            <span className={`thinking-slider-value ${dragging ? 'is-live' : ''}`}>
+              {THINKING_LABELS[thinking] ?? thinking}
+            </span>
           </div>
-          <input
-            className="thinking-slider"
-            type="range"
-            min={0}
-            max={THINKING_STEPS.length - 1}
-            step={1}
-            value={Math.max(0, THINKING_STEPS.indexOf(thinking))}
-            onChange={(event) => {
-              const next = THINKING_STEPS[Number(event.target.value)] ?? 'high'
-              setThinking(next)
-            }}
-          />
+          <div
+            className={`thinking-track ${dragging ? 'is-dragging' : ''}`}
+            style={{ ['--fill' as string]: `${percent}%` }}
+          >
+            <span className="thinking-track-fill" aria-hidden="true" />
+            <span className="thinking-track-glow" aria-hidden="true" />
+            <span className="thinking-track-thumb" aria-hidden="true" />
+            <input
+              className="thinking-slider"
+              type="range"
+              min={0}
+              max={THINKING_STEPS.length - 1}
+              step={1}
+              value={index}
+              aria-label="思考强度"
+              onPointerDown={() => setDragging(true)}
+              onPointerUp={() => setDragging(false)}
+              onPointerCancel={() => setDragging(false)}
+              onBlur={() => setDragging(false)}
+              onChange={(event) => {
+                const next = THINKING_STEPS[Number(event.target.value)] ?? 'high'
+                setThinking(next)
+              }}
+            />
+          </div>
           <div className="thinking-slider-scale">
             <span>关闭</span>
             <span>最高</span>

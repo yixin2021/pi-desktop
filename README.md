@@ -57,6 +57,8 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - **Right-side file panel** toggled from the header; the “File” tab is the project directory tree.
 - Click a file to open it in a **tab**; multiple files can stay open, switch and close independently.
   Switching projects reloads the tree and clears open files.
+- Hover a file in the tree to reference it into the chat, or right-click for reference / open / reveal in Finder.
+- Select text inside a file preview to quote it into the composer, or use the quote button in the panel header.
 - Binary and oversized files (>256 KB) are flagged; open them in the default app if needed.
 - Right-click a changed file to reference it, open it in the panel, reveal it in Finder, or toggle its diff.
 - Type `@` to browse project files (directories and paths, with search); type `/` for built-in commands

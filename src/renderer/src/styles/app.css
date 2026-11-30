@@ -2623,11 +2623,140 @@ button {
 .thinking-slider-value {
   color: var(--label-1);
   font-weight: 500;
+  transition: color 0.16s var(--ease), transform 0.16s var(--ease);
 }
+.thinking-slider-value.is-live {
+  color: var(--accent);
+  transform: scale(1.06);
+}
+
+/* 思考强度滑块：渐变轨道 + 流动光点 + 跟随滑块的光晕 */
+.thinking-track {
+  position: relative;
+  height: 20px;
+  display: flex;
+  align-items: center;
+}
+.thinking-track::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border-2);
+}
+.thinking-track-fill {
+  position: absolute;
+  left: 0;
+  width: var(--fill, 0%);
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  /* 渐变随填充宽度铺满，颜色始终从左到右完整呈现 */
+  background: linear-gradient(90deg, #34d399 0%, #22d3ee 45%, #3b82f6 100%);
+  background-size: 100% 100%;
+  transition: width 0.18s var(--ease);
+}
+/* 一道高光沿轨道循环扫过，产生「能量流动」的动效 */
+.thinking-track-fill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.05) 35%,
+    rgba(255, 255, 255, 0.55) 50%,
+    rgba(255, 255, 255, 0.05) 65%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  animation: thinking-sweep 2.4s linear infinite;
+}
+/* 轨道上的细小光点，让渐变看起来在「呼吸」 */
+.thinking-track-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle at 18% 50%, rgba(255, 255, 255, 0.9) 0 0.8px, transparent 1.4px),
+    radial-gradient(circle at 46% 30%, rgba(255, 255, 255, 0.75) 0 0.8px, transparent 1.4px),
+    radial-gradient(circle at 72% 72%, rgba(255, 255, 255, 0.6) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 90% 42%, rgba(255, 255, 255, 0.7) 0 0.7px, transparent 1.3px);
+  opacity: 0.7;
+  animation: thinking-sparkle 2.6s ease-in-out infinite;
+}
+.thinking-track-glow {
+  position: absolute;
+  left: var(--fill, 0%);
+  width: 34px;
+  height: 18px;
+  margin-left: -17px;
+  border-radius: 9px;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, #3b82f6 55%, transparent) 0%, transparent 70%);
+  filter: blur(3px);
+  opacity: 0.7;
+  transition: left 0.18s var(--ease), opacity 0.18s var(--ease);
+  pointer-events: none;
+}
+.thinking-track.is-dragging .thinking-track-glow {
+  opacity: 1;
+}
+.thinking-track-thumb {
+  position: absolute;
+  left: var(--fill, 0%);
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: left 0.18s var(--ease), transform 0.14s var(--ease), box-shadow 0.14s var(--ease);
+  pointer-events: none;
+}
+.thinking-track.is-dragging .thinking-track-thumb {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px color-mix(in srgb, #3b82f6 22%, transparent), 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+/* 真正的 input 透明铺在轨道上，保留键盘与无障碍行为 */
 .thinking-slider {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  accent-color: var(--accent);
+  height: 100%;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
+}
+.thinking-slider:focus-visible + .thinking-track-thumb,
+.thinking-track:has(.thinking-slider:focus-visible) .thinking-track-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+@keyframes thinking-sweep {
+  0% {
+    background-position: 120% 50%;
+  }
+  100% {
+    background-position: -60% 50%;
+  }
+}
+@keyframes thinking-sparkle {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateX(0);
+  }
+  50% {
+    opacity: 0.9;
+    transform: translateX(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-track-fill::before,
+  .thinking-track-fill::after {
+    animation: none;
+  }
 }
 .thinking-slider-scale {
   display: flex;
@@ -3847,6 +3976,8 @@ button {
   white-space: pre;
   tab-size: 2;
   overflow: auto;
+  user-select: text;
+  cursor: text;
 }
 .file-panel-note {
   padding: 6px 14px;
@@ -4211,4 +4342,50 @@ button {
   border-radius: 3px;
   object-fit: cover;
   flex: none;
+}
+
+/* 文件树：行内引用按钮与右键菜单 */
+.tree-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.tree-row-wrap.is-hover {
+  background: var(--hover);
+}
+.tree-row-wrap .tree-row {
+  flex: 1;
+  min-width: 0;
+}
+.tree-row-wrap.is-hover .tree-row {
+  background: transparent;
+}
+.tree-ref {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--bg-layer-1);
+  color: var(--label-3);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.12s var(--ease);
+}
+.tree-row-wrap.is-hover .tree-ref {
+  opacity: 1;
+}
+.tree-ref:hover {
+  color: var(--accent);
+}
+
+/* 文件面板内的划词引用浮层，定位在面板坐标里 */
+.selection-quote.panel-quote {
+  position: fixed;
+  z-index: 70;
 }
