@@ -264,6 +264,59 @@ export interface TurnFile {
   patch: string
 }
 
+/**
+ * 一次工具调用的轨迹节点。
+ * 只记「发生了什么、什么时候」，具体内容放到 ToolItem 的字段里，
+ * 避免同一份输出在状态里存两遍。
+ */
+export interface ToolTraceEvent {
+  /** 阶段：调用发起 / 流式输出 / 等待审批 / 审批结果 / 执行结束 */
+  phase: 'start' | 'update' | 'approval' | 'decision' | 'end'
+  at: number
+  /** 距离调用开始的毫秒数，展示时直接用 */
+  offsetMs: number
+  /** 该阶段的一句话说明，例如审批决定、错误摘要 */
+  detail?: string
+  /** 该阶段输出内容的字节数，用来体现「流式增长」 */
+  bytes?: number
+}
+
+/**
+ * 整段对话的轨迹事件。
+ * 和 ToolTraceEvent 的区别：这个跨整个会话，用来画时间轴；
+ * ToolTraceEvent 只描述单次工具调用内部的阶段。
+ */
+export interface TraceEvent {
+  id: string
+  /** 所属轮次（第几轮对话），用于分组 */
+  turn: number
+  kind:
+    | 'user' // 用户消息
+    | 'assistant' // 模型回复
+    | 'thinking' // 思考过程
+    | 'tool' // 工具调用
+    | 'context' // 上下文注入（系统提示变更、技能目录刷新等）
+    | 'notice' // 系统提示
+  /** 起始时间戳 */
+  at: number
+  /** 持续时长；进行中时为 undefined */
+  durationMs?: number
+  /** 仍在进行中 */
+  running?: boolean
+  /** 主标签，例如工具名、消息摘要 */
+  label: string
+  /** 副标签，例如参数摘要、结果摘要 */
+  detail?: string
+  /** 工具调用的成败 */
+  isError?: boolean
+  /** 关联的 toolCallId，用于跳转定位 */
+  toolCallId?: string
+  /** 关联的 UI 条目 id，点击轨迹可滚到对应消息 */
+  itemId?: string
+  /** token 用量（模型调用才有） */
+  tokens?: number
+}
+
 export interface ToolItem {
   kind: 'tool'
   id: string
@@ -276,6 +329,8 @@ export interface ToolItem {
   durationMs?: number
   startedAt: number
   diff?: ToolDiff
+  /** 调用轨迹：展开时可看到完整执行过程 */
+  trace?: ToolTraceEvent[]
 }
 
 export interface UserItem {
@@ -431,6 +486,8 @@ export type HostEvent =
       type: 'session'
       session: SessionMeta
       messages: UiItem[]
+      /** 历史会话的执行轨迹（从消息时间戳重建） */
+      trace?: TraceEvent[]
       model?: ModelInfo
       thinking: ThinkingLevel
       context?: ContextInfo
@@ -446,8 +503,8 @@ export type HostEvent =
   | { type: 'text-delta'; delta: string }
   | { type: 'thinking-delta'; delta: string }
   | { type: 'assistant-end'; text: string; thinking: string }
-  | { type: 'tool-start'; toolCallId: string; toolName: string; args: unknown }
-  | { type: 'tool-update'; toolCallId: string; text: string }
+  | { type: 'tool-start'; toolCallId: string; toolName: string; args: unknown; at: number }
+  | { type: 'tool-update'; toolCallId: string; text: string; bytes: number; at: number }
   | {
       type: 'tool-end'
       toolCallId: string
@@ -456,6 +513,7 @@ export type HostEvent =
       isError: boolean
       durationMs?: number
       diff?: ToolDiff
+      at: number
     }
   | ({ type: 'approval-required' } & Omit<ApprovalRequest, 'at'>)
   | { type: 'approval-resolved'; requestId: string; decision: 'once' | 'always' | 'deny' }

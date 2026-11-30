@@ -280,6 +280,15 @@ function Notice({ item }: { item: NoticeItem }): ReactElement {
 }
 
 export function MessageView({ item }: { item: UiItem }): ReactElement {
+  // data-item-id 供轨迹面板「在对话中定位」用，包一层不影响原样式
+  return (
+    <div className="msg-anchor" data-item-id={item.id}>
+      <MessageBody item={item} />
+    </div>
+  )
+}
+
+function MessageBody({ item }: { item: UiItem }): ReactElement {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} />

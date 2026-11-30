@@ -8,6 +8,7 @@ import { SettingsPanel } from './components/SettingsPanel'
 import { Sidebar } from './components/Sidebar'
 import { FilePanel } from './components/FilePanel'
 import { SelectionQuote } from './components/SelectionQuote'
+import { TracePanel } from './components/TracePanel'
 
 function Header(): ReactElement {
   const active = useAppStore((state) => state.active)
@@ -15,6 +16,11 @@ function Header(): ReactElement {
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
   const filePanelOpen = useAppStore((state) => state.filePanelOpen)
   const { session, messages, streaming } = useWorkspace()
+  const mainView = useAppStore((state) => state.mainView)
+  const setMainView = useAppStore((state) => state.setMainView)
+  const traceRunning = useAppStore((state) =>
+    state.active ? (state.slices[state.active]?.trace ?? []).some((item) => item.running) : false
+  )
 
   const firstUser = messages.find((item) => item.kind === 'user')
   const fallback = firstUser && firstUser.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ') : '新会话'
@@ -29,6 +35,24 @@ function Header(): ReactElement {
         <span className="header-path" title={active ?? ''}>
           {workspaceLabelText}
         </span>
+      </div>
+      {/* 主区域视图切换：对话 / 执行轨迹 */}
+      <div className="header-tabs">
+        <button
+          className={`header-tab ${mainView === 'chat' ? 'is-active' : ''}`}
+          type="button"
+          onClick={() => setMainView('chat')}
+        >
+          对话
+        </button>
+        <button
+          className={`header-tab ${mainView === 'trace' ? 'is-active' : ''}`}
+          type="button"
+          onClick={() => setMainView('trace')}
+        >
+          轨迹
+          {traceRunning ? <span className="header-tab-dot" /> : null}
+        </button>
       </div>
       <div className="header-actions">
         {streaming ? (
@@ -105,6 +129,7 @@ export default function App(): ReactElement {
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
   const initialized = useAppStore((state) => state.initialized)
   const locale = useAppStore((state) => state.locale)
+  const mainView = useAppStore((state) => state.mainView)
 
   useEffect(() => {
     void init()
@@ -141,7 +166,7 @@ export default function App(): ReactElement {
         <Header />
         <div className="main-body">
           <div className="chat-main">
-            <ChatView />
+            {mainView === 'trace' ? <TracePanel /> : <ChatView />}
           </div>
           <FilePanel key={active ?? 'none'} />
         </div>

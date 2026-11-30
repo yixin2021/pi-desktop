@@ -18,6 +18,9 @@ import type {
   SessionMeta,
   SettingsSnapshot,
   ThinkingLevel,
+  ToolItem,
+  ToolTraceEvent,
+  TraceEvent,
   TurnFile,
   UiItem,
   UsageInfo,
@@ -91,6 +94,10 @@ export interface WsSlice {
   sessionsError: string | null
   /** 会话加载完成后要补一条提示（例如已创建工作树） */
   pendingNotice: string | null
+  /** 整段对话的执行轨迹，供「轨迹」标签页展示 */
+  trace: TraceEvent[]
+  /** 当前轮次序号，轨迹事件按它分组 */
+  traceTurn: number
 }
 
 const EMPTY_SLICE: WsSlice = {
@@ -125,7 +132,9 @@ const EMPTY_SLICE: WsSlice = {
   sessionsLoading: true,
   sessionLoading: false,
   sessionsError: null,
-  pendingNotice: null
+  pendingNotice: null,
+  trace: [],
+  traceTurn: 0
 }
 
 function fileKey(workspace: string | null, path: string): string {
@@ -176,6 +185,8 @@ interface AppState {
   dirPath: string
   dirEntries: DirEntry[]
   filePanelOpen: boolean
+  /** 主区域当前显示：对话还是执行轨迹 */
+  mainView: 'chat' | 'trace'
   openFiles: string[]
   activeFile: string | null
   filePreviews: Record<string, FilePreview>
@@ -289,6 +300,8 @@ interface AppState {
   listFiles: (query?: string) => void
   listDir: (path?: string) => void
   toggleFilePanel: () => void
+  /** 在对话和执行轨迹之间切换 */
+  setMainView: (view: 'chat' | 'trace') => void
   openFilePanel: (path?: string) => void
   closeFilePanel: () => void
   activateFile: (path: string) => void
@@ -317,6 +330,97 @@ interface AppState {
 
 let idCounter = 0
 const nextId = (prefix: string): string => `${prefix}-${Date.now()}-${++idCounter}`
+
+// ---------------------------------------------------------------- 对话轨迹
+
+/** 轨迹事件最多保留多少条，超了丢最早的，避免长会话把内存吃满 */
+const MAX_TRACE_EVENTS = 800
+
+const traceId = (): string => `tr-${Date.now()}-${++idCounter}`
+
+/** 追加一条轨迹；返回新数组，方便直接塞进 set */
+function pushTrace(trace: TraceEvent[], event: TraceEvent): TraceEvent[] {
+  const next = [...trace, event]
+  return next.length > MAX_TRACE_EVENTS ? next.slice(next.length - MAX_TRACE_EVENTS) : next
+}
+
+/** 更新最后一条同 toolCallId 的轨迹（工具结束时补上耗时和结果） */
+function settleTrace(
+  trace: TraceEvent[],
+  match: (event: TraceEvent) => boolean,
+  patch: Partial<TraceEvent>
+): TraceEvent[] {
+  // 从后往前找，长会话里最近的调用大概率在尾部
+  for (let index = trace.length - 1; index >= 0; index -= 1) {
+    if (!match(trace[index])) continue
+    const next = [...trace]
+    next[index] = { ...next[index], ...patch, running: false }
+    return next
+  }
+  return trace
+}
+
+/** 摘要：把参数压成一行，轨迹列表里只留这一行 */
+function summarizeArgs(args: unknown, limit = 120): string {
+  if (args === null || args === undefined) return ''
+  if (typeof args === 'string') return args.replace(/\s+/g, ' ').slice(0, limit)
+  if (typeof args !== 'object') return String(args).slice(0, limit)
+  const record = args as Record<string, unknown>
+  // 优先展示最像「这次在干什么」的字段
+  for (const key of ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'name', 'task']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) {
+      return value.replace(/\s+/g, ' ').slice(0, limit)
+    }
+  }
+  try {
+    return JSON.stringify(record).slice(0, limit)
+  } catch {
+    return ''
+  }
+}
+
+/** 轨迹里展示用的文本：去掉 markdown 记号，压成一行 */
+function plainTextForTrace(text: string, limit = 160): string {
+  return String(text ?? '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/[*_#>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, limit)
+}
+
+/** 结果摘要：轨迹列表里给一行，详细内容去详情面板看 */
+function summarizeResult(output: string | undefined, isError: boolean | undefined, limit = 140): string {
+  const text = (output ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) return isError ? '执行失败' : '执行完成'
+  return text.slice(0, limit)
+}
+
+/** 流式更新可能每秒来好几次，轨迹里太密反而看不清，按时间间隔合并 */
+const TRACE_UPDATE_MIN_GAP_MS = 400
+const TRACE_MAX_EVENTS_PER_TOOL = 40
+
+function appendTrace(item: ToolItem, next: ToolTraceEvent): ToolTraceEvent[] {
+  const trace = item.trace ? [...item.trace] : []
+  const last = trace[trace.length - 1]
+  // 连续的流式更新合并成一条，只保留最新的累计字节数
+  if (
+    next.phase === 'update' &&
+    last?.phase === 'update' &&
+    next.offsetMs - last.offsetMs < TRACE_UPDATE_MIN_GAP_MS
+  ) {
+    trace[trace.length - 1] = { ...last, at: next.at, offsetMs: next.offsetMs, bytes: next.bytes }
+    return trace
+  }
+  trace.push(next)
+  // 长任务可能产生很多节点，保留开头和结尾
+  if (trace.length > TRACE_MAX_EVENTS_PER_TOOL) {
+    return [...trace.slice(0, TRACE_MAX_EVENTS_PER_TOOL - 1), trace[trace.length - 1]]
+  }
+  return trace
+}
 
 let initialized = false
 let devAutoprompt: string | null = null
@@ -405,6 +509,7 @@ export const useAppStore = create<AppState>((set, get) => {
     dirPath: '',
     dirEntries: [],
     filePanelOpen: false,
+    mainView: 'chat' as const,
     openFiles: [],
     activeFile: null,
     filePreviews: {},
@@ -534,7 +639,10 @@ export const useAppStore = create<AppState>((set, get) => {
             liveThinking: '',
             pendingOpenFile: null,
             sessionLoading: false,
-            pendingNotice: null
+            pendingNotice: null,
+            // 历史会话用宿主重建的轨迹；轮次序号取轨迹里最大的那个
+            trace: event.trace ?? [],
+            traceTurn: (event.trace ?? []).reduce((max, item) => Math.max(max, item.turn), 0)
           })
           if (event.session.file && workspace === get().active) {
             void window.pi.updateSettings({ lastSessionFile: event.session.file })
@@ -662,34 +770,89 @@ export const useAppStore = create<AppState>((set, get) => {
             patchSlice(workspace, { liveText: '', liveThinking: '' })
             break
           }
-          updateSlice(workspace, (s) => ({
-            messages: [...s.messages, { kind: 'assistant', id: nextId('a'), text, thinking, at: Date.now() }],
-            liveText: '',
-            liveThinking: ''
-          }))
+          updateSlice(workspace, (s) => {
+            const at = Date.now()
+            const itemId = nextId('a')
+            let trace = s.trace
+            if (thinking.trim()) {
+              trace = pushTrace(trace, {
+                id: traceId(),
+                turn: s.traceTurn,
+                kind: 'thinking',
+                at,
+                label: '思考',
+                detail: plainTextForTrace(thinking),
+                itemId
+              })
+            }
+            if (text.trim()) {
+              trace = pushTrace(trace, {
+                id: traceId(),
+                turn: s.traceTurn,
+                kind: 'assistant',
+                at,
+                label: '模型回复',
+                detail: plainTextForTrace(text),
+                tokens: s.lastOutputTokens || undefined,
+                itemId
+              })
+            }
+            return {
+              messages: [...s.messages, { kind: 'assistant' as const, id: itemId, text, thinking, at }],
+              liveText: '',
+              liveThinking: '',
+              trace
+            }
+          })
           break
         }
         case 'tool-start':
-          updateSlice(workspace, (s) => ({
-            steps: s.steps + 1,
-            messages: [
-              ...s.messages,
-              {
+          updateSlice(workspace, (s) => {
+            const itemId = nextId('t')
+            return {
+              steps: s.steps + 1,
+              messages: [
+                ...s.messages,
+                {
+                  kind: 'tool' as const,
+                  id: itemId,
+                  toolCallId: event.toolCallId,
+                  toolName: event.toolName,
+                  args: event.args,
+                  status: 'running' as const,
+                  startedAt: event.at,
+                  trace: [{ phase: 'start' as const, at: event.at, offsetMs: 0 }]
+                }
+              ],
+              trace: pushTrace(s.trace, {
+                id: traceId(),
+                turn: s.traceTurn,
                 kind: 'tool',
-                id: nextId('t'),
+                at: event.at,
+                running: true,
+                label: event.toolName,
+                detail: summarizeArgs(event.args),
                 toolCallId: event.toolCallId,
-                toolName: event.toolName,
-                args: event.args,
-                status: 'running',
-                startedAt: Date.now()
-              }
-            ]
-          }))
+                itemId
+              })
+            }
+          })
           break
         case 'tool-update':
           updateSlice(workspace, (s) => ({
             messages: s.messages.map((item) =>
-              item.kind === 'tool' && item.toolCallId === event.toolCallId ? { ...item, output: event.text } : item
+              item.kind === 'tool' && item.toolCallId === event.toolCallId
+                ? {
+                    ...item,
+                    output: event.text,
+                    trace: appendTrace(item, {
+                      phase: 'update',
+                      at: event.at,
+                      offsetMs: Math.max(0, event.at - item.startedAt),
+                      bytes: event.bytes
+                    })
+                  }
+                : item
             )
           }))
           break
@@ -703,9 +866,25 @@ export const useAppStore = create<AppState>((set, get) => {
                     output: event.output,
                     isError: event.isError,
                     durationMs: event.durationMs,
-                    diff: event.diff ?? item.diff
+                    diff: event.diff ?? item.diff,
+                    trace: appendTrace(item, {
+                      phase: 'end',
+                      at: event.at,
+                      offsetMs: Math.max(0, event.at - item.startedAt),
+                      detail: event.isError ? '执行失败' : '执行完成'
+                    })
                   }
                 : item
+            ),
+            trace: settleTrace(
+              s.trace,
+              (item) => item.toolCallId === event.toolCallId && item.running === true,
+              {
+                at: event.at,
+                durationMs: event.durationMs,
+                isError: event.isError,
+                detail: summarizeResult(event.output, event.isError)
+              }
             )
           }))
           break
@@ -721,6 +900,23 @@ export const useAppStore = create<AppState>((set, get) => {
                 at: Date.now()
               }
             ]
+          }))
+          // 审批也是调用轨迹里的一环：等授权多久、结论是什么
+          const now = Date.now()
+          updateSlice(workspace, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'tool' && item.toolCallId === event.toolCallId
+                ? {
+                    ...item,
+                    trace: appendTrace(item, {
+                      phase: 'approval',
+                      at: now,
+                      offsetMs: Math.max(0, now - item.startedAt),
+                      detail: `等待授权：${event.toolName}`
+                    })
+                  }
+                : item
+            )
           }))
           const file = get().slices[workspace]?.session?.file ?? null
           if (file) {
@@ -743,9 +939,31 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         }
         case 'approval-resolved': {
+          // 先把 toolCallId 找出来，审批结论要记到对应工具的轨迹上
+          const pending = get().slices[workspace]?.approvals.find((item) => item.requestId === event.requestId)
           updateSlice(workspace, (s) => ({
             approvals: s.approvals.filter((item) => item.requestId !== event.requestId)
           }))
+          if (pending?.toolCallId) {
+            const now = Date.now()
+            const label =
+              event.decision === 'deny' ? '已拒绝' : event.decision === 'always' ? '本会话始终允许' : '已允许一次'
+            updateSlice(workspace, (s) => ({
+              messages: s.messages.map((item) =>
+                item.kind === 'tool' && item.toolCallId === pending.toolCallId
+                  ? {
+                      ...item,
+                      trace: appendTrace(item, {
+                        phase: 'decision',
+                        at: now,
+                        offsetMs: Math.max(0, now - item.startedAt),
+                        detail: label
+                      })
+                    }
+                  : item
+              )
+            }))
+          }
           const file = get().slices[workspace]?.session?.file ?? null
           // 还有别的待审批就不清标记，否则会话会看起来「已处理」
           if (file && (get().slices[workspace]?.approvals.length ?? 0) === 0) {
@@ -852,12 +1070,24 @@ export const useAppStore = create<AppState>((set, get) => {
           }
           break
         case 'notice':
-          updateSlice(workspace, (s) => ({
-            messages: [
-              ...s.messages,
-              { kind: 'notice', id: nextId('n'), level: event.level, text: event.text, at: Date.now() }
-            ]
-          }))
+          updateSlice(workspace, (s) => {
+            const at = Date.now()
+            const itemId = nextId('n')
+            return {
+              messages: [...s.messages, { kind: 'notice' as const, id: itemId, level: event.level, text: event.text, at }],
+              // 子代理完成、压缩上下文这类提示也算对话里发生的事，进轨迹
+              trace: pushTrace(s.trace, {
+                id: traceId(),
+                turn: s.traceTurn,
+                kind: 'notice',
+                at,
+                label: event.level === 'info' ? '提示' : event.level === 'warn' ? '警告' : '错误',
+                detail: plainTextForTrace(event.text),
+                isError: event.level === 'error',
+                itemId
+              })
+            }
+          })
           break
         case 'status': {
           const patch: Partial<WsSlice> = {}
@@ -1208,16 +1438,29 @@ export const useAppStore = create<AppState>((set, get) => {
           (message) => message.kind === 'user' && message.id === editing.id
         )
         const keep = index >= 0 ? slice.messages.slice(0, index) : slice.messages
-        updateSlice(workspace, () => ({
-          messages: [
-            ...keep,
-            { kind: 'user' as const, id: nextId('u'), text: displayText, at: Date.now(), ...(refs.length > 0 ? { refs } : {}) }
-          ],
+        const userItem = {
+          kind: 'user' as const,
+          id: nextId('u'),
+          text: displayText,
+          at: Date.now(),
+          ...(refs.length > 0 ? { refs } : {})
+        }
+        updateSlice(workspace, (s) => ({
+          messages: [...keep, userItem],
           errorText: null,
           streaming: false,
           liveText: '',
           liveThinking: '',
-          approvals: []
+          approvals: [],
+          traceTurn: s.traceTurn + 1,
+          trace: pushTrace(s.trace, {
+            id: traceId(),
+            turn: s.traceTurn + 1,
+            kind: 'user',
+            at: userItem.at,
+            label: plainTextForTrace(displayText),
+            itemId: userItem.id
+          })
         }))
         set({ editingMessage: null, composerDraft: '', composerRefs: [] })
         window.pi.send(workspace, {
@@ -1227,13 +1470,28 @@ export const useAppStore = create<AppState>((set, get) => {
         })
         return
       }
-      updateSlice(workspace, (s) => ({
-        messages: [
-          ...s.messages,
-          { kind: 'user', id: nextId('u'), text: displayText, at: Date.now(), ...(refs.length > 0 ? { refs } : {}) }
-        ],
-        errorText: null
-      }))
+      updateSlice(workspace, (s) => {
+        const userItem = {
+          kind: 'user' as const,
+          id: nextId('u'),
+          text: displayText,
+          at: Date.now(),
+          ...(refs.length > 0 ? { refs } : {})
+        }
+        return {
+          messages: [...s.messages, userItem],
+          errorText: null,
+          traceTurn: s.traceTurn + 1,
+          trace: pushTrace(s.trace, {
+            id: traceId(),
+            turn: s.traceTurn + 1,
+            kind: 'user',
+            at: userItem.at,
+            label: plainTextForTrace(displayText),
+            itemId: userItem.id
+          })
+        }
+      })
       if (refs.length > 0) set({ composerRefs: [] })
       window.pi.send(workspace, {
         type: 'prompt',
@@ -1255,6 +1513,10 @@ export const useAppStore = create<AppState>((set, get) => {
     toggleFilePanel() {
       if (get().filePanelOpen) get().closeFilePanel()
       else get().openFilePanel()
+    },
+
+    setMainView(view) {
+      set({ mainView: view })
     },
 
     openFilePanel(path) {

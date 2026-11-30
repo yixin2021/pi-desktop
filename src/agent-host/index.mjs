@@ -379,6 +379,39 @@ function cleanCustomNotice(text) {
   return body.replace(/^Background task completed:\s*\*\*[^*]+\*\*\s*/i, '子代理完成：')
 }
 
+/** 轨迹里展示用的文本：去掉 markdown 记号，压成一行 */
+function plainTextForTrace(text, limit = 160) {
+  return String(text ?? '')
+    .replace(/```[\s\S]*?```/g, ' ') // 代码块整段去掉
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/[*_#>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, limit)
+}
+
+/** 轨迹里展示用的参数摘要：挑最能说明「这次在做什么」的那个字段 */
+function summarizeArgsForTrace(args, limit = 120) {
+  if (args === null || args === undefined) return ''
+  if (typeof args === 'string') return args.replace(/\s+/g, ' ').slice(0, limit)
+  if (typeof args !== 'object') return String(args).slice(0, limit)
+  for (const key of ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'name', 'task']) {
+    const value = args[key]
+    if (typeof value === 'string' && value.trim()) return value.replace(/\s+/g, ' ').slice(0, limit)
+  }
+  try {
+    return JSON.stringify(args).slice(0, limit)
+  } catch {
+    return ''
+  }
+}
+
+function summarizeResultForTrace(output, isError, limit = 140) {
+  const text = String(output ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) return isError ? '执行失败' : '执行完成'
+  return text.slice(0, limit)
+}
+
 function persistSessionTurnFiles(sessionFile, turnIndex, files) {
   const file = sessionTurnMetaPath(sessionFile)
   if (!file) return
@@ -400,6 +433,12 @@ function buildTranscript(agentSession) {
   let lastEntryId = null
   let turnFiles = new Map()
   let transcriptTurnIndex = -1
+  /** 历史会话的轨迹：从消息时间戳重建，够画时间轴 */
+  const trace = []
+  let traceCounter = 0
+  const addTrace = (event) => {
+    trace.push({ id: `ht${++traceCounter}`, ...event })
+  }
   const persistedTurns = readSessionTurnFiles(agentSession?.sessionFile)
   const nextId = () => `h${++counter}`
   const mergeTurnFile = (diff) => {
@@ -439,12 +478,21 @@ function buildTranscript(agentSession) {
     if (message.role === 'user') {
       flushTurn()
       transcriptTurnIndex += 1
+      const text = textOfContent(message.content)
+      const itemId = nextId()
       items.push({
         kind: 'user',
-        id: nextId(),
-        text: textOfContent(message.content),
+        id: itemId,
+        text,
         at,
         ...(entryIds.has(message.timestamp) ? { entryId: entryIds.get(message.timestamp) } : {})
+      })
+      addTrace({
+        turn: transcriptTurnIndex + 1,
+        kind: 'user',
+        at,
+        label: plainTextForTrace(text),
+        itemId
       })
       continue
     }
@@ -452,12 +500,21 @@ function buildTranscript(agentSession) {
       // 子代理完成后的唤醒通知是 custom 消息：不渲染的话，子代理结果在界面上就凭空消失了
       const text = cleanCustomNotice(textOfContent(message.content))
       if (text.trim()) {
+        const itemId = nextId()
         items.push({
           kind: 'notice',
-          id: nextId(),
+          id: itemId,
           level: 'info',
           text,
           at
+        })
+        addTrace({
+          turn: transcriptTurnIndex + 1,
+          kind: 'notice',
+          at,
+          label: '提示',
+          detail: plainTextForTrace(text),
+          itemId
         })
       }
       continue
@@ -465,18 +522,52 @@ function buildTranscript(agentSession) {
     if (message.role === 'assistant') {
       const blocks = assistantBlocks(message)
       if (blocks.text || blocks.thinking) {
-        items.push({ kind: 'assistant', id: nextId(), text: blocks.text, thinking: blocks.thinking, at })
+        const itemId = nextId()
+        items.push({ kind: 'assistant', id: itemId, text: blocks.text, thinking: blocks.thinking, at })
+        if (blocks.thinking) {
+          addTrace({
+            turn: transcriptTurnIndex + 1,
+            kind: 'thinking',
+            at,
+            label: '思考',
+            detail: plainTextForTrace(blocks.thinking),
+            itemId
+          })
+        }
+        if (blocks.text) {
+          addTrace({
+            turn: transcriptTurnIndex + 1,
+            kind: 'assistant',
+            at,
+            label: '模型回复',
+            detail: plainTextForTrace(blocks.text),
+            tokens: message.usage?.totalTokens || undefined,
+            itemId
+          })
+        }
       }
       for (const call of toolCallsOf(message)) {
+        const itemId = nextId()
         const item = {
           kind: 'tool',
-          id: nextId(),
+          id: itemId,
           toolCallId: call.id,
           toolName: call.name,
           args: call.arguments,
           status: 'running',
-          startedAt: at
+          startedAt: at,
+          // 历史会话没有流式片段了，但「发起 → 结束」这两点足以还原耗时
+          trace: [{ phase: 'start', at, offsetMs: 0 }]
         }
+        addTrace({
+          turn: transcriptTurnIndex + 1,
+          kind: 'tool',
+          at,
+          label: call.name,
+          detail: summarizeArgsForTrace(call.arguments),
+          toolCallId: call.id,
+          itemId
+        })
         toolItems.set(call.id, item)
         items.push(item)
       }
@@ -503,12 +594,33 @@ function buildTranscript(agentSession) {
         existing.isError = !!message.isError
         existing.status = 'done'
         existing.durationMs = message.durationMs
+        // 结束时间优先用 SDK 报的耗时，缺失时退回消息时间戳
+        const endedAt =
+          typeof message.durationMs === 'number' ? existing.startedAt + message.durationMs : at
+        existing.trace = [
+          ...(existing.trace ?? []),
+          {
+            phase: 'end',
+            at: endedAt,
+            offsetMs: Math.max(0, endedAt - existing.startedAt),
+            detail: message.isError ? '执行失败' : '执行完成'
+          }
+        ]
         const patch = message.details?.patch
         if (typeof patch === 'string' && patch) {
           existing.diff = makeToolDiff(targetPathOf(existing.args), patch)
           mergeTurnFile(existing.diff)
         }
+        // 把轨迹里对应的工具条目补上耗时与结果
+        const entry = trace.find((item) => item.toolCallId === message.toolCallId)
+        if (entry) {
+          entry.durationMs = message.durationMs ?? Math.max(0, endedAt - entry.at)
+          entry.isError = !!message.isError
+          entry.detail = summarizeResultForTrace(output, !!message.isError)
+          delete entry.running
+        }
       } else {
+        const endedAt = typeof message.durationMs === 'number' ? at - message.durationMs : at
         items.push({
           kind: 'tool',
           id: nextId(),
@@ -519,7 +631,16 @@ function buildTranscript(agentSession) {
           isError: !!message.isError,
           status: 'done',
           durationMs: message.durationMs,
-          startedAt: at
+          startedAt: endedAt,
+          trace: [
+            { phase: 'start', at: endedAt, offsetMs: 0 },
+            {
+              phase: 'end',
+              at,
+              offsetMs: Math.max(0, at - endedAt),
+              detail: message.isError ? '执行失败' : '执行完成'
+            }
+          ]
         })
       }
     }
@@ -533,10 +654,16 @@ function buildTranscript(agentSession) {
       item.status = 'done'
       item.isError = true
       item.output = item.output || '（这次工具调用没有完成：进程在等待结果时中断）'
+      const entry = trace.find((event) => event.toolCallId === item.toolCallId && event.running)
+      if (entry) {
+        entry.isError = true
+        entry.detail = '中断：没有拿到结果'
+        delete entry.running
+      }
     }
   }
 
-  return items
+  return { items, trace }
 }
 
 // ---------------------------------------------------------------- 审批
@@ -2394,16 +2521,21 @@ function attachSession(agentSession) {
           type: 'tool-start',
           toolCallId: event.toolCallId,
           toolName: event.toolName,
-          args: event.args
+          args: event.args,
+          at: now()
         })
         break
-      case 'tool_execution_update':
+      case 'tool_execution_update': {
+        const text = textOfContent(event.partialResult?.content ?? event.partialResult)
         send({
           type: 'tool-update',
           toolCallId: event.toolCallId,
-          text: textOfContent(event.partialResult?.content ?? event.partialResult)
+          text,
+          bytes: Buffer.byteLength(text, 'utf8'),
+          at: now()
         })
         break
+      }
       case 'tool_execution_end': {
         const task = (async () => {
           const diff = await diffForToolEnd(event)
@@ -2428,7 +2560,8 @@ function attachSession(agentSession) {
             output: textOfContent(event.result?.content ?? event.result),
             isError: !!event.isError,
             durationMs: event.durationMs,
-            ...(diff ? { diff } : {})
+            ...(diff ? { diff } : {}),
+            at: now()
           })
         })()
         pendingDiffTasks.add(task)
@@ -2578,10 +2711,12 @@ async function startPiSession({ file, newCwd, model, tools, all, sessionManager:
   const meta = sessionMeta()
   send({ type: 'tools', active: created.getActiveToolNames() })
   if (silent) return
+  const transcript = buildTranscript(created)
   send({
     type: 'session',
     session: { ...meta, messageCount: created.messages?.length ?? 0 },
-    messages: buildTranscript(created),
+    messages: transcript.items,
+    trace: transcript.trace,
     model: toModelInfo(created.model),
     thinking,
     context: contextInfo(),

@@ -397,11 +397,41 @@ const DICT: Record<string, string> = {
   等待模型响应: 'Waiting for model…',
   整理回答中: 'Preparing answer…',
   推理中: 'Thinking…',
-  你: 'You'
+  你: 'You',
+  // 执行轨迹面板
+  轨迹: 'Trace',
+  对话: 'Chat',
+  调用轨迹: 'Call trace',
+  执行轨迹: 'Execution trace',
+  发起调用: 'Started',
+  接收输出: 'Streaming output',
+  等待授权: 'Awaiting approval',
+  授权结果: 'Approval result',
+  执行结束: 'Finished',
+  在对话中定位: 'Locate in chat',
+  回到对话: 'Back to chat',
+  用户: 'User',
+  助手: 'Assistant',
+  提示: 'Notice',
+  标签: 'Label',
+  开始时间: 'Started',
+  耗时: 'Duration',
+  摘要: 'Summary',
+  参数: 'Arguments',
+  结果: 'Result',
+  失败: 'Failed',
+  进行中: 'Running',
+  已完成: 'Completed',
+  中断: 'Interrupted',
+  '加载中…': 'Loading…',
+  这个会话还没有执行记录: 'No execution records in this session yet'
 }
 
 const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
   [/^(\d+)k 上下文$/, m => `${m[1]}k context`],
+  // 执行轨迹标题：3 轮 · 14 个事件
+  [/^(\d+) 轮 · (\d+) 个事件$/, m => `${m[1]} turns · ${m[2]} events`],
+  [/^第 (\d+) 轮$/, m => `Turn ${m[1]}`],
   [/^(\d+) 个$/, m => `${m[1]}`],
   [/^(\d+) 字$/, m => `${m[1]} chars`],
   [/^(\d+) 个可用模型 · 开关控制是否出现在选择器，默认模型决定新建会话$/, m => `${m[1]} models available · toggles control the picker; the default model starts new chats`],
