@@ -44,7 +44,11 @@ const AUTO_ALLOW = new Set([
   'web_search',
   'fetch_content',
   'get_search_content',
-  'source_check'
+  'source_check',
+  // 子代理编排工具：放行它只是允许「派活」，子会话里真正执行读写/命令时
+  // 仍会各自走审批。挡在这一层只会让每次委派都多一次无意义的确认。
+  'subagent',
+  'subagents_enable'
 ])
 
 const send = (event) => {
@@ -358,6 +362,23 @@ function copySessionTurnFiles(source, target) {
   }
 }
 
+/**
+ * 子代理完成通知里混着给模型看的内部指令（保留目录、会话文件、Parent action），
+ * 原样展示给用户就是一堆路径噪音。这里只留下真正汇报的内容。
+ */
+function cleanCustomNotice(text) {
+  if (!text) return ''
+  const lines = String(text).split('\n')
+  const kept = []
+  for (const line of lines) {
+    if (/^\s*(Retention-managed async directory|Session file|Parent action):/i.test(line)) break
+    kept.push(line)
+  }
+  const body = kept.join('\n').trim()
+  // 去掉重复的「Background task completed: **agent** agent:」前缀
+  return body.replace(/^Background task completed:\s*\*\*[^*]+\*\*\s*/i, '子代理完成：')
+}
+
 function persistSessionTurnFiles(sessionFile, turnIndex, files) {
   const file = sessionTurnMetaPath(sessionFile)
   if (!file) return
@@ -425,6 +446,20 @@ function buildTranscript(agentSession) {
         at,
         ...(entryIds.has(message.timestamp) ? { entryId: entryIds.get(message.timestamp) } : {})
       })
+      continue
+    }
+    if (message.role === 'custom') {
+      // 子代理完成后的唤醒通知是 custom 消息：不渲染的话，子代理结果在界面上就凭空消失了
+      const text = cleanCustomNotice(textOfContent(message.content))
+      if (text.trim()) {
+        items.push({
+          kind: 'notice',
+          id: nextId(),
+          level: 'info',
+          text,
+          at
+        })
+      }
       continue
     }
     if (message.role === 'assistant') {
@@ -2267,7 +2302,54 @@ function disposeSession() {
   session = null
 }
 
+/**
+ * 扩展侧把 ctx.hasUI 当作「有没有人在看」的开关：为 false 时 pi-subagents
+ * 会跳过 tool_result 里的 ensurePoller，后台子代理跑完也没人去读结果文件，
+ * 结果就永远回不到父会话。桌面端没有终端 UI，但必须让它认为有 UI，
+ * 否则子代理只能启动、不能汇报。这里的实现全部是空操作，只提供能力声明。
+ */
+function headlessUIContext() {
+  return {
+    select: async () => undefined,
+    confirm: async () => false,
+    input: async () => undefined,
+    notify: (message, type) => {
+      if (type === 'error' || type === 'warning') {
+        send({ type: 'notice', level: type === 'error' ? 'warn' : 'info', text: String(message) })
+      }
+    },
+    onTerminalInput: () => () => {},
+    setStatus: () => {},
+    setWorkingMessage: () => {},
+    setWorkingVisible: () => {},
+    setWorkingIndicator: () => {},
+    setHiddenThinkingLabel: () => {},
+    setWidget: () => {},
+    setFooter: () => {},
+    setHeader: () => {},
+    setTitle: () => {},
+    custom: async () => undefined,
+    pasteToEditor: () => {},
+    setEditorText: () => {},
+    getEditorText: () => '',
+    editor: async () => undefined,
+    addAutocompleteProvider: () => {},
+    setEditorComponent: () => {},
+    getEditorComponent: () => undefined,
+    getAllThemes: () => [],
+    getTheme: () => undefined,
+    setTheme: () => ({ success: false, error: 'UI not available' }),
+    getToolsExpanded: () => false,
+    setToolsExpanded: () => {}
+  }
+}
+
 function attachSession(agentSession) {
+  // hasUI 必须为 true，否则扩展的后台结果投递链路整段不工作
+  void Promise.resolve(
+    agentSession.bindExtensions?.({ uiContext: headlessUIContext(), mode: 'rpc' })
+  ).catch((error) => log('bindExtensions failed', String(error)))
+
   agentSession.agent.beforeToolCall = async (context, signal) => {
     const toolCall = context.toolCall
     const toolName = toolCall?.name ?? ''
@@ -2300,6 +2382,10 @@ function attachSession(agentSession) {
           send({ type: 'assistant-end', text: blocks.text, thinking: blocks.thinking })
           const usage = usageOf(event.message)
           if (usage) send({ type: 'status', usage, context: contextInfo() })
+        } else if (event.message?.role === 'custom') {
+          // 子代理完成通知：实时链路也要显示，否则只有重新打开会话才看得到结果
+          const text = cleanCustomNotice(textOfContent(event.message.content))
+          if (text.trim()) send({ type: 'notice', level: 'info', text })
         }
         break
       }
