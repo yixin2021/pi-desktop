@@ -50,7 +50,7 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 
 - **Parallel projects**: one agent process per project; background work continues when you switch.
 - **Built-in default workspace**: `~/.pi/desktop-workspace`, not tied to any project — handy for quick
-  questions, drafts and experiments. It sits at the bottom of the sidebar with a note icon, has no
+  questions, drafts and experiments. It sits at the bottom of the sidebar, has no
   “remove from list” action, and never mixes into your project list.
 - **Pick where a new chat lands**: the breadcrumb above the composer selects the default workspace,
   a project, or “follow the current project”; for git repositories you can also pick a branch and

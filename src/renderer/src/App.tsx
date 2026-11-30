@@ -73,7 +73,7 @@ function Welcome(): ReactElement {
             title={scratchWorkspace}
             onClick={() => void switchWorkspace(scratchWorkspace)}
           >
-            <Icon name="sparkle" size={14} />
+            <Icon name="folder" size={14} />
             先用默认工作区（不属于任何项目）
           </button>
         ) : null}

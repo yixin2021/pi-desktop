@@ -363,7 +363,7 @@ export function Sidebar(): ReactElement {
               <Icon name="grip" size={12} />
             </span>
           ) : null}
-          <Icon name={scratch ? 'note' : 'folder'} size={14} />
+          <Icon name="folder" size={14} />
           <span className="workspace-item-name">{scratch ? '默认工作区' : workspaceName(path)}</span>
           {approvals > 0 ? <span className="workspace-badge">{approvals}</span> : null}
           {running ? <span className="workspace-pulse" title="正在运行" /> : null}

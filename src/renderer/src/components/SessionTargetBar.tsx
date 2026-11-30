@@ -104,7 +104,7 @@ export function SessionTargetBar(): ReactElement | null {
             title={isScratch ? '默认工作区（不属于任何项目）' : project}
             onClick={() => setOpen(open === 'project' ? null : 'project')}
           >
-            <Icon name={isScratch ? 'sparkle' : 'folder'} size={13} />
+            <Icon name="folder" size={13} />
             <span className="target-item-text">
               {isScratch ? '默认工作区' : workspaceName(project)}
             </span>
@@ -136,7 +136,7 @@ export function SessionTargetBar(): ReactElement | null {
                   setDefaultWorkspace(SCRATCH_WORKSPACE)
                 }}
               >
-                <Icon name="sparkle" size={12} />
+                <Icon name="folder" size={12} />
                 <span className="target-option-text">默认工作区</span>
                 {scratchDefault ? <Icon name="check" size={12} /> : null}
               </button>
