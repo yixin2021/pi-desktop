@@ -21,10 +21,8 @@ const THINKING_LABELS: Record<string, string> = {
   medium: '中',
   high: '高',
   xhigh: '极高',
-  max: '最大'
+  max: '最高'
 }
-
-const THINKING_LEVELS: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max']
 
 function fullModelName(model: ModelInfo | null): string {
   if (!model) return '选择模型'

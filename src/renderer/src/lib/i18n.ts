@@ -373,8 +373,11 @@ let enabled = false
 const originals = new WeakMap<Text, string>()
 const attrOriginals = new WeakMap<Element, Map<string, string>>()
 const touched = new Set<Text>()
+/** 记录我们改写过的属性所在元素，切回中文时需要还原 */
+const touchedAttrElements = new Set<Element>()
 /** 记录我们写入的翻译结果，用于区分 React 的更新，避免把动态文案改回旧值 */
 const written = new WeakMap<Text, string>()
+const writtenAttrs = new WeakMap<Element, Map<string, string>>()
 
 function translateTextNode(node: Text): void {
   const parent = node.parentElement
@@ -400,12 +403,23 @@ function translateAttributes(element: Element): void {
     map = new Map()
     attrOriginals.set(element, map)
   }
+  let writtenMap = writtenAttrs.get(element)
+  if (!writtenMap) {
+    writtenMap = new Map()
+    writtenAttrs.set(element, writtenMap)
+  }
   for (const attr of ATTRS) {
     const value = element.getAttribute(attr)
     if (!value) continue
+    // React 写入新值（与我们写入的翻译不同）时同步原文，避免被旧翻译覆盖
+    if (writtenMap.has(attr) && writtenMap.get(attr) !== value) map.set(attr, value)
     if (!map.has(attr)) map.set(attr, value)
     const next = translate(map.get(attr) ?? value)
-    if (next !== value) element.setAttribute(attr, next)
+    if (next !== value) {
+      element.setAttribute(attr, next)
+      writtenMap.set(attr, next)
+      touchedAttrElements.add(element)
+    }
   }
 }
 
@@ -460,4 +474,12 @@ export function stopI18n(): void {
     if (source !== undefined) node.nodeValue = source
   }
   touched.clear()
+  for (const element of touchedAttrElements) {
+    const map = attrOriginals.get(element)
+    if (!map) continue
+    for (const [attr, source] of map) {
+      if (element.getAttribute(attr) !== source) element.setAttribute(attr, source)
+    }
+  }
+  touchedAttrElements.clear()
 }

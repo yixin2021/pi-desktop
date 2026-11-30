@@ -37,7 +37,7 @@ export function FilePanel(): ReactElement | null {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<TreeMenu | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
-  const [selection, setSelection] = useState<{ x: number; y: number; text: string } | null>(null)
+  const [selection, setSelection] = useState<{ x: number; y: number; bottom: number; text: string } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   /** 记住最后打开的文件：切到「文件」树后跳转按钮仍然可用 */
   const [lastFile, setLastFile] = useState<string | null>(null)
@@ -81,6 +81,8 @@ export function FilePanel(): ReactElement | null {
   // 当前标签对应的绝对路径：优先激活文件，其次最后打开的文件（树视图下）
   const targetFile = activeFile ?? lastFile
   const activeAbsolute = targetFile ? absolutePath(previews[targetFile]?.path ?? targetFile) : ''
+  // 选区靠近面板顶部时把浮层放到下方，避免压住标签栏
+  const selectionBelow = !!selection && selection.y < 120
 
   const toggleDir = (path: string): void => {
     setExpanded((prev) => {
@@ -110,7 +112,7 @@ export function FilePanel(): ReactElement | null {
       setSelection(null)
       return
     }
-    setSelection({ x: rect.left + rect.width / 2, y: rect.top, text })
+    setSelection({ x: rect.left + rect.width / 2, y: rect.top, bottom: rect.bottom, text })
   }
 
   const renderEntries = (path: string, depth: number): ReactElement[] => {
@@ -293,10 +295,10 @@ export function FilePanel(): ReactElement | null {
       )}
       {selection ? (
         <div
-          className="selection-quote panel-quote"
+          className={`selection-quote panel-quote ${selectionBelow ? 'is-below' : ''}`}
           style={{
             left: Math.max(8, Math.min(selection.x, window.innerWidth - 150)),
-            top: Math.max(8, selection.y - 34)
+            top: selectionBelow ? selection.bottom + 6 : selection.y - 6
           }}
         >
           <button

@@ -69,7 +69,7 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - **Real vendor logos** in the model list and picker (OpenAI / Claude / DeepSeek / Gemini / Kimi / Qwen / GLM / Grok,
   etc.), matched by model id — gateway providers still show the real vendor.
 - Enable/hide models, set the default, add providers/models, edit existing models.
-- Reasoning slider; centered status bar with cumulative tokens, cache hit rate and context usage.
+- Reasoning effort as a list (off / low / medium / high / max); centered status bar with cumulative tokens, cache hit rate and context usage.
 - Click tokens/cache for a usage breakdown, click context for the system/tools/messages split.
 
 ### Modes & tools

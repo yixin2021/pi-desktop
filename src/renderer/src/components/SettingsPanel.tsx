@@ -30,7 +30,7 @@ const SUBAGENT_THINKING_OPTIONS = [
   { value: 'medium', label: '中' },
   { value: 'high', label: '高' },
   { value: 'xhigh', label: '极高' },
-  { value: 'max', label: '最大' }
+  { value: 'max', label: '最高' }
 ]
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
