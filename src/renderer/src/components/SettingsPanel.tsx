@@ -14,10 +14,20 @@ import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { ToolChecklist } from './ToolChecklist'
 
-type Tab = 'general' | 'models' | 'skills' | 'subagents' | 'plugins' | 'mcp' | 'archive' | 'about'
+type Tab =
+  | 'general'
+  | 'modes'
+  | 'models'
+  | 'skills'
+  | 'subagents'
+  | 'plugins'
+  | 'mcp'
+  | 'archive'
+  | 'about'
 
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'general', label: '常规', icon: 'gear' },
+  { id: 'modes', label: '模式', icon: 'sliders' },
   { id: 'models', label: '模型', icon: 'cpu' },
   { id: 'skills', label: '技能', icon: 'book' },
   { id: 'subagents', label: '子代理', icon: 'users' },
@@ -212,9 +222,6 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   const setTheme = useAppStore((state) => state.setTheme)
   const locale = useAppStore((state) => state.locale)
   const setLocale = useAppStore((state) => state.setLocale)
-  const modes = useAppStore((state) => state.modes)
-  const saveMode = useAppStore((state) => state.saveMode)
-  const deleteMode = useAppStore((state) => state.deleteMode)
   const fileOpener = useAppStore((state) => state.fileOpener)
   const setFileOpener = useAppStore((state) => state.setFileOpener)
   const uiFontFamily = useAppStore((state) => state.uiFontFamily)
@@ -227,8 +234,6 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   const [openers, setOpeners] = useState<Array<{ id: string; label: string; icon?: string }>>([])
   const [openerOpen, setOpenerOpen] = useState(false)
   const openerRef = useRef<HTMLDivElement | null>(null)
-  const [editing, setEditing] = useState<ChatMode | null>(null)
-  const [form, setForm] = useState({ name: '', description: '', tools: [] as string[] })
 
   // 编辑器列表由主进程按本机安装情况给出，只列真的能用的
   useEffect(() => {
@@ -251,30 +256,9 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
     return () => document.removeEventListener('mousedown', onDown)
   }, [openerOpen])
 
-  const beginNew = (): void => {
-    setEditing({ id: `mode-${Date.now()}`, name: '', tools: [] })
-    setForm({ name: '', description: '', tools: [] })
-  }
-
-  const beginEdit = (mode: ChatMode): void => {
-    setEditing(mode)
-    setForm({ name: mode.name, description: mode.description ?? '', tools: [...mode.tools] })
-  }
-
-  const save = (): void => {
-    if (!editing || !form.name.trim()) return
-    saveMode({
-      ...editing,
-      name: form.name.trim(),
-      description: form.description.trim() || undefined,
-      tools: form.tools
-    })
-    setEditing(null)
-  }
-
   return (
     <>
-      <SectionHead title="常规" hint="外观与对话模式" />
+      <SectionHead title="常规" hint="外观与界面" />
       <div className="settings-subhead">外观</div>
       <div className="settings-list">
         <div className="settings-row">
@@ -404,12 +388,49 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
         </div>
       </div>
 
-      <div className="settings-subhead market-head">
-        <span>对话模式</span>
-        <button className="settings-ghost" type="button" onClick={beginNew}>
-          新建模式
-        </button>
-      </div>
+    </>
+  )
+}
+
+function ModesTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const modes = useAppStore((state) => state.modes)
+  const saveMode = useAppStore((state) => state.saveMode)
+  const deleteMode = useAppStore((state) => state.deleteMode)
+  const [editing, setEditing] = useState<ChatMode | null>(null)
+  const [form, setForm] = useState({ name: '', description: '', tools: [] as string[] })
+
+  const beginNew = (): void => {
+    setEditing({ id: `mode-${Date.now()}`, name: '', tools: [] })
+    setForm({ name: '', description: '', tools: [] })
+  }
+
+  const beginEdit = (mode: ChatMode): void => {
+    setEditing(mode)
+    setForm({ name: mode.name, description: mode.description ?? '', tools: [...mode.tools] })
+  }
+
+  const save = (): void => {
+    if (!editing || !form.name.trim()) return
+    saveMode({
+      ...editing,
+      name: form.name.trim(),
+      description: form.description.trim() || undefined,
+      tools: form.tools
+    })
+    setEditing(null)
+  }
+
+  return (
+    <>
+      <SectionHead
+        title="模式"
+        hint="新建会话时可选的工作方式；内置模式不可修改"
+        action={
+          <button className="settings-ghost" type="button" onClick={beginNew}>
+            新建模式
+          </button>
+        }
+      />
 
       {editing ? (
         <div className="settings-add-panel">
@@ -2229,6 +2250,7 @@ export function SettingsPanel(): ReactElement | null {
             {settings ? (
               <>
                 {tab === 'general' ? <GeneralTab snapshot={settings} /> : null}
+                {tab === 'modes' ? <ModesTab snapshot={settings} /> : null}
                 {tab === 'models' ? <ModelsTab snapshot={settings} /> : null}
                 {tab === 'skills' ? <SkillsTab snapshot={settings} /> : null}
                 {tab === 'subagents' ? <SubagentsTab snapshot={settings} /> : null}

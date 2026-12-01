@@ -25,6 +25,10 @@
   --bg-base: #ffffff;
   --bg-layer-1: #ffffff;
   --bg-overlay: #e9ecf2;
+  /* 旧样式里的短名，指向语义变量；缺失会退回透明，必须保留 */
+  --bg-1: var(--bg-base);
+  --bg-2: var(--code-bg);
+  --bg-elevated: var(--bg-layer-1);
   --sidebar-fill: #f9fafb;
   --input-major: #ffffff;
   --bubble: #edf3fe;
@@ -89,6 +93,9 @@
   --bg-base: #151517;
   --bg-layer-1: #232324;
   --bg-overlay: #2c2c2e;
+  --bg-1: var(--bg-base);
+  --bg-2: var(--code-bg);
+  --bg-elevated: var(--bg-layer-1);
   --sidebar-fill: #1b1b1c;
   --input-major: #2c2c2e;
   --bubble: #2c2c2e;

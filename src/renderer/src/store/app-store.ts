@@ -14,6 +14,7 @@ import type {
   FilePreview,
   ModelInfo,
   NotifyInput,
+  PermissionMode,
   RefFileData,
   SessionMeta,
   SettingsSnapshot,
@@ -70,6 +71,8 @@ export interface WsSlice {
   models: ModelInfo[]
   currentModel: ModelInfo | null
   thinking: ThinkingLevel
+  /** 工具权限档位：请求审批 / 帮我审批 / 完全权限 */
+  permission: PermissionMode
   streaming: boolean
   liveText: string
   liveThinking: string
@@ -137,6 +140,7 @@ const EMPTY_SLICE: WsSlice = {
   models: [],
   currentModel: null,
   thinking: 'high',
+  permission: 'ask',
   streaming: false,
   liveText: '',
   liveThinking: '',
@@ -275,6 +279,7 @@ interface AppState {
   decide: (requestId: string, decision: 'once' | 'always' | 'deny', workspace?: string) => void
   setModel: (model: ModelInfo) => void
   setThinking: (level: ThinkingLevel) => void
+  setPermission: (mode: PermissionMode) => void
   renameSession: (name: string) => void
   renameSessionFile: (file: string, name: string) => void
   branchSessionFromFile: (file: string) => void
@@ -844,6 +849,7 @@ export const useAppStore = create<AppState>((set, get) => {
               : event.messages,
             currentModel: event.model ?? slice.currentModel,
             thinking: event.thinking,
+            permission: event.permission ?? slice.permission,
             context: event.context ?? null,
             // 恢复历史会话时用宿主算好的累计用量，否则状态栏要等到下一轮才有数
             sessionTokens: event.usage?.totalTokens ?? 0,
@@ -1337,6 +1343,7 @@ export const useAppStore = create<AppState>((set, get) => {
           const patch: Partial<WsSlice> = {}
           if (event.model) patch.currentModel = event.model
           if (event.thinking) patch.thinking = event.thinking
+          if (event.permission) patch.permission = event.permission
           if (event.usage) {
             patch.usage = event.usage
             updateSlice(workspace, (s) => ({
@@ -2151,6 +2158,13 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!workspace) return
       patchSlice(workspace, { thinking: level })
       window.pi.send(workspace, { type: 'set-thinking', level })
+    },
+
+    setPermission(mode) {
+      const workspace = get().active
+      if (!workspace) return
+      patchSlice(workspace, { permission: mode })
+      window.pi.send(workspace, { type: 'set-permission', mode })
     },
 
     renameSession(name) {

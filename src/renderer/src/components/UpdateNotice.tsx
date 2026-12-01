@@ -5,8 +5,8 @@ import { Icon } from './Icon'
 /**
  * 启动后自动检查更新的左下角提醒。
  *
- * 只在有结论时出现：发现新版本 / 下载中 / 下载完成 / 已经是最新；
- * 检查中和出错都不打扰，避免每次启动弹一次失败提示。
+ * 只在新版本相关时出现：发现新版本 / 下载中 / 下载完成；
+ * 已经是最新、检查中和出错都不打扰，避免每次启动都弹一次。
  */
 export function UpdateNotice(): ReactElement | null {
   const [state, setState] = useState<UpdateState | null>(null)
@@ -31,16 +31,11 @@ export function UpdateNotice(): ReactElement | null {
     }
   }, [])
 
-  // 「已经是最新版本」只停留几秒，不长期占位
-  useEffect(() => {
-    if (state?.status !== 'latest') return
-    const timer = window.setTimeout(() => setHidden('latest'), 6000)
-    return () => window.clearTimeout(timer)
-  }, [state?.status, state?.version])
-
   const status = state?.status
   if (!state || !status) return null
-  if (status === 'idle' || status === 'checking' || status === 'error') return null
+  if (status === 'idle' || status === 'checking' || status === 'error' || status === 'latest') {
+    return null
+  }
   if (hidden === status) return null
 
   const percent = state.percent ?? 0
@@ -62,9 +57,7 @@ export function UpdateNotice(): ReactElement | null {
             ? '发现新版本'
             : status === 'downloading'
               ? '正在下载更新'
-              : status === 'downloaded'
-                ? '更新已就绪'
-                : '已经是最新版本'}
+              : '更新已就绪'}
         </span>
         {status === 'available' && state.version ? (
           <span className="update-notice-badge">v{state.version}</span>
@@ -98,13 +91,6 @@ export function UpdateNotice(): ReactElement | null {
           {state.manual ? '安装包已打开，拖到「应用程序」完成更新' : '重启应用后安装'}
         </div>
       ) : null}
-      {status === 'latest' ? (
-        <div className="update-notice-body">
-          <span>当前版本</span>
-          <span className="mono"> v{state.currentVersion}</span>
-        </div>
-      ) : null}
-
       {status === 'available' || status === 'downloaded' ? (
         <div className="update-notice-actions">
           <button

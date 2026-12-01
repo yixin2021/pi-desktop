@@ -3352,6 +3352,86 @@ button {
   flex: 1;
 }
 
+/* 权限档位 chip：完全权限用警示色，避免误以为仍是审批模式 */
+.permission-chip.is-full {
+  color: var(--danger);
+}
+.permission-chip.is-auto {
+  color: var(--warn-text);
+}
+
+.permission-popover {
+  width: 236px;
+  padding: 4px;
+}
+.permission-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: calc(12.5px * var(--ui-scale));
+  text-align: left;
+  cursor: pointer;
+}
+.permission-item:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.permission-item.is-active {
+  color: var(--label-1);
+}
+.permission-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.permission-item-name {
+  font-weight: 500;
+}
+.permission-item.is-active .permission-item-name {
+  font-weight: 600;
+}
+.permission-item-hint {
+  color: var(--label-3);
+  font-size: calc(11px * var(--ui-scale));
+  line-height: 15px;
+}
+.permission-item svg {
+  margin-top: 2px;
+  flex: none;
+}
+
+/* 完全权限风险确认 */
+.permission-confirm {
+  width: 420px;
+}
+.permission-confirm .confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger);
+}
+.permission-risk p {
+  margin: 0 0 8px;
+}
+.permission-risk ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+.permission-risk li {
+  margin-bottom: 3px;
+}
+.permission-risk-warn {
+  color: var(--danger);
+}
+
 .settings-source-row {
   display: flex;
   align-items: center;
@@ -5900,7 +5980,8 @@ button {
   padding: 12px 12px 12px 14px;
   border: 0.5px solid var(--border-2);
   border-radius: var(--radius-lg);
-  background: var(--bg-elevated, var(--bg-1));
+  /* 用实色，别用未定义的 --bg-1：变量缺失会退回透明，看起来像半透明弹窗 */
+  background: var(--bg-layer-1);
   box-shadow: var(--shadow-pop);
   animation: update-notice-in 0.16s var(--ease, ease);
 }

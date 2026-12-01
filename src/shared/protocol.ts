@@ -6,6 +6,14 @@
 
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
+/**
+ * 工具权限档位：
+ * - `ask`：沿用默认策略，bash / edit / write 等敏感工具逐个请求审批
+ * - `auto`：敏感工具自动放行，但破坏性命令和越界写入仍然拦截
+ * - `full`：不请求审批，也不做路径与命令拦截（仅保留进程内的硬保护）
+ */
+export type PermissionMode = 'ask' | 'auto' | 'full'
+
 export interface ModelInfo {
   provider: string
   id: string
@@ -436,6 +444,7 @@ export type HostCommand =
   | { type: 'abort' }
   | { type: 'set-model'; provider: string; modelId: string }
   | { type: 'set-thinking'; level: ThinkingLevel }
+  | { type: 'set-permission'; mode: PermissionMode }
   | { type: 'approval'; requestId: string; decision: 'once' | 'always' | 'deny' }
   | { type: 'set-session-name'; name: string }
   | { type: 'settings-snapshot' }
@@ -527,6 +536,8 @@ export type HostEvent =
       /** 这个会话实际使用的工具模式；自定义选择时 modeId 为空 */
       modeId?: string
       modeName?: string
+      /** 这个会话实际使用的工具权限档位 */
+      permission?: PermissionMode
     }
   | { type: 'session-meta'; session: SessionMeta }
   | { type: 'sessions'; sessions: SessionMeta[] }
@@ -561,7 +572,14 @@ export type HostEvent =
   | ({ type: 'file-preview' } & FilePreview)
   | { type: 'tree-entries'; path: string; entries: DirEntry[] }
   | { type: 'context-details'; details: ContextDetails }
-  | { type: 'status'; model?: ModelInfo; thinking?: ThinkingLevel; usage?: UsageInfo; context?: ContextInfo }
+  | {
+      type: 'status'
+      model?: ModelInfo
+      thinking?: ThinkingLevel
+      permission?: PermissionMode
+      usage?: UsageInfo
+      context?: ContextInfo
+    }
   | { type: 'error'; message: string }
 
 /** 带工作区标识的 IPC 信封：主进程按 workspace 路由到各自的 agent host */

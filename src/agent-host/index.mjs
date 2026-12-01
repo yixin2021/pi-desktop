@@ -167,6 +167,8 @@ async function diffForToolEnd(event) {
 /** 返回拦截原因；null 表示放行到审批环节 */
 function guardToolCall(toolName, args) {
   const name = String(toolName ?? '')
+  // 完全权限：跳过命令与写入路径拦截，交给用户自己承担风险
+  if (permissionMode === 'full') return null
   if (name === 'bash') {
     const command = typeof args?.command === 'string' ? args.command : ''
     for (const [pattern, label] of BLOCKED_COMMAND_PATTERNS) {
@@ -207,6 +209,8 @@ let promptActive = false
 let cwd = null
 let models = []
 let thinking = 'high'
+/** 工具权限档位：ask 逐个审批 / auto 自动放行 / full 完全权限 */
+let permissionMode = 'ask'
 let selectedModel = null
 let preferredDefaultModel = null
 let mode = MOCK ? 'mock' : 'pi'
@@ -688,6 +692,10 @@ function buildTranscript(agentSession) {
 // ---------------------------------------------------------------- 审批
 
 function needsApproval(toolName) {
+  // 完全权限：不再逐个请求审批
+  if (permissionMode === 'full') return false
+  // 帮我审批：敏感工具直接放行，硬拦截与路径检查仍在 guardToolCall 里
+  if (permissionMode === 'auto') return false
   if (alwaysAllow.has(toolName)) return false
   return !AUTO_ALLOW.has(toolName)
 }
@@ -2125,6 +2133,11 @@ function normalizeToolSpec(spec) {
   }
 }
 
+/** 只接受已知的三档权限，非法值一律视为「没有存过」 */
+function normalizePermissionMode(value) {
+  return value === 'ask' || value === 'auto' || value === 'full' ? value : null
+}
+
 function registeredToolNames(agentSession) {
   return (agentSession?.getAllTools?.() ?? []).map((tool) => tool.name)
 }
@@ -2156,6 +2169,13 @@ function persistActiveToolSpec() {
   const file = session?.sessionFile
   if (!file || !activeToolSpec) return
   writeSessionMetaRecord(file, { toolSpec: activeToolSpec })
+}
+
+/** 权限档位按会话保存，重新打开历史会话时还原 */
+function persistPermissionMode() {
+  const file = session?.sessionFile
+  if (!file) return
+  writeSessionMetaRecord(file, { permission: permissionMode })
 }
 
 let autoToolDefs = null
@@ -2625,6 +2645,7 @@ function attachSession(agentSession) {
         runTurnFiles = new Map()
         pendingDiffTasks.clear()
         persistActiveToolSpec()
+        persistPermissionMode()
         send({ type: 'run-start' })
         break
       case 'message_update': {
@@ -2847,6 +2868,8 @@ async function startPiSession({
   // 会话自己存过的模式优先（重新打开历史会话），否则用调用方给的模式（新建会话）
   const metaFile = file ?? providedManager?.sessionFile ?? null
   const storedSpec = metaFile ? normalizeToolSpec(readSessionMetaRecord(metaFile)?.toolSpec) : null
+  // 会话里存过的权限档位优先，新会话沿用当前选择
+  const storedPermission = metaFile ? normalizePermissionMode(readSessionMetaRecord(metaFile)?.permission) : null
   const requestedSpec = normalizeToolSpec(
     toolSpec ?? (Array.isArray(tools) || all ? { tools, all } : null)
   )
@@ -2860,11 +2883,15 @@ async function startPiSession({
   session = created
   selectedModel = toModelInfo(created.model) ?? selectedModel
   thinking = created.thinkingLevel ?? thinking
+  // 历史会话以自己存过的档位为准；新会话一律回到请求审批，
+  // 避免上一个会话的完全权限被静默带进新会话
+  permissionMode = storedPermission ?? 'ask'
 
   attachSession(created)
 
   const meta = sessionMeta()
   persistActiveToolSpec()
+  persistPermissionMode()
   send({ type: 'tools', active: created.getActiveToolNames(), ...toolModePayload(activeToolSpec) })
   if (silent) return
   const transcript = buildTranscript(created)
@@ -2875,6 +2902,7 @@ async function startPiSession({
     trace: transcript.trace,
     model: toModelInfo(created.model),
     thinking,
+    permission: permissionMode,
     context: contextInfo(),
     usage: sessionUsage(created),
     ...toolModePayload(activeToolSpec)
@@ -2979,6 +3007,14 @@ async function handlePi(command) {
       session.setThinkingLevel(command.level)
       thinking = command.level
       send({ type: 'status', thinking })
+      break
+    }
+    case 'set-permission': {
+      const next = normalizePermissionMode(command.mode)
+      if (!next) throw new Error(`未知的权限档位 ${String(command.mode)}`)
+      permissionMode = next
+      persistPermissionMode()
+      send({ type: 'status', permission: permissionMode })
       break
     }
     case 'approval': {
@@ -3233,6 +3269,7 @@ function startMockSession() {
     messages: [],
     model: selectedModel,
     thinking,
+    permission: permissionMode,
     context: { tokens: 0, contextWindow: 128000, percent: 0 }
   })
 }
@@ -3324,6 +3361,14 @@ async function handleMock(command) {
     case 'abort':
       mockAborted = true
       break
+    case 'set-permission': {
+      const next = normalizePermissionMode(command.mode)
+      if (next) {
+        permissionMode = next
+        send({ type: 'status', permission: permissionMode })
+      }
+      break
+    }
     case 'shutdown':
       process.exit(0)
       break

@@ -68,6 +68,7 @@ const DICT: Record<string, string> = {
   跟随当前项目: 'Follow the current project',
   输出: 'Output',
   '选择一个工作区开始。pi 会在这个目录里读写文件、执行命令，并在动手前征求你的同意。': 'Pick a workspace to begin. Pi reads and writes in that folder, runs commands, and asks before acting.',
+  选择工作区: 'Choose workspace',
   选择分支: 'Choose a branch',
   '项目 .pi/mcp.json': 'Project .pi/mcp.json',
   '新模型写入 models.json，立即出现在模型选择器；已有会话需新建后使用。': 'The new model is written to models.json and appears in the picker right away; existing sessions pick it up when you start a new chat.',
@@ -139,6 +140,29 @@ const DICT: Record<string, string> = {
   最大: 'Max',
   最高: 'Max',
   思考强度: 'Reasoning effort',
+  权限: 'Permissions',
+  请求审批: 'Ask each time',
+  帮我审批: 'Auto-approve',
+  完全权限: 'Full access',
+  '权限：请求审批': 'Permissions: ask each time',
+  '权限：帮我审批': 'Permissions: auto-approve',
+  '权限：完全权限': 'Permissions: full access',
+  每次敏感操作前都先问你: 'Ask me before every sensitive action',
+  '自动放行，破坏性命令仍会拦截': 'Auto-approve; destructive commands are still blocked',
+  '不再询问，也不再拦截': 'No more asking, no more blocking',
+  '开启完全权限？': 'Enable full access?',
+  '开启完全权限': 'Enable full access',
+  '确认开启': 'Turn on',
+  '开启后，pi 执行任何操作都不再询问你，也不再拦截命令和文件路径。':
+    'pi will act without asking and will no longer block commands or file paths.',
+  '读取、修改或删除本机任意位置的文件':
+    'read, change, or delete files anywhere on this machine',
+  '执行终端命令、安装软件、更改系统设置':
+    'run terminal commands, install software, and change system settings',
+  '联网访问网站，并通过已连接的应用和插件发送数据':
+    'go online and send data through connected apps and plugins',
+  '一旦开启，误删文件、敏感信息外泄或被提示注入利用的风险都由你承担。请确认你信任当前任务和所用插件。':
+    'From then on, accidental deletions, leaked data, and prompt-injection abuse are your risk. Only continue if you trust this task and the plugins involved.',
   缓存命中: 'Cache hit',
   上下文: 'Context',
   消耗: 'Usage',
@@ -163,7 +187,11 @@ const DICT: Record<string, string> = {
   中文: 'Chinese',
   英文: 'English',
   对话模式: 'Chat modes',
+  模式: 'Modes',
   新建模式: 'New mode',
+  外观与界面: 'Appearance and interface',
+  '新建会话时可选的工作方式；内置模式不可修改':
+    'How new chats work; built-in modes cannot be edited',
   编辑: 'Edit',
   删除: 'Delete',
   取消: 'Cancel',
@@ -662,12 +690,21 @@ export function startI18n(locale: Locale): () => void {
         // 值没变说明是上面我们自己的写入；变了说明是 React 更新，先同步原文
         if (written.get(node) !== node.nodeValue) originals.set(node, node.nodeValue ?? '')
         translateTextNode(node)
+      } else if (mutation.type === 'attributes') {
+        // React 改了 title/placeholder 时也要跟着重译，否则切档位后还是旧语言
+        translateAttributes(mutation.target as Element)
       } else {
         for (const node of mutation.addedNodes) walk(node)
       }
     }
   })
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: [...ATTRS]
+  })
   return stopI18n
 }
 

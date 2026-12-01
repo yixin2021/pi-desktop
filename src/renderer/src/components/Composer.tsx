@@ -9,7 +9,13 @@ import {
   type KeyboardEvent,
   type ReactElement
 } from 'react'
-import type { ComposerRef, ModelInfo, SkillInfo, ThinkingLevel } from '../../../shared/protocol'
+import type {
+  ComposerRef,
+  ModelInfo,
+  PermissionMode,
+  SkillInfo,
+  ThinkingLevel
+} from '../../../shared/protocol'
 import { useAppStore, type QueuedPrompt } from '../store/app-store'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
@@ -31,6 +37,20 @@ function fullModelName(model: ModelInfo | null): string {
 }
 
 const THINKING_STEPS: ThinkingLevel[] = ['off', 'low', 'medium', 'high', 'max']
+
+const PERMISSION_LABELS: Record<PermissionMode, string> = {
+  ask: '请求审批',
+  auto: '帮我审批',
+  full: '完全权限'
+}
+
+const PERMISSION_HINTS: Record<PermissionMode, string> = {
+  ask: '每次敏感操作前都先问你',
+  auto: '自动放行，破坏性命令仍会拦截',
+  full: '不再询问，也不再拦截'
+}
+
+const PERMISSION_ORDER: PermissionMode[] = ['ask', 'auto', 'full']
 
 function useOutsideClose(onClose: () => void) {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -247,6 +267,102 @@ function ThinkingMenu(): ReactElement {
         </div>
       ) : null}
     </div>
+  )
+}
+
+function PermissionMenu(): ReactElement {
+  const permission = useAppStore((state) =>
+    state.active ? state.slices[state.active]?.permission ?? 'ask' : 'ask'
+  )
+  const setPermission = useAppStore((state) => state.setPermission)
+  const [open, setOpen] = useState(false)
+  const [pendingFull, setPendingFull] = useState(false)
+  const ref = useOutsideClose(() => setOpen(false))
+
+  const pick = (mode: PermissionMode): void => {
+    setOpen(false)
+    if (mode === 'full' && permission !== 'full') {
+      setPendingFull(true)
+      return
+    }
+    setPermission(mode)
+  }
+
+  return (
+    <>
+      <div className="chip-wrap" ref={ref}>
+        <button
+          className={`chip permission-chip is-${permission} ${open ? 'is-open' : ''}`}
+          type="button"
+          title={`权限：${PERMISSION_LABELS[permission]}`}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name={permission === 'full' ? 'alert' : 'shield'} size={12} />
+          <span>{PERMISSION_LABELS[permission]}</span>
+          <Icon name="chevron-down" size={11} />
+        </button>
+        {open ? (
+          <div className="popover permission-popover">
+            <div className="popover-group">权限</div>
+            {PERMISSION_ORDER.map((mode) => (
+              <button
+                key={mode}
+                className={`permission-item ${mode === permission ? 'is-active' : ''}`}
+                type="button"
+                onClick={() => pick(mode)}
+              >
+                <span className="permission-item-main">
+                  <span className="permission-item-name">{PERMISSION_LABELS[mode]}</span>
+                  <span className="permission-item-hint">{PERMISSION_HINTS[mode]}</span>
+                </span>
+                {mode === permission ? <Icon name="check" size={13} /> : null}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {pendingFull ? (
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPendingFull(false)
+          }}
+        >
+          <div className="modal confirm-modal permission-confirm" role="dialog" aria-label="开启完全权限">
+            <div className="confirm-head">
+              <Icon name="alert" size={15} /> 开启完全权限？
+            </div>
+            <div className="confirm-body permission-risk">
+              <p>开启后，pi 执行任何操作都不再询问你，也不再拦截命令和文件路径。</p>
+              <ul>
+                <li>读取、修改或删除本机任意位置的文件</li>
+                <li>执行终端命令、安装软件、更改系统设置</li>
+                <li>联网访问网站，并通过已连接的应用和插件发送数据</li>
+              </ul>
+              <p className="permission-risk-warn">
+                一旦开启，误删文件、敏感信息外泄或被提示注入利用的风险都由你承担。请确认你信任当前任务和所用插件。
+              </p>
+            </div>
+            <div className="modal-foot">
+              <button className="settings-ghost" type="button" onClick={() => setPendingFull(false)}>
+                取消
+              </button>
+              <button
+                className="settings-button is-danger"
+                type="button"
+                onClick={() => {
+                  setPermission('full')
+                  setPendingFull(false)
+                }}
+              >
+                确认开启
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -712,6 +828,7 @@ export function Composer(): ReactElement {
           <div className="composer-chips">
             <ModelMenu />
             <ThinkingMenu />
+            <PermissionMenu />
           </div>
           <div className="composer-actions">
             <ModeMenu />
