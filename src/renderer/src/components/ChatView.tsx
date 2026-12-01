@@ -4,6 +4,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { Composer } from './Composer'
 import { Icon } from './Icon'
 import { MessageView } from './MessageView'
+import { MessageRail } from './MessageRail'
 import { formatElapsed } from '../lib/duration'
 import { formatTokens } from '../lib/format'
 
@@ -264,6 +265,7 @@ export function ChatView(): ReactElement {
   return (
     <>
       <div className="chat-area">
+        <MessageRail messages={messages} scrollRef={scrollRef} />
         <div className="chat-scroll" ref={scrollRef} onPointerDown={markSessionRead} onClick={markSessionRead}>
           <div className="chat-column">
             {loading ? (

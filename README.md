@@ -31,6 +31,8 @@ used only for focus and send.
 - Added/modified files per turn (+N −M), preview on the right or expand a diff; the file list is persisted with the session.
 - Hover a user message for **Copy / Edit**; editing prefills the composer and stops an in-flight run; resending replaces
   the original message and everything after it.
+- A **message rail** on the left of the chat lists every turn in this session: collapsed to turn numbers, expands on
+  hover into a scrollable list of previews, and clicking one jumps to that message.
 
 ### References in the composer
 

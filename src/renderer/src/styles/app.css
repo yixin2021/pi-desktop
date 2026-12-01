@@ -615,6 +615,183 @@ button {
   user-select: text;
 }
 
+/*
+ * 对话区左侧：本次会话消息导航。
+ * 收起是一枚竖向胶囊，里面每条消息压成一根细横条；悬停展开成消息块列表。
+ */
+.msg-rail {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 30px;
+  max-height: calc(100% - 28px);
+  padding: 8px 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 16px;
+  /* 收起态只是浮在留白里的一列横条：不要外框、不要底、不要阴影 */
+  background: transparent;
+  box-shadow: none;
+  transition: width 0.16s var(--ease, ease);
+}
+.msg-rail.is-open {
+  width: 252px;
+  padding: 6px;
+  border-radius: 14px;
+  /* 展开成浮层时才需要底色，否则文字会压在正文上 */
+  background: var(--bg-layer-1);
+  box-shadow: var(--shadow-pop);
+}
+
+.msg-rail-head {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 6px;
+  color: var(--label-3);
+  font-size: calc(11px * var(--ui-scale));
+}
+.msg-rail.is-open .msg-rail-head {
+  display: flex;
+}
+.msg-rail-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-rail-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.msg-rail-list::-webkit-scrollbar {
+  width: 0;
+}
+
+.msg-rail-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--label-3);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 收起态：每条消息就是一根细横条，当前这条更长、更亮 */
+.msg-rail-bar {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--label-4);
+  transition: width 0.12s var(--ease, ease), background 0.12s var(--ease, ease);
+}
+.msg-rail-item:hover .msg-rail-bar {
+  width: 18px;
+  background: var(--label-2);
+}
+.msg-rail-item.is-active .msg-rail-bar {
+  width: 20px;
+  background: var(--accent);
+}
+
+.msg-rail-index,
+.msg-rail-body {
+  display: none;
+}
+
+/* 展开态：每条消息一块，带序号与两行摘要 */
+.msg-rail.is-open .msg-rail-item {
+  align-items: flex-start;
+  justify-content: flex-start;
+  height: auto;
+  min-height: 30px;
+  padding: 6px 7px;
+  border-radius: 8px;
+}
+.msg-rail.is-open .msg-rail-list {
+  gap: 2px;
+}
+.msg-rail.is-open .msg-rail-item:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.msg-rail.is-open .msg-rail-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.msg-rail.is-open .msg-rail-bar {
+  display: none;
+}
+.msg-rail.is-open .msg-rail-index {
+  display: block;
+  flex: none;
+  width: 16px;
+  margin-top: 1px;
+  color: inherit;
+  font-size: calc(10px * var(--ui-scale));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  opacity: 0.7;
+}
+.msg-rail.is-open .msg-rail-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+.msg-rail.is-open .msg-rail-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  font-size: calc(11.5px * var(--ui-scale));
+  line-height: 1.35;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* 回复预览：比问题淡一档，最多两行，点开前就能判断这轮聊了什么 */
+.msg-rail.is-open .msg-rail-reply {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-4);
+  font-size: calc(10.5px * var(--ui-scale));
+  line-height: 1.35;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.msg-rail.is-open .msg-rail-item.is-active .msg-rail-reply {
+  color: var(--accent);
+  opacity: 0.72;
+}
+
+/* 窗口太窄时对话列已经贴边，再挂导航会压住正文 */
+@media (max-width: 1180px) {
+  .msg-rail {
+    display: none;
+  }
+}
 
 .msg {
   margin: 0 0 16px;
