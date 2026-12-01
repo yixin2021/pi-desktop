@@ -554,11 +554,18 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = settings.workspace
       // 内置草稿目录由主进程创建，路径不落盘，启动时取一次
       const scratch = await window.pi.scratchWorkspace().catch(() => '')
+      // 上次存的宽度可能来自更大的窗口，按当前窗口重新钳制，否则一打开就把对话区挤没
+      const savedWidth = settings.filePanelWidth ?? DEFAULT_FILE_PANEL_WIDTH
+      const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0
+      const maxWidth = Math.max(
+        MIN_FILE_PANEL_WIDTH,
+        window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT
+      )
       set({
         theme: settings.theme,
         locale: settings.locale ?? 'en',
         devExpandTools: settings.devExpandTools ?? false,
-        filePanelWidth: settings.filePanelWidth ?? DEFAULT_FILE_PANEL_WIDTH,
+        filePanelWidth: Math.round(Math.min(Math.max(savedWidth, MIN_FILE_PANEL_WIDTH), maxWidth)),
         fileOpener: settings.fileOpener ?? 'system',
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'standard',
@@ -578,6 +585,11 @@ export const useAppStore = create<AppState>((set, get) => {
 
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
         applyTheme(get().theme)
+      })
+      // 窗口变小后，原来的面板宽度可能把对话区挤没，跟着重新钳制一次
+      window.addEventListener('resize', () => {
+        if (!get().filePanelOpen) return
+        get().setFilePanelWidth(get().filePanelWidth)
       })
       window.pi.onEvent(({ workspace: ws, event }) => get().handleEvent(ws, event))
 
@@ -1558,8 +1570,10 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setFilePanelWidth(width, commit) {
-      // 上限按窗口宽度算：至少给对话区留出 FILE_PANEL_MIN_CHAT
-      const max = Math.max(MIN_FILE_PANEL_WIDTH, window.innerWidth - FILE_PANEL_MIN_CHAT)
+      // 上限按窗口宽度算：扣掉左侧栏，再至少给对话区留出 FILE_PANEL_MIN_CHAT。
+      // 侧栏宽度直接量 DOM：窄窗口下 CSS 会把它从 280 收到 240，硬编码会算错。
+      const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0
+      const max = Math.max(MIN_FILE_PANEL_WIDTH, window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT)
       const next = Math.round(Math.min(Math.max(width, MIN_FILE_PANEL_WIDTH), max))
       set({ filePanelWidth: next })
       // 拖动过程中不写盘，松手才持久化
