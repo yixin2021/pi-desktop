@@ -1464,9 +1464,10 @@ button {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  /* 对话区被压窄时，芯片组先收缩，别把右侧按钮挤出去 */
+  /* 对话区被压窄时，芯片组先收缩，别把右侧按钮挤出去。
+     注意不能加 overflow: hidden：芯片的弹层是 absolute 向上展开的，
+     裁切会把模型/思考强度菜单一起裁掉，点了像没反应。 */
   flex: 1 1 auto;
-  overflow: hidden;
 }
 
 .chip-wrap {
@@ -1474,13 +1475,11 @@ button {
   min-width: 0;
   /* 让芯片跟着容器一起缩，省略号才落在芯片内部而不是被外层裁掉 */
   flex: 0 1 auto;
-  overflow: hidden;
 }
 
 /* 只让第一个芯片（模型名，长度不可控）收缩，思考强度这类短标签保持原样 */
 .composer-chips .chip-wrap:not(:first-child) {
   flex: none;
-  overflow: visible;
 }
 
 .chip {
