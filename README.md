@@ -6,7 +6,7 @@
 tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
 terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
 
-Early-stage project — no packaged release yet.
+Latest release: **[v0.1.1](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.1)** (macOS arm64, unsigned).
 
 ![Pi Desktop](docs/screenshots/en-default.png)
 
@@ -19,6 +19,15 @@ extensions and session history keep using `~/.pi/agent`.
 
 The UI is built around light/dark themes, 0.5px hairlines, compact density, and a single accent color
 used only for focus and send.
+
+## Download
+
+Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.1),
+open it and drag **Pi Desktop** into `Applications`.
+
+The build is unsigned, so macOS will refuse the first launch. Either right-click the app and choose
+**Open**, or allow it under **System Settings › Privacy & Security**. Updates follow the same path:
+the app downloads the new `.dmg` into `~/Downloads` and opens it for you to drag over the old copy.
 
 ## What works today
 
@@ -33,6 +42,13 @@ used only for focus and send.
   the original message and everything after it.
 - A **message rail** on the left of the chat lists every turn in this session: collapsed to turn numbers, expands on
   hover into a scrollable list of previews, and clicking one jumps to that message.
+- A session counts as read once you scroll or click inside it — no need to open every message.
+
+### Message queue
+
+While a turn is running, pressing `Enter` no longer interrupts it: the message goes into a queue shown above the
+composer. Each queued message can be **edited**, **deleted**, or **sent now**; sending now injects it into the current
+turn as steering, and the queue drains automatically when the turn ends.
 
 ### References in the composer
 
@@ -91,16 +107,23 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 
 ### Modes & tools
 
-- Switch modes at the bottom-right of the composer: Standard / Read-only / Chat only / Full, plus custom modes.
+- Modes are listed in the bottom-right of the composer: **Auto** / Standard / Read-only / Chat only / Full,
+  plus custom modes. New sessions start in **Auto**.
+- **Auto mode** mounts only `read`, `bash`, `edit`, `write` plus two meta tools, `find_tools` and `use_tools`.
+  When the model needs another capability it searches by keyword and activates the tools it found, so the
+  first request stays small and the tool list grows on demand.
 - “Manage tools…” selects the tools available to the current conversation (built-in / subagent / MCP / extension).
+  The choice is stored per session and restored when you reopen it.
 
 ### Settings
 
-- **General**: theme, language (English / 中文, English by default), page font and code font (system font picker with search, 14px default), chat mode management.
+- **General**: theme, language (English / 中文, English by default), page font and code font, and chat mode management.
+  Both fonts come from a searchable system font picker with a size setting, 14px by default.
 - **Models**: list, add/edit, default model, vendor icons.
 - **Skills**: create, install from a local folder (folder picker built in) or GitHub (`SKILL.md`), manual-only switch.
 - **Subagents**: enable/disable built-ins and concurrency; seeds `general-purpose`, `explore`, `plan`; the create
-  form supports tool checkboxes, skills/extensions/MCP resources, code mode, model, thinking level, max turns,
+  form offers an **Auto** tool mode (all built-in tools plus `find_tools` / `use_tools`, nothing to tick) or manual
+  tool selection, and configures skills/extensions/MCP resources, code mode, model, thinking level, max turns,
   inherit parent context and background execution.
 - **Plugins**: install/uninstall `npm:` / `git:` packages; curated marketplace; per-plugin install state;
   install/uninstall never writes into the conversation; npm is discovered automatically when launched from Finder.
@@ -108,7 +131,16 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
   `context_servers`, opencode `mcp`, single servers, name maps, URLs, command lines and
   `pi` / `claude` / `codex` / `gemini` / `code --add-mcp` commands. Clickable format examples are built in.
 - **Archive**: restore, delete permanently, batch delete.
-- **About**: app identity, app version and bundled pi SDK version.
+- **About**: app identity, app version, bundled pi SDK version, and a manual **Check for updates** button.
+
+### Updates
+
+- Packaged builds check GitHub Releases automatically about 3 seconds after launch
+  (`PI_DESKTOP_NO_UPDATE_CHECK=1` disables it) and report the result in a bottom-left notice.
+- When the build is signed, the update is downloaded and installed through `electron-updater`.
+  Unsigned builds download the `.dmg` to `~/Downloads` and open it, since Squirrel rejects a mismatched signature.
+- If there is no new version the notice says so and dismisses itself after a few seconds; the same check is
+  available manually in Settings › About.
 
 ## Screenshots
 
@@ -156,7 +188,8 @@ npm run dist       # unsigned macOS arm64 .app and .dmg in release/
 
 ```text
 src/agent-host/index.mjs       standalone Node process: pi SDK, event normalization, approvals, sessions
-src/main/                      window, IPC, one host per workspace, persisted settings
+src/agent-host/auto-tools.mjs  find_tools / use_tools meta tools for auto mode
+src/main/                      window, IPC, one host per workspace, persisted settings, updater
 src/preload/index.ts           contextBridge allowlist
 src/renderer/                  React + zustand, custom UI
 src/shared/protocol.ts         shared types and protocol
@@ -169,7 +202,7 @@ and restores its session. The UI depends only on the app's own `HostEvent` proto
 
 ## Known limitations
 
-- macOS arm64 packaging only; builds are unsigned and there is no auto-update.
+- macOS arm64 packaging only; builds are unsigned, so installation and updates need a manual confirmation.
 - No embedded PTY terminal.
 - Subagent tools come from a subagent extension; the desktop manages profiles, but without the extension the
   model has no agent tools.
