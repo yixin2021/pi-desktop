@@ -5890,6 +5890,86 @@ button {
   margin-top: 12px;
 }
 
+/* 左下角：启动自动检查更新的提醒 */
+.update-notice {
+  position: fixed;
+  left: 14px;
+  bottom: 54px;
+  z-index: 40;
+  width: 300px;
+  padding: 12px 12px 12px 14px;
+  border: 0.5px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated, var(--bg-1));
+  box-shadow: var(--shadow-pop);
+  animation: update-notice-in 0.16s var(--ease, ease);
+}
+@keyframes update-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.update-notice-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.update-notice-title {
+  font-size: calc(12.5px * var(--ui-scale));
+  font-weight: 600;
+  color: var(--label-1);
+}
+.update-notice-badge {
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--accent-soft, var(--active));
+  color: var(--accent);
+  font-size: calc(10.5px * var(--ui-scale));
+  display: inline-flex;
+  align-items: center;
+}
+.update-notice-close {
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-3);
+  cursor: pointer;
+}
+.update-notice-close:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.update-notice-body {
+  margin-top: 6px;
+  font-size: calc(12px * var(--ui-scale));
+  color: var(--label-2);
+}
+.update-notice-bar {
+  margin-top: 8px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-2);
+  overflow: hidden;
+}
+.update-notice-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.update-notice-actions {
+  margin-top: 10px;
+  display: flex;
+}
+
 /* 顶部标签上的计数（产物文件数） */
 .header-tab-count {
   min-width: 16px;

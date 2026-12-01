@@ -660,6 +660,8 @@ export interface UpdateState {
   total?: number
   /** 发布说明 */
   notes?: string
+  /** 未签名构建：改为下载 dmg 手动安装，不走 Squirrel */
+  manual?: boolean
   /** 出错时的说明 */
   error?: string
 }

@@ -10,6 +10,7 @@ import { FilePanel } from './components/FilePanel'
 import { SelectionQuote } from './components/SelectionQuote'
 import { TracePanel } from './components/TracePanel'
 import { ArtifactsPanel } from './components/ArtifactsPanel'
+import { UpdateNotice } from './components/UpdateNotice'
 import { collectArtifacts } from './lib/artifacts'
 
 function Header(): ReactElement {
@@ -171,7 +172,13 @@ export default function App(): ReactElement {
   }, [openNewSession])
 
   if (!initialized) return <div className="boot-splash" />
-  if (!active) return <Welcome />
+  if (!active)
+    return (
+      <>
+        <Welcome />
+        <UpdateNotice />
+      </>
+    )
 
   return (
     <div className="app">
@@ -194,6 +201,7 @@ export default function App(): ReactElement {
       <SelectionQuote />
       <SettingsPanel />
       <ToolsDialog />
+      <UpdateNotice />
     </div>
   )
 }

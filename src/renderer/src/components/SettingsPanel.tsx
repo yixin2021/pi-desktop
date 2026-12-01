@@ -2104,7 +2104,10 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
         {status === 'checking' ? <div className="about-update-text">正在检查…</div> : null}
         {status === 'latest' ? <div className="about-update-text">已经是最新版本</div> : null}
         {status === 'available' ? (
-          <div className="about-update-text">发现新版本 v{update?.version}</div>
+          <div className="about-update-text">
+            <span>发现新版本</span>
+            {update?.version ? <span className="mono"> v{update.version}</span> : null}
+          </div>
         ) : null}
         {status === 'downloading' ? (
           <div className="about-update-text">
@@ -2115,7 +2118,9 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
           </div>
         ) : null}
         {status === 'downloaded' ? (
-          <div className="about-update-text">已下载完成，重启后生效</div>
+          <div className="about-update-text">
+            {update?.manual ? '安装包已打开，拖到「应用程序」完成更新' : '已下载完成，重启后生效'}
+          </div>
         ) : null}
         {status === 'error' ? (
           <div className="about-update-text is-error">{update?.error ?? '检查更新失败'}</div>
@@ -2124,12 +2129,12 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
 
         <div className="about-update-actions">
           {status === 'available' ? (
-            <button className="btn-primary" type="button" disabled={busy} onClick={() => void download()}>
-              下载更新
+            <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void download()}>
+              {update?.manual ? '下载安装包' : '下载更新'}
             </button>
           ) : status === 'downloaded' ? (
-            <button className="btn-primary" type="button" onClick={() => window.pi.installUpdate()}>
-              重启并安装
+            <button className="btn btn-primary" type="button" onClick={() => window.pi.installUpdate()}>
+              {update?.manual ? '打开安装包' : '重启并安装'}
             </button>
           ) : (
             <button

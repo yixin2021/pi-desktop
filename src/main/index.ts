@@ -524,6 +524,13 @@ if (!app.requestSingleInstanceLock()) {
       }
     })
 
+    // 打包版启动后自动检查更新，结果由左下角提醒展示；开发态不检查
+    if (app.isPackaged && process.env.PI_DESKTOP_NO_UPDATE_CHECK !== '1') {
+      setTimeout(() => {
+        void checkForUpdates()
+      }, 3000)
+    }
+
     manager = new WorkspaceManager({
       onEvent: broadcast,
       onLog: log,

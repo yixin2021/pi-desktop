@@ -1,5 +1,8 @@
-import { app } from 'electron'
+import { app, net, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
+import { spawnSync } from 'node:child_process'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import type { UpdateState } from '../shared/protocol'
 
 /**
@@ -8,8 +11,10 @@ import type { UpdateState } from '../shared/protocol'
  * 只在打包后的应用里生效：开发模式下没有 app-update.yml，检查会直接失败，
  * 所以这里显式跳过，避免开发者每次启动都看到一个错误。
  *
- * 更新源是 GitHub Releases（见 package.json 的 build.publish），
- * 应用未签名时 macOS 仍会下载并安装，但系统可能提示「无法验证开发者」。
+ * 更新源是 GitHub Releases（见 package.json 的 build.publish）。
+ * macOS 的 Squirrel 只接受签名一致的安装包，未签名构建会直接报
+ * 「应用未签名，系统拒绝安装这次更新」，所以这里按签名情况分两条路：
+ * 已签名走 electron-updater 自动安装，未签名下载 dmg 打开让用户手动覆盖。
  */
 
 type Emit = (state: UpdateState) => void
@@ -20,6 +25,14 @@ let wired = false
 /** 当前状态缓存，渲染进程晚挂载时能立刻拿到 */
 let current: UpdateState = { status: 'idle', currentVersion: app.getVersion() }
 
+/** 未签名构建：改为下载 dmg 手动安装 */
+let manualMode = false
+/** 已下载好的安装包路径（manualMode 时有效） */
+let installerPath: string | null = null
+/** update-available 里拿到的版本与文件清单 */
+let pendingVersion: string | null = null
+let pendingFiles: Array<{ url: string; size?: number }> = []
+
 function publish(next: UpdateState): void {
   current = next
   emit?.(next)
@@ -27,6 +40,94 @@ function publish(next: UpdateState): void {
 
 export function getUpdateState(): UpdateState {
   return current
+}
+
+/** 判断当前 .app 是否带 Developer ID / Apple Development 签名 */
+function macAppSigned(): boolean {
+  if (process.platform !== 'darwin') return true
+  try {
+    const bundle = app.getPath('exe').replace(/\/Contents\/MacOS\/[^/]+$/, '')
+    const result = spawnSync('codesign', ['-dv', '--verbose=2', bundle], { encoding: 'utf8' })
+    const text = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    return /Authority=(Developer ID Application|Apple Development|Mac Developer)/.test(text)
+  } catch {
+    return false
+  }
+}
+
+/** 从 app-update.yml 读仓库，用来拼 GitHub 的 latest 下载地址 */
+function updateRepo(): { owner: string; repo: string } | null {
+  try {
+    const yml = readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8')
+    const owner = /^owner:\s*(.+)$/m.exec(yml)?.[1]?.trim()
+    const repo = /^repo:\s*(.+)$/m.exec(yml)?.[1]?.trim()
+    return owner && repo ? { owner, repo } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 未签名构建的下载：直接取 GitHub Release 里的 dmg，
+ * 走到「下载」目录后用系统默认方式打开，由用户拖进「应用程序」覆盖安装。
+ */
+async function downloadInstaller(): Promise<void> {
+  const repo = updateRepo()
+  if (!repo) throw new Error('缺少更新源配置（app-update.yml）')
+  const name = pendingFiles.find((file) => file.url.endsWith('.dmg'))?.url
+  if (!name) throw new Error('这个版本没有提供 dmg 安装包')
+  const url = `https://github.com/${repo.owner}/${repo.repo}/releases/latest/download/${encodeURIComponent(name)}`
+  const dir = app.getPath('downloads')
+  mkdirSync(dir, { recursive: true })
+  const target = join(dir, name)
+  const part = `${target}.download`
+  rmSync(part, { force: true })
+
+  const response = await net.fetch(url)
+  if (!response.ok || !response.body) {
+    throw new Error(`下载安装包失败：HTTP ${response.status}`)
+  }
+  const total = Number(response.headers.get('content-length')) || pendingFiles.find((f) => f.url === name)?.size || 0
+  const version = pendingVersion ?? undefined
+  const stream = createWriteStream(part)
+  let transferred = 0
+  const reader = response.body.getReader()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      transferred += value.byteLength
+      stream.write(Buffer.from(value))
+      if (total > 0) {
+        publish({
+          status: 'downloading',
+          currentVersion: app.getVersion(),
+          version,
+          manual: true,
+          percent: Math.min(99, Math.round((transferred / total) * 100)),
+          transferred,
+          total
+        })
+      }
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      stream.end(() => resolve())
+      stream.on('error', reject)
+    })
+  }
+
+  if (existsSync(target)) rmSync(target, { force: true })
+  renameSync(part, target)
+  installerPath = target
+  publish({
+    status: 'downloaded',
+    currentVersion: app.getVersion(),
+    version,
+    manual: true,
+    percent: 100
+  })
+  await shell.openPath(target)
 }
 
 export function initUpdater(onChange: Emit): void {
@@ -40,19 +141,23 @@ export function initUpdater(onChange: Emit): void {
 
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
-  // 未签名构建也允许更新，否则 macOS 上会直接报错
   autoUpdater.forceDevUpdateConfig = false
+  manualMode = !macAppSigned()
 
   autoUpdater.on('checking-for-update', () => {
     publish({ status: 'checking', currentVersion: app.getVersion() })
   })
 
   autoUpdater.on('update-available', (info) => {
+    pendingVersion = info.version
+    pendingFiles = (info.files ?? []).map((file) => ({ url: file.url, size: file.size }))
+    installerPath = null
     publish({
       status: 'available',
       currentVersion: app.getVersion(),
       version: info.version,
-      notes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined
+      notes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined,
+      manual: manualMode
     })
   })
 
@@ -124,14 +229,19 @@ export async function checkForUpdates(): Promise<UpdateState> {
 
 export async function downloadUpdate(): Promise<void> {
   try {
-    await autoUpdater.downloadUpdate()
+    if (manualMode) await downloadInstaller()
+    else await autoUpdater.downloadUpdate()
   } catch (error) {
     publish({ status: 'error', currentVersion: app.getVersion(), error: humanizeError(error) })
   }
 }
 
-/** 退出并安装；调用后进程会重启 */
+/** 签名构建：退出并安装；未签名构建：重新打开已下载的 dmg */
 export function quitAndInstall(): void {
+  if (manualMode) {
+    if (installerPath && existsSync(installerPath)) void shell.openPath(installerPath)
+    return
+  }
   // isSilent=false 会走正常的安装界面，isForceRunAfter=true 装完自动拉起
   setImmediate(() => autoUpdater.quitAndInstall(false, true))
 }
