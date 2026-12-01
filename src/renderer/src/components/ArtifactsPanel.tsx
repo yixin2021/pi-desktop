@@ -1,0 +1,120 @@
+import { useMemo, useState, type ReactElement } from 'react'
+import { useAppStore, useWorkspace } from '../store/app-store'
+import { collectArtifacts } from '../lib/artifacts'
+import { DiffView } from './DiffView'
+import { Icon } from './Icon'
+
+/**
+ * 本会话产物：把整个会话改过的文件固定汇总在一处。
+ * 之前只能靠每轮末尾的「变更文件」往下翻，长会话里找不回自己到底动了哪些文件。
+ */
+export function ArtifactsPanel(): ReactElement {
+  const { messages, sessionLoading } = useWorkspace()
+  const workspace = useAppStore((state) => state.active)
+  const setMainView = useAppStore((state) => state.setMainView)
+  const openFilePanel = useAppStore((state) => state.openFilePanel)
+  const referenceFiles = useAppStore((state) => state.referenceFiles)
+  const [openPath, setOpenPath] = useState<string | null>(null)
+
+  const artifacts = useMemo(() => collectArtifacts(messages), [messages])
+
+  const relative = (path: string): string => {
+    if (workspace && path.startsWith(workspace)) {
+      return path.slice(workspace.length).replace(/^[/\\]/, '')
+    }
+    return path.split(/[/\\]/).slice(-2).join('/')
+  }
+
+  if (sessionLoading) {
+    return (
+      <div className="artifacts-empty">
+        <span className="spinner" />
+        加载中…
+      </div>
+    )
+  }
+
+  if (artifacts.length === 0) {
+    return (
+      <div className="artifacts-empty">
+        <Icon name="box" size={20} />
+        <p>这个会话还没有改动文件</p>
+        <button type="button" className="trace-back" onClick={() => setMainView('chat')}>
+          回到对话
+        </button>
+      </div>
+    )
+  }
+
+  const added = artifacts.reduce((sum, file) => sum + file.additions, 0)
+  const removed = artifacts.reduce((sum, file) => sum + file.deletions, 0)
+
+  return (
+    <div className="artifacts-panel">
+      <div className="artifacts-head">
+        <div className="artifacts-title">
+          本会话产物
+          <span className="artifacts-sub">
+            {`${artifacts.length} 个文件 · +${added} −${removed}`}
+          </span>
+        </div>
+        <button type="button" className="trace-back" onClick={() => setMainView('chat')}>
+          <Icon name="chevron-left" size={12} />
+          回到对话
+        </button>
+      </div>
+      <div className="artifacts-list">
+        {artifacts.map((file) => (
+          <div className="artifact" key={file.path}>
+            <div className="artifact-row">
+              <Icon name="file" size={12} />
+              <button
+                className="artifact-path mono"
+                type="button"
+                title={file.path}
+                onClick={() => openFilePanel(file.path)}
+              >
+                {relative(file.path)}
+              </button>
+              <span className={`tag ${file.status === 'added' ? 'is-accent' : ''}`}>
+                {file.status === 'added' ? '新增' : '修改'}
+              </span>
+              <span className="diff-add">+{file.additions}</span>
+              <span className="diff-del">−{file.deletions}</span>
+              {file.lastTurn > 0 ? (
+                <span className="artifact-turn">{`第 ${file.lastTurn} 轮`}</span>
+              ) : null}
+              <button
+                className="artifact-ref"
+                type="button"
+                title="引用到对话"
+                onClick={() => referenceFiles([relative(file.path)])}
+              >
+                <Icon name="quote" size={11} />
+              </button>
+              <button
+                className="artifact-toggle"
+                type="button"
+                disabled={!file.patch}
+                onClick={() => setOpenPath(openPath === file.path ? null : file.path)}
+              >
+                {openPath === file.path ? '收起' : 'Diff'}
+              </button>
+            </div>
+            {openPath === file.path && file.patch ? (
+              <DiffView
+                diff={{
+                  path: file.path,
+                  patch: file.patch,
+                  additions: file.additions,
+                  deletions: file.deletions
+                }}
+                cwd={workspace}
+              />
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

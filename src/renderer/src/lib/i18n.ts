@@ -424,13 +424,20 @@ const DICT: Record<string, string> = {
   已完成: 'Completed',
   中断: 'Interrupted',
   '加载中…': 'Loading…',
-  这个会话还没有执行记录: 'No execution records in this session yet'
+  这个会话还没有执行记录: 'No execution records in this session yet',
+  // 本会话产物面板
+  产物: 'Artifacts',
+  本会话产物: 'Session artifacts',
+  本会话改过的文件: 'Files changed in this session',
+  这个会话还没有改动文件: 'No files changed in this session yet'
 }
 
 const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
   [/^(\d+)k 上下文$/, m => `${m[1]}k context`],
   // 执行轨迹标题：3 轮 · 14 个事件
   [/^(\d+) 轮 · (\d+) 个事件$/, m => `${m[1]} turns · ${m[2]} events`],
+  // 产物面板标题：5 个文件 · +120 −30
+  [/^(\d+) 个文件 · \+(.+) −(.+)$/, m => `${m[1]} files · +${m[2]} −${m[3]}`],
   [/^第 (\d+) 轮$/, m => `Turn ${m[1]}`],
   [/^(\d+) 个$/, m => `${m[1]}`],
   [/^(\d+) 字$/, m => `${m[1]} chars`],

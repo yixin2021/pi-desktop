@@ -3,6 +3,7 @@ import type { TraceEvent, ToolItem } from '../../../shared/protocol'
 import { useAppStore, useWorkspace } from '../store/app-store'
 import { Icon } from './Icon'
 import { formatDuration } from '../lib/duration'
+import { formatTokens } from '../lib/format'
 
 /** 轨迹里一条事件归到哪一类，决定颜色和图标 */
 const KIND_META: Record<TraceEvent['kind'], { label: string; icon: string; tone: string }> = {
@@ -200,7 +201,7 @@ function EventDetail({
         {event.tokens ? (
           <>
             <span>输出 token</span>
-            <span>{event.tokens}</span>
+            <span>{formatTokens(event.tokens)}</span>
           </>
         ) : null}
       </div>

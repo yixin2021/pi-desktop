@@ -187,8 +187,8 @@ interface AppState {
   dirPath: string
   dirEntries: DirEntry[]
   filePanelOpen: boolean
-  /** 主区域当前显示：对话还是执行轨迹 */
-  mainView: 'chat' | 'trace'
+  /** 主区域当前显示：对话 / 执行轨迹 / 本会话产物 */
+  mainView: 'chat' | 'trace' | 'artifacts'
   openFiles: string[]
   activeFile: string | null
   filePreviews: Record<string, FilePreview>
@@ -305,8 +305,8 @@ interface AppState {
   toggleFilePanel: () => void
   /** 拖拽调整文件面板宽度；commit 为 true 时写入设置 */
   setFilePanelWidth: (width: number, commit?: boolean) => void
-  /** 在对话和执行轨迹之间切换 */
-  setMainView: (view: 'chat' | 'trace') => void
+  /** 在对话、执行轨迹、本会话产物之间切换 */
+  setMainView: (view: 'chat' | 'trace' | 'artifacts') => void
   openFilePanel: (path?: string) => void
   closeFilePanel: () => void
   activateFile: (path: string) => void

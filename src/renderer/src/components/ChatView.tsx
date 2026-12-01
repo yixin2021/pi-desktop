@@ -5,6 +5,7 @@ import { Composer } from './Composer'
 import { Icon } from './Icon'
 import { MessageView } from './MessageView'
 import { formatElapsed } from '../lib/duration'
+import { formatTokens } from '../lib/format'
 
 function EmptyState(): ReactElement {
   const sendPrompt = useAppStore((state) => state.sendPrompt)
@@ -85,12 +86,6 @@ function LiveMessage(): ReactElement {
       </div>
     </div>
   )
-}
-
-function formatTokens(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
-  return String(value)
 }
 
 /** 大窗口下几 k 的用量取整后就是 0%，看着像没生效，小于 1% 时给一位小数 */

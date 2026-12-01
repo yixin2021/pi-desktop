@@ -9,6 +9,8 @@ import { Sidebar } from './components/Sidebar'
 import { FilePanel } from './components/FilePanel'
 import { SelectionQuote } from './components/SelectionQuote'
 import { TracePanel } from './components/TracePanel'
+import { ArtifactsPanel } from './components/ArtifactsPanel'
+import { collectArtifacts } from './lib/artifacts'
 
 function Header(): ReactElement {
   const active = useAppStore((state) => state.active)
@@ -20,6 +22,9 @@ function Header(): ReactElement {
   const setMainView = useAppStore((state) => state.setMainView)
   const traceRunning = useAppStore((state) =>
     state.active ? (state.slices[state.active]?.trace ?? []).some((item) => item.running) : false
+  )
+  const artifactCount = useAppStore((state) =>
+    state.active ? collectArtifacts(state.slices[state.active]?.messages ?? []).length : 0
   )
 
   const firstUser = messages.find((item) => item.kind === 'user')
@@ -52,6 +57,15 @@ function Header(): ReactElement {
         >
           轨迹
           {traceRunning ? <span className="header-tab-dot" /> : null}
+        </button>
+        <button
+          className={`header-tab ${mainView === 'artifacts' ? 'is-active' : ''}`}
+          type="button"
+          title="本会话改过的文件"
+          onClick={() => setMainView('artifacts')}
+        >
+          产物
+          {artifactCount > 0 ? <span className="header-tab-count">{artifactCount}</span> : null}
         </button>
       </div>
       <div className="header-actions">
@@ -166,7 +180,13 @@ export default function App(): ReactElement {
         <Header />
         <div className="main-body">
           <div className="chat-main">
-            {mainView === 'trace' ? <TracePanel /> : <ChatView />}
+            {mainView === 'trace' ? (
+              <TracePanel />
+            ) : mainView === 'artifacts' ? (
+              <ArtifactsPanel />
+            ) : (
+              <ChatView />
+            )}
           </div>
           <FilePanel key={active ?? 'none'} />
         </div>
