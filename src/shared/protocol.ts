@@ -342,8 +342,6 @@ export interface UserItem {
   entryId?: string
   /** 这条消息附带的引用（文件/图片/片段），仅用于回显 */
   refs?: ComposerRef[]
-  /** 运行中插入的引导消息，界面上要标出来区别于普通提问 */
-  steer?: boolean
 }
 
 export interface AssistantItem {
@@ -395,7 +393,8 @@ export type HostCommand =
   | {
       type: 'prompt'
       text: string
-      behavior?: 'steer' | 'followUp'
+      /** 运行中立即发送：作为引导插入当前这一轮，而不是等当前轮结束 */
+      behavior?: 'steer'
       skill?: string
       /** 编辑消息：截断到该用户消息之前再重新发送 */
       editEntryId?: string

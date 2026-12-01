@@ -10,7 +10,7 @@ import {
   type ReactElement
 } from 'react'
 import type { ComposerRef, ModelInfo, SkillInfo, ThinkingLevel } from '../../../shared/protocol'
-import { useAppStore } from '../store/app-store'
+import { useAppStore, type QueuedPrompt } from '../store/app-store'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { SessionTargetBar } from './SessionTargetBar'
@@ -245,6 +245,7 @@ interface Suggestion {
 
 const EMPTY_SKILLS: SkillInfo[] = []
 const EMPTY_REFS: ComposerRef[] = []
+const EMPTY_QUEUE: QueuedPrompt[] = []
 
 /** 引用卡片：显示图标、名称与来源，可单独移除 */
 function RefChip({ refItem, onRemove }: { refItem: ComposerRef; onRemove: () => void }): ReactElement {
@@ -317,6 +318,12 @@ export function Composer(): ReactElement {
   const focusToken = useAppStore((state) => state.composerFocusToken)
   const editing = useAppStore((state) => state.editingMessage)
   const cancelEdit = useAppStore((state) => state.cancelEdit)
+  const queued = useAppStore((state) =>
+    state.active ? state.slices[state.active]?.queuedPrompts ?? EMPTY_QUEUE : EMPTY_QUEUE
+  )
+  const removeQueuedPrompt = useAppStore((state) => state.removeQueuedPrompt)
+  const editQueuedPrompt = useAppStore((state) => state.editQueuedPrompt)
+  const sendQueuedPromptNow = useAppStore((state) => state.sendQueuedPromptNow)
   const ref = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
@@ -578,6 +585,54 @@ export function Composer(): ReactElement {
         </div>
       ) : null}
       <SessionTargetBar />
+      {queued.length > 0 ? (
+        <div className="composer-queue">
+          <div className="queue-head">
+            <Icon name="clock" size={11} />
+            <span>{`待发送 ${queued.length} 条 · ${
+              streaming ? '本轮结束后自动发送' : '空闲中，可直接发送'
+            }`}</span>
+          </div>
+          {queued.map((item, index) => (
+            <div key={item.id} className="queue-item">
+              <span className="queue-index">{index + 1}</span>
+              <span className="queue-text" title={item.text}>
+                {item.text.trim() || '（仅引用）'}
+              </span>
+              {item.refs.length > 0 ? (
+                <span className="queue-refs">
+                  <Icon name="file" size={10} />
+                  {item.refs.length}
+                </span>
+              ) : null}
+              <div className="queue-actions">
+                <button
+                  type="button"
+                  title="编辑这条消息"
+                  onClick={() => editQueuedPrompt(item.id)}
+                >
+                  <Icon name="pencil" size={11} />
+                </button>
+                <button
+                  type="button"
+                  title="删除这条消息"
+                  onClick={() => removeQueuedPrompt(item.id)}
+                >
+                  <Icon name="trash" size={11} />
+                </button>
+                <button
+                  className="queue-send"
+                  type="button"
+                  title={streaming ? '立即发送（插入当前这一轮）' : '立即发送'}
+                  onClick={() => sendQueuedPromptNow(item.id)}
+                >
+                  立即发送
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div
         className={`composer ${dragging ? 'is-dragging' : ''}`}
         onDragOver={(event) => {
@@ -603,13 +658,6 @@ export function Composer(): ReactElement {
             </button>
           </div>
         ) : null}
-        {/* 运行中：说明现在发消息是「引导」，不会另起一轮 */}
-        {streaming && !editing ? (
-          <div className="composer-guide-hint">
-            <Icon name="sparkle" size={11} />
-            <span>pi 正在执行，现在发消息会作为引导插入当前这一轮</span>
-          </div>
-        ) : null}
         {refs.length > 0 ? (
           <div className="composer-refs">
             {refs.map((refItem) => (
@@ -632,7 +680,7 @@ export function Composer(): ReactElement {
             rows={1}
             placeholder={
               streaming
-                ? '运行中也能补充要求，Enter 立即引导，Shift+Enter 换行'
+                ? '给 pi 布置任务，Enter 加入队列，Shift+Enter 换行'
                 : '给 pi 布置一个任务，Enter 发送，Shift+Enter 换行'
             }
             onChange={(event) => {
@@ -652,21 +700,10 @@ export function Composer(): ReactElement {
           <div className="composer-actions">
             <ModeMenu />
             {streaming ? (
-              <>
-                {/* 运行中也能发消息：这是「引导」，会插进当前这一轮而不是排队等下一轮 */}
-                <button
-                  className="send-button is-guide"
-                  type="button"
-                  title="发送引导（插入当前对话）"
-                  disabled={!text.trim() && refs.length === 0}
-                  onClick={submit}
-                >
-                  <Icon name="send" size={15} />
-                </button>
-                <button className="send-button is-stop" type="button" title="停止" onClick={abort}>
-                  <Icon name="stop" size={14} />
-                </button>
-              </>
+              // 运行中只留停止：发消息靠 Enter，Enter 会把内容排进队列
+              <button className="send-button is-stop" type="button" title="停止" onClick={abort}>
+                <Icon name="stop" size={14} />
+              </button>
             ) : (
               <button
                 className="send-button"

@@ -51,8 +51,8 @@ const AUTO_ALLOW = new Set([
   'subagents_enable'
 ])
 
-const send = (event) => {
-  if (process.connected) process.send(event)
+const send = (event, callback) => {
+  if (process.connected) process.send(event, callback)
 }
 
 /** 硬拦截：命中即拒绝，不给审批机会 */
@@ -198,6 +198,8 @@ const now = () => Date.now()
 let sdk = null
 let runtime = null
 let session = null
+const pendingPrompts = []
+let promptActive = false
 let cwd = null
 let models = []
 let thinking = 'high'
@@ -2579,14 +2581,19 @@ function attachSession(agentSession) {
             const userCount = (session?.messages ?? []).filter((message) => message.role === 'user').length
             persistSessionTurnFiles(sessionFile, Math.max(0, userCount - 1), files)
           }
-          send({
-            type: 'run-end',
-            aborted: !!event.aborted,
-            entryId: session?.sessionManager?.getLeafId?.() ?? undefined,
-            ...(files.length > 0 ? { files } : {})
-          })
-          send({ type: 'status', context: contextInfo() })
-          runTurnFiles = new Map()
+          send(
+            {
+              type: 'run-end',
+              aborted: !!event.aborted,
+              entryId: session?.sessionManager?.getLeafId?.() ?? undefined,
+              ...(files.length > 0 ? { files } : {})
+            },
+            () => {
+              send({ type: 'status', context: contextInfo() })
+              runTurnFiles = new Map()
+              finishPrompt()
+            }
+          )
         })()
         break
       case 'compaction_start':
@@ -2772,32 +2779,12 @@ async function handlePi(command) {
     }
     case 'prompt': {
       if (!session) throw new Error('没有活动会话')
-      if (command.editEntryId || command.replaceLast) {
-        await truncateSessionForEdit(command.editEntryId, !!command.replaceLast)
-      }
-      const behavior = command.behavior
-      const baseText = command.skill ? await promptWithSkill(command.skill, command.text) : command.text
-      const text = composePromptWithRefs(baseText, command)
-      const previousUserId = lastUserEntryId()
-      const images = Array.isArray(command.images)
-        ? command.images
-            .filter((image) => image && typeof image.data === 'string' && image.data.length > 0)
-            .map((image) => ({ type: 'image', data: image.data, mimeType: image.mimeType || 'image/png' }))
-        : []
-      const options = {
-        ...(behavior ? { streamingBehavior: behavior } : {}),
-        ...(images.length > 0 ? { images } : {})
-      }
-      const promise = session.prompt(text, options)
-      announceUserEntry(previousUserId)
-      promise.catch((error) => {
-        send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-      })
-      await promise
+      await submitPrompt(command)
       break
     }
     case 'abort':
       denyAllPending('abort')
+      pendingPrompts.length = 0
       await session?.abort?.()
       break
     case 'set-model': {
@@ -2994,6 +2981,56 @@ async function handlePi(command) {
   }
 }
 
+async function submitPrompt(command) {
+  if (!session) throw new Error('没有活动会话')
+  if (command.editEntryId || command.replaceLast) {
+    await truncateSessionForEdit(command.editEntryId, !!command.replaceLast)
+  }
+  const baseText = command.skill ? await promptWithSkill(command.skill, command.text) : command.text
+  const text = composePromptWithRefs(baseText, command)
+  const previousUserId = lastUserEntryId()
+  const images = Array.isArray(command.images)
+    ? command.images
+        .filter((image) => image && typeof image.data === 'string' && image.data.length > 0)
+        .map((image) => ({ type: 'image', data: image.data, mimeType: image.mimeType || 'image/png' }))
+    : []
+  const options = {
+    ...(command.behavior ? { streamingBehavior: command.behavior } : {}),
+    ...(images.length > 0 ? { images } : {})
+  }
+  const promise = session.prompt(text, options)
+  announceUserEntry(previousUserId)
+  promise.catch((error) => {
+    send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+  })
+  await promise
+}
+
+async function dispatchCommand(command) {
+  try {
+    if (mode === 'mock') await handleMock(command)
+    else await handlePi(command)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    log('command failed', command.type, message)
+    if (command.type === 'install-package' || command.type === 'remove-package') {
+      send({ type: 'settings-error', message })
+    } else {
+      send({ type: 'error', message })
+    }
+    if (command.type === 'prompt') send({ type: 'run-end', aborted: true }, finishPrompt)
+  }
+}
+
+function finishPrompt() {
+  promptActive = false
+  const next = pendingPrompts.shift()
+  if (next) {
+    promptActive = true
+    void dispatchCommand(next)
+  }
+}
+
 // ---------------------------------------------------------------- mock 模式
 
 function startMockSession() {
@@ -3150,7 +3187,7 @@ async function mockRun(text) {
     await sleep(20)
   }
   send({ type: 'assistant-end', text: outro, thinking: '' })
-  send({ type: 'run-end', aborted: mockAborted })
+  send({ type: 'run-end', aborted: mockAborted }, finishPrompt)
 }
 
 function chunkText(text, size) {
@@ -3165,20 +3202,20 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 process.on('message', async (command) => {
   if (!command || typeof command.type !== 'string') return
-  try {
-    if (mode === 'mock') await handleMock(command)
-    else await handlePi(command)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    log('command failed', command.type, message)
-    // 插件包操作失败回设置面板，避免在会话里生成错误消息
-    if (command.type === 'install-package' || command.type === 'remove-package') {
-      send({ type: 'settings-error', message })
-    } else {
-      send({ type: 'error', message })
+  if (command.type === 'abort') pendingPrompts.length = 0
+  if (command.type === 'prompt') {
+    if (promptActive) {
+      // 立即发送：走 SDK 的 steer 队列插入当前这一轮，不排在当前轮之后
+      if (command.behavior === 'steer' && session?.isStreaming) {
+        await dispatchCommand(command)
+        return
+      }
+      pendingPrompts.push(command)
+      return
     }
-    if (command.type === 'prompt') send({ type: 'run-end', aborted: true })
+    promptActive = true
   }
+  await dispatchCommand(command)
 })
 
 process.on('uncaughtException', (error) => {

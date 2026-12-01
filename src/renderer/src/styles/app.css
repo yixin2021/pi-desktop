@@ -654,24 +654,6 @@ button {
   word-break: break-word;
 }
 
-/* 引导消息：运行中插入的要求，用左侧强调线区分于普通提问 */
-.user-steer-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
-  font-size: 10.5px;
-  font-weight: 500;
-}
-.msg.user.is-steer .user-bubble {
-  border-left: 2px solid var(--accent);
-  border-top-left-radius: 6px;
-  border-bottom-left-radius: 6px;
-}
-
 .msg.assistant {
   display: flex;
   gap: 12px;
@@ -1427,6 +1409,107 @@ button {
   padding: 8px 8px 8px 14px;
 }
 
+/* 运行中按 Enter 的消息先排在这里：可在发送前编辑、删除，或立即插入当前这一轮 */
+.composer-queue {
+  max-width: 800px;
+  margin: 0 auto 6px;
+  padding: 5px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--bg-layer-1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.queue-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 5px 3px;
+  color: var(--label-4);
+  font-size: 10.5px;
+}
+.queue-head svg {
+  flex: none;
+  color: var(--accent);
+}
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 2px 4px 2px 6px;
+  border-radius: 6px;
+}
+.queue-item:hover {
+  background: var(--hover);
+}
+.queue-index {
+  flex: none;
+  width: 15px;
+  color: var(--label-4);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-1);
+  font-size: 11.5px;
+}
+.queue-refs {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--hover-solid);
+  color: var(--label-3);
+  font-size: 10px;
+}
+.queue-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+.queue-item:hover .queue-actions,
+.queue-actions:focus-within {
+  opacity: 1;
+}
+.queue-actions button {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--label-3);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.queue-actions button:hover {
+  background: var(--hover-solid);
+  color: var(--label-1);
+}
+.queue-actions .queue-send {
+  padding: 0 7px;
+  color: var(--accent);
+}
+.queue-actions .queue-send:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
 /* 输入行：左侧固定加号（添加文件），右侧自适应文本域 */
 .composer-input-row {
   display: flex;
@@ -1498,6 +1581,20 @@ button {
 /* 只让第一个芯片（模型名，长度不可控）收缩，思考强度这类短标签保持原样 */
 .composer-chips .chip-wrap:not(:first-child) {
   flex: none;
+}
+
+/* 宽度限制放在外层：否则外层按完整模型名占位，里层却截到 220px，
+   两个芯片之间会留下一段空档（侧边栏打开、对话区变窄时尤其明显）。 */
+.composer-chips > .chip-wrap:first-child {
+  max-width: 220px;
+}
+.composer-chips > .chip-wrap:first-child > .chip {
+  width: 100%;
+}
+
+/* 思考强度是固定短标签，保持与芯片左侧文字对齐，避免菜单按钮另有留白 */
+.composer-chips .chip-wrap:not(:first-child) > .chip {
+  min-width: fit-content;
 }
 
 .chip {
@@ -1645,20 +1742,6 @@ button {
 .send-button.is-stop {
   background: var(--ink-button);
   color: var(--bg-base);
-}
-/* 运行中的发送按钮是「引导」：用描边区分于停止按钮 */
-.send-button.is-guide {
-  background: transparent;
-  border: 1.5px solid var(--accent);
-  color: var(--accent);
-}
-.send-button.is-guide:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.send-button.is-guide:disabled {
-  border-color: var(--border-2);
-  color: var(--label-4);
-  background: transparent;
 }
 [data-theme='dark'] .send-button {
   color: #0f1115;
@@ -4530,24 +4613,6 @@ button {
 .composer-edit button:hover {
   background: var(--hover);
   color: var(--label-1);
-}
-
-/* 运行中的引导提示：告诉用户现在发消息会插进当前这一轮 */
-.composer-guide-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-  padding: 5px 9px;
-  border: 0.5px solid color-mix(in srgb, var(--accent) 32%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-  color: var(--label-2);
-  font-size: 11px;
-}
-.composer-guide-hint svg {
-  flex: none;
-  color: var(--accent);
 }
 
 /* 本轮变更文件更醒目 */

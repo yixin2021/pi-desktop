@@ -98,6 +98,25 @@ export interface WsSlice {
   trace: TraceEvent[]
   /** 当前轮次序号，轨迹事件按它分组 */
   traceTurn: number
+  /** 运行中按 Enter 的消息先排在这里，当前一轮结束后依次发送 */
+  queuedPrompts: QueuedPrompt[]
+}
+
+/** 排队等待发送的一条消息：文本与引用都保留，发送时再解析技能与附件 */
+export interface QueuedPrompt {
+  id: string
+  text: string
+  refs: ComposerRef[]
+  at: number
+}
+
+/** 发往 host 的 prompt 命令载荷（不含 type） */
+interface PromptPayload {
+  text: string
+  skill?: string
+  images?: Array<{ data: string; mimeType: string }>
+  attachments?: Array<{ path: string; name: string; content: string }>
+  refs?: ComposerRef[]
 }
 
 const EMPTY_SLICE: WsSlice = {
@@ -134,7 +153,8 @@ const EMPTY_SLICE: WsSlice = {
   sessionsError: null,
   pendingNotice: null,
   trace: [],
-  traceTurn: 0
+  traceTurn: 0,
+  queuedPrompts: []
 }
 
 function fileKey(workspace: string | null, path: string): string {
@@ -230,6 +250,12 @@ interface AppState {
   markSessionUnread: (workspace: string, file: string) => void
   clearSessionUnread: (workspace: string, file: string) => void
   sendPrompt: (text: string) => void
+  /** 删除一条排队消息 */
+  removeQueuedPrompt: (id: string) => void
+  /** 把排队消息放回输入框继续编辑（从队列里取出） */
+  editQueuedPrompt: (id: string) => void
+  /** 立即发送排队消息：运行中作为引导插入当前这一轮 */
+  sendQueuedPromptNow: (id: string) => void
   abort: () => void
   decide: (requestId: string, decision: 'once' | 'always' | 'deny', workspace?: string) => void
   setModel: (model: ModelInfo) => void
@@ -492,6 +518,68 @@ export const useAppStore = create<AppState>((set, get) => {
   const ensureSlice = (workspace: string): void => {
     if (get().slices[workspace]) return
     set((state) => ({ slices: { ...state.slices, [workspace]: emptySlice() } }))
+  }
+
+  /** 把输入框里的文本+引用整理成 host 需要的 prompt 命令 */
+  const buildPrompt = (
+    text: string,
+    refs: ComposerRef[]
+  ): { payload: PromptPayload; displayText: string } => {
+    const skillMatch = /^\/skill:([\w.-]+)\s*([\s\S]*)$/.exec(text)
+    const body = skillMatch ? skillMatch[2] : text
+    const images = refs
+      .filter((ref) => ref.kind === 'image' && ref.dataUrl && !ref.error)
+      .map((ref) => ({
+        data: (ref.dataUrl ?? '').replace(/^data:[^;]+;base64,/, ''),
+        mimeType: ref.mimeType ?? 'image/png'
+      }))
+      .filter((image) => image.data.length > 0)
+    const attachments = refs
+      .filter((ref) => ref.kind === 'file' && ref.content !== undefined && !ref.error)
+      .map((ref) => ({ path: ref.path ?? '', name: ref.label, content: ref.content ?? '' }))
+    const payload: PromptPayload = {
+      text: body,
+      ...(skillMatch ? { skill: skillMatch[1] } : {}),
+      ...(images.length > 0 ? { images } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(refs.length > 0 ? { refs } : {})
+    }
+    return { payload, displayText: text || '（引用）' }
+  }
+
+  /** 真正发出去：先在对话里回显用户消息，再交给 host */
+  const dispatchPrompt = (
+    workspace: string,
+    text: string,
+    refs: ComposerRef[],
+    options?: { behavior?: 'steer' }
+  ): void => {
+    const { payload, displayText } = buildPrompt(text, refs)
+    const userItem = {
+      kind: 'user' as const,
+      id: nextId('u'),
+      text: displayText,
+      at: Date.now(),
+      ...(refs.length > 0 ? { refs } : {})
+    }
+    updateSlice(workspace, (s) => ({
+      messages: [...s.messages, userItem],
+      errorText: null,
+      traceTurn: s.traceTurn + 1,
+      trace: pushTrace(s.trace, {
+        id: traceId(),
+        turn: s.traceTurn + 1,
+        kind: 'user',
+        at: userItem.at,
+        label: plainTextForTrace(displayText),
+        itemId: userItem.id
+      })
+    }))
+    window.pi.send(workspace, {
+      type: 'prompt',
+      ...payload,
+      ...(options?.behavior ? { behavior: options.behavior } : {})
+    })
   }
 
   return {
@@ -1077,6 +1165,19 @@ export const useAppStore = create<AppState>((set, get) => {
               ]
             }
           })
+          // 队列里的下一条：当前一轮正常结束后自动发送。
+          // 手动停止（aborted）或编辑消息引发的截断不自动继续，队列留在界面上由用户决定。
+          let continued = false
+          if (!event.aborted) {
+            const next = get().slices[workspace]?.queuedPrompts[0]
+            if (next) {
+              continued = true
+              updateSlice(workspace, (s) => ({
+                queuedPrompts: s.queuedPrompts.filter((item) => item.id !== next.id)
+              }))
+              dispatchPrompt(workspace, next.text, next.refs)
+            }
+          }
           // 一轮结束后刷新会话列表，让新会话立刻出现在侧栏
           window.pi.send(workspace, { type: 'list-sessions' })
           // agent 可能改过文件：刷新已打开文件的预览与目录树，避免看到旧内容
@@ -1088,7 +1189,7 @@ export const useAppStore = create<AppState>((set, get) => {
             // 只有「这个会话正显示在屏幕上、且窗口有焦点」才算看过。
             // document.hidden 只在最小化/隐藏时为 true，失焦时为 false，所以要用 hasFocus()
             const looking = get().active === workspace && !document.hidden && document.hasFocus()
-            if (file && !event.aborted && !looking) {
+            if (file && !event.aborted && !looking && !continued) {
               get().markSessionUnread(workspace, file)
               notifyDesktop({
                 kind: 'run-end',
@@ -1341,6 +1442,7 @@ export const useAppStore = create<AppState>((set, get) => {
         session: null,
         messages: [],
         approvals: [],
+        queuedPrompts: [],
         liveText: '',
         liveThinking: '',
         streaming: false,
@@ -1425,7 +1527,8 @@ export const useAppStore = create<AppState>((set, get) => {
         approvals: [],
         modeId: undefined,
         modeName: undefined,
-        sessionLoading: true
+        sessionLoading: true,
+        queuedPrompts: []
       })
       window.pi.send(workspace, { type: 'open-session', file })
     },
@@ -1466,26 +1569,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!trimmed && refs.length === 0) return
       const slice = get().slices[workspace]
       if (!slice) return
-      const skillMatch = /^\/skill:([\w.-]+)\s*([\s\S]*)$/.exec(trimmed)
-      const body = skillMatch ? skillMatch[2] : trimmed
-      const images = refs
-        .filter((ref) => ref.kind === 'image' && ref.dataUrl && !ref.error)
-        .map((ref) => ({
-          data: (ref.dataUrl ?? '').replace(/^data:[^;]+;base64,/, ''),
-          mimeType: ref.mimeType ?? 'image/png'
-        }))
-        .filter((image) => image.data.length > 0)
-      const attachments = refs
-        .filter((ref) => ref.kind === 'file' && ref.content !== undefined && !ref.error)
-        .map((ref) => ({ path: ref.path ?? '', name: ref.label, content: ref.content ?? '' }))
-      const payload = {
-        text: body,
-        ...(skillMatch ? { skill: skillMatch[1] } : {}),
-        ...(images.length > 0 ? { images } : {}),
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...(refs.length > 0 ? { refs } : {})
-      }
-      const displayText = trimmed || '（引用）'
+      const { payload, displayText } = buildPrompt(trimmed, refs)
       const editing = get().editingMessage
       if (editing) {
         const index = slice.messages.findIndex(
@@ -1524,36 +1608,60 @@ export const useAppStore = create<AppState>((set, get) => {
         })
         return
       }
-      updateSlice(workspace, (s) => {
-        const userItem = {
-          kind: 'user' as const,
-          id: nextId('u'),
-          text: displayText,
-          at: Date.now(),
-          // 流式期间发送就是引导：标出来，界面上能区分于普通提问
-          ...(slice.streaming ? { steer: true } : {}),
-          ...(refs.length > 0 ? { refs } : {})
-        }
-        return {
-          messages: [...s.messages, userItem],
-          errorText: null,
-          traceTurn: s.traceTurn + 1,
-          trace: pushTrace(s.trace, {
-            id: traceId(),
-            turn: s.traceTurn + 1,
-            kind: 'user',
-            at: userItem.at,
-            label: plainTextForTrace(displayText),
-            itemId: userItem.id
-          })
-        }
-      })
+      // 运行中按 Enter：先排进消息队列，不打断当前这一轮
+      if (slice.streaming) {
+        updateSlice(workspace, (s) => ({
+          queuedPrompts: [
+            ...s.queuedPrompts,
+            { id: nextId('q'), text: trimmed, refs, at: Date.now() }
+          ]
+        }))
+        set({ composerDraft: '', composerRefs: [] })
+        return
+      }
       if (refs.length > 0) set({ composerRefs: [] })
-      window.pi.send(workspace, {
-        type: 'prompt',
-        ...payload,
-        ...(slice.streaming ? { behavior: 'steer' as const } : {})
+      dispatchPrompt(workspace, trimmed, refs)
+    },
+
+    removeQueuedPrompt(id) {
+      const workspace = get().active
+      if (!workspace) return
+      updateSlice(workspace, (s) => ({
+        queuedPrompts: s.queuedPrompts.filter((item) => item.id !== id)
+      }))
+    },
+
+    editQueuedPrompt(id) {
+      const workspace = get().active
+      if (!workspace) return
+      const item = get().slices[workspace]?.queuedPrompts.find((entry) => entry.id === id)
+      if (!item) return
+      updateSlice(workspace, (s) => ({
+        queuedPrompts: s.queuedPrompts.filter((entry) => entry.id !== id)
+      }))
+      set({
+        composerDraft: item.text,
+        composerRefs: item.refs,
+        composerFocusToken: get().composerFocusToken + 1
       })
+    },
+
+    sendQueuedPromptNow(id) {
+      const workspace = get().active
+      if (!workspace) return
+      const slice = get().slices[workspace]
+      const item = slice?.queuedPrompts.find((entry) => entry.id === id)
+      if (!item) return
+      updateSlice(workspace, (s) => ({
+        queuedPrompts: s.queuedPrompts.filter((entry) => entry.id !== id)
+      }))
+      // 运行中立即发送 = 引导，插入当前这一轮；空闲时就是普通发送
+      dispatchPrompt(
+        workspace,
+        item.text,
+        item.refs,
+        slice?.streaming ? { behavior: 'steer' } : undefined
+      )
     },
 
     listFiles(query) {
