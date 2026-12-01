@@ -66,6 +66,16 @@ function windowBoundsFromSettings(): { x?: number; y?: number; width: number; he
   return visible ? saved : { width: saved.width, height: saved.height }
 }
 
+/**
+ * 开发态图标：`npm run dev` 跑的是 Electron 可执行文件本身，Dock 里默认是 Electron 的图标。
+ * 打包后的 .app 由 icns 决定，这里只补开发态；找不到图标文件就跳过。
+ */
+function devIconPath(): string | null {
+  if (app.isPackaged) return null
+  const icon = join(__dirname, '../../build/icon.png')
+  return existsSync(icon) ? icon : null
+}
+
 function createWindow(): void {
   const saved = windowBoundsFromSettings()
   mainWindow = new BrowserWindow({
@@ -80,6 +90,8 @@ function createWindow(): void {
     trafficLightPosition: { x: 16, y: 15 },
     backgroundColor: '#ffffff',
     title: 'Pi Desktop',
+    // 打包后由 .app 自带 icns 决定图标；dev 下这里让窗口本身也带上图标（Linux/Windows 生效）
+    ...(process.platform === 'darwin' || !devIconPath() ? {} : { icon: devIconPath() as string }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -498,6 +510,9 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     app.setName('Pi Desktop')
+    // macOS 的 Dock 图标只能运行时用 setIcon 换，dev 下补上项目自带的图标
+    const icon = devIconPath()
+    if (icon && process.platform === 'darwin') app.dock?.setIcon(icon)
     buildMenu()
     registerIpc()
     createWindow()
