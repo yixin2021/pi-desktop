@@ -194,6 +194,14 @@ interface AppState {
   filePanelWidth: number
   /** 打开文件用的编辑器 id；'system' 表示交给系统默认程序 */
   fileOpener: string
+  /** 页面字体族；空串表示内置系统字体栈 */
+  uiFontFamily: string
+  /** 页面字体大小（px） */
+  uiFontSize: number
+  /** 代码字体族；空串表示内置等宽字体栈 */
+  codeFontFamily: string
+  /** 代码字体大小（px） */
+  codeFontSize: number
   initialized: boolean
   settingsOpen: boolean
   settings: SettingsSnapshot | null
@@ -335,6 +343,10 @@ interface AppState {
   setFilePanelWidth: (width: number, commit?: boolean) => void
   /** 切换打开文件用的编辑器（'system' 表示系统默认程序） */
   setFileOpener: (opener: string) => void
+  /** 页面字体：家族与字号任一变更都立即生效并落盘 */
+  setUiFont: (patch: { family?: string; size?: number }) => void
+  /** 代码字体：家族与字号任一变更都立即生效并落盘 */
+  setCodeFont: (patch: { family?: string; size?: number }) => void
   /** 在对话、执行轨迹、本会话产物之间切换 */
   setMainView: (view: 'chat' | 'trace' | 'artifacts') => void
   openFilePanel: (path?: string) => void
@@ -479,6 +491,46 @@ function applyTheme(theme: ThemeMode): void {
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
 }
 
+/** tokens.css 里的默认字体栈；用户选的字体族会拼在它前面做兜底 */
+const DEFAULT_FONT_STACK =
+  "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+
+/** 代码字体兜底：和 tokens.css 的 --font-mono 保持一致 */
+const DEFAULT_MONO_STACK =
+  "'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, Menlo, 'PingFang SC', 'Microsoft YaHei', monospace"
+
+const DEFAULT_FONT_SIZE = 14
+const MIN_FONT_SIZE = 10
+const MAX_FONT_SIZE = 28
+
+function normalizeSize(size: number | undefined): number {
+  if (!Number.isFinite(size)) return DEFAULT_FONT_SIZE
+  return Math.round(Math.min(Math.max(size as number, MIN_FONT_SIZE), MAX_FONT_SIZE))
+}
+
+/** 字体族名按 CSS 字符串写法加引号，避免带空格的族名被拆成多个 family */
+function fontStack(family: string | undefined): string {
+  const name = (family ?? '').replace(/"/g, '').trim()
+  return name ? `"${name}", ${DEFAULT_FONT_STACK}` : ''
+}
+
+function applyFonts(input: {
+  uiFontFamily: string
+  uiFontSize: number
+  codeFontFamily: string
+  codeFontSize: number
+}): void {
+  const root = document.documentElement
+  const ui = fontStack(input.uiFontFamily)
+  if (ui) root.style.setProperty('--font-sans', ui)
+  else root.style.removeProperty('--font-sans')
+  const codeName = (input.codeFontFamily ?? '').replace(/"/g, '').trim()
+  if (codeName) root.style.setProperty('--font-mono', `"${codeName}", ${DEFAULT_MONO_STACK}`)
+  else root.style.removeProperty('--font-mono')
+  root.style.setProperty('--ui-scale', String(normalizeSize(input.uiFontSize) / DEFAULT_FONT_SIZE))
+  root.style.setProperty('--code-scale', String(normalizeSize(input.codeFontSize) / DEFAULT_FONT_SIZE))
+}
+
 function basename(path: string | null): string {
   if (!path) return '未选择工作区'
   const parts = path.split(/[/\\]/).filter(Boolean)
@@ -614,6 +666,10 @@ export const useAppStore = create<AppState>((set, get) => {
     filePanelOpen: false,
     filePanelWidth: DEFAULT_FILE_PANEL_WIDTH,
     fileOpener: 'system',
+    uiFontFamily: '',
+    uiFontSize: DEFAULT_FONT_SIZE,
+    codeFontFamily: '',
+    codeFontSize: DEFAULT_FONT_SIZE,
     mainView: 'chat' as const,
     openFiles: [],
     activeFile: null,
@@ -638,6 +694,13 @@ export const useAppStore = create<AppState>((set, get) => {
       devAutopromptWorkspace = settings.workspace
       forceNewWorkspace = settings.devFreshSession ? settings.workspace : null
       applyTheme(settings.theme)
+      // 字体在首帧就把变量铺到 :root，避免先按默认字号渲染再跳一下
+      applyFonts({
+        uiFontFamily: settings.uiFontFamily ?? '',
+        uiFontSize: settings.uiFontSize ?? DEFAULT_FONT_SIZE,
+        codeFontFamily: settings.codeFontFamily ?? '',
+        codeFontSize: settings.codeFontSize ?? DEFAULT_FONT_SIZE
+      })
 
       const workspace = settings.workspace
       // 内置草稿目录由主进程创建，路径不落盘，启动时取一次
@@ -655,6 +718,10 @@ export const useAppStore = create<AppState>((set, get) => {
         devExpandTools: settings.devExpandTools ?? false,
         filePanelWidth: Math.round(Math.min(Math.max(savedWidth, MIN_FILE_PANEL_WIDTH), maxWidth)),
         fileOpener: settings.fileOpener ?? 'system',
+        uiFontFamily: settings.uiFontFamily ?? '',
+        uiFontSize: settings.uiFontSize ?? DEFAULT_FONT_SIZE,
+        codeFontFamily: settings.codeFontFamily ?? '',
+        codeFontSize: settings.codeFontSize ?? DEFAULT_FONT_SIZE,
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'standard',
         recentWorkspaces: settings.recentWorkspaces,
@@ -1693,6 +1760,36 @@ export const useAppStore = create<AppState>((set, get) => {
     setFileOpener(opener) {
       set({ fileOpener: opener })
       void window.pi.updateSettings({ fileOpener: opener })
+    },
+
+    setUiFont(patch) {
+      const state = get()
+      const uiFontFamily = patch.family !== undefined ? patch.family : state.uiFontFamily
+      const uiFontSize =
+        patch.size !== undefined ? normalizeSize(patch.size) : state.uiFontSize
+      applyFonts({
+        uiFontFamily,
+        uiFontSize,
+        codeFontFamily: state.codeFontFamily,
+        codeFontSize: state.codeFontSize
+      })
+      set({ uiFontFamily, uiFontSize })
+      void window.pi.updateSettings({ uiFontFamily, uiFontSize })
+    },
+
+    setCodeFont(patch) {
+      const state = get()
+      const codeFontFamily = patch.family !== undefined ? patch.family : state.codeFontFamily
+      const codeFontSize =
+        patch.size !== undefined ? normalizeSize(patch.size) : state.codeFontSize
+      applyFonts({
+        uiFontFamily: state.uiFontFamily,
+        uiFontSize: state.uiFontSize,
+        codeFontFamily,
+        codeFontSize
+      })
+      set({ codeFontFamily, codeFontSize })
+      void window.pi.updateSettings({ codeFontFamily, codeFontSize })
     },
 
     setMainView(view) {

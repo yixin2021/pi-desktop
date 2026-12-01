@@ -550,6 +550,10 @@ export interface PiBridge {
   closeWorkspace(workspace: string): Promise<void>
   openPath(path: string): Promise<string | null>
   showInFolder(path: string): Promise<string | null>
+  /** 选一个本地目录：只返回路径，不会注册成工作区 */
+  pickDirectory(): Promise<string | null>
+  /** 本机可用字体族名，用于字体选择器 */
+  listSystemFonts(): Promise<string[]>
   /** 可选的「用其他应用打开」目标，只含本机已安装的 */
   listOpeners(): Promise<OpenerOption[]>
   /** 选择本机文件（支持图片），返回可直接引用的数据 */
@@ -675,4 +679,12 @@ export interface DesktopSettings {
    * - `'vscode'` / `'cursor'` / `'phpstorm'` 等：用对应 app 打开
    */
   fileOpener?: string
+  /** 页面（界面骨架）字体族；缺省用内置系统字体栈 */
+  uiFontFamily?: string
+  /** 页面字体大小（px），默认 14 */
+  uiFontSize?: number
+  /** 代码（代码块、行内代码等等宽文本）字体族；缺省用内置等宽字体栈 */
+  codeFontFamily?: string
+  /** 代码字体大小（px），默认 14 */
+  codeFontSize?: number
 }

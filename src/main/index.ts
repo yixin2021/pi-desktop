@@ -14,6 +14,7 @@ import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
 import { createWorktree, checkoutBranch, readGitInfo } from './git'
 import { ensureScratchWorkspace } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
+import { listSystemFonts } from './fonts'
 import { checkForUpdates, downloadUpdate, getUpdateState, initUpdater, quitAndInstall } from './updater'
 
 const isDev = !app.isPackaged
@@ -304,6 +305,18 @@ function registerIpc(): void {
   ipcMain.handle('pi:update-settings', (_event, patch: Partial<DesktopSettings>): DesktopSettings =>
     updateSettings(patch)
   )
+
+  /** 只挑目录，不写 recentWorkspaces：技能安装、字体目录这类场景用 */
+  ipcMain.handle('pi:pick-directory', async (): Promise<string | null> => {
+    const result = await dialog.showOpenDialog({
+      title: '选择目录',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('pi:list-fonts', (): Promise<string[]> => listSystemFonts())
 
   ipcMain.handle('pi:close-workspace', async (_event, workspace: string) => {
     if (typeof workspace !== 'string' || !workspace) return

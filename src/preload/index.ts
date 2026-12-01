@@ -36,6 +36,12 @@ const bridge: PiBridge = {
   showInFolder(path: string): Promise<string | null> {
     return ipcRenderer.invoke('pi:show-in-folder', path)
   },
+  pickDirectory(): Promise<string | null> {
+    return ipcRenderer.invoke('pi:pick-directory')
+  },
+  listSystemFonts(): Promise<string[]> {
+    return ipcRenderer.invoke('pi:list-fonts')
+  },
   listOpeners(): Promise<OpenerOption[]> {
     return ipcRenderer.invoke('pi:list-openers')
   },

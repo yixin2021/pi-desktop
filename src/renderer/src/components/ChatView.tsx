@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
-import { useAppStore, useWorkspace } from '../store/app-store'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { sessionKey, useAppStore, useWorkspace } from '../store/app-store'
 import { ApprovalCard } from './ApprovalCard'
 import { Composer } from './Composer'
 import { Icon } from './Icon'
@@ -213,6 +213,20 @@ export function ChatView(): ReactElement {
   /** 往上翻历史、离开底部时浮出「跳到最新」 */
   const [showJump, setShowJump] = useState(false)
 
+  /**
+   * 正在看的这个会话：滑一下或点一下就算读过了。
+   * 侧栏的未读点只在「跑完那会儿没在看」时点亮，所以这里补一次清除，
+   * 不用等用户重新打开会话。
+   */
+  const markSessionRead = useCallback((): void => {
+    const state = useAppStore.getState()
+    const workspace = state.active
+    const file = workspace ? state.slices[workspace]?.session?.file ?? null : null
+    if (!workspace || !file) return
+    if (!state.unreadSessions[sessionKey(workspace, file)]) return
+    state.clearSessionUnread(workspace, file)
+  }, [])
+
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
@@ -221,11 +235,12 @@ export function ChatView(): ReactElement {
       stickToBottom.current = atBottom
       // 停在底部时不打扰阅读；往上翻才浮出
       setShowJump(!atBottom)
+      markSessionRead()
     }
     onScroll()
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
-  }, [])
+  }, [markSessionRead])
 
   useLayoutEffect(() => {
     if (!stickToBottom.current) return
@@ -249,7 +264,7 @@ export function ChatView(): ReactElement {
   return (
     <>
       <div className="chat-area">
-        <div className="chat-scroll" ref={scrollRef}>
+        <div className="chat-scroll" ref={scrollRef} onPointerDown={markSessionRead} onClick={markSessionRead}>
           <div className="chat-column">
             {loading ? (
               <SessionLoading />

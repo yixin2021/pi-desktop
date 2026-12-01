@@ -91,6 +91,20 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
   }
   // 编辑器只接受字符串 id；空串按「系统默认」处理
   if (next.fileOpener !== undefined && typeof next.fileOpener !== 'string') delete next.fileOpener
+  // 字体：家族名只留非空字符串，空串表示「跟随默认」；字号限制在可读范围
+  for (const key of ['uiFontFamily', 'codeFontFamily'] as const) {
+    const value = next[key]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || !value.trim()) delete next[key]
+    else next[key] = value.trim()
+  }
+  for (const key of ['uiFontSize', 'codeFontSize'] as const) {
+    const value = next[key]
+    if (value === undefined) continue
+    const size = Number(value)
+    if (!Number.isFinite(size) || size < 10 || size > 28) delete next[key]
+    else next[key] = Math.round(size)
+  }
   cached = next
   try {
     writeFileSync(settingsPath(), JSON.stringify(withoutDevFields(next), null, 2), 'utf8')

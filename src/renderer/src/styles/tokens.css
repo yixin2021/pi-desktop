@@ -11,6 +11,15 @@
     'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, Menlo, 'PingFang SC',
     'Microsoft YaHei', monospace;
+  /*
+   * 字号缩放：设置里选的 px 值统一换算成倍率。
+   * --ui-scale 管界面与对话正文，--code-scale 管代码块等宽文本，默认 14px → 1
+   */
+  --ui-scale: 1;
+  --code-scale: 1;
+
+  /* 对话区最大宽度（消息列、输入框、状态条共用） */
+  --chat-max-width: 860px;
 
   /* 背景 */
   --bg-base: #ffffff;

@@ -94,9 +94,9 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 
 ### Settings
 
-- **General**: theme, language (English / 中文, English by default), chat mode management.
+- **General**: theme, language (English / 中文, English by default), page font and code font (system font picker with search, 14px default), chat mode management.
 - **Models**: list, add/edit, default model, vendor icons.
-- **Skills**: create, install from a local folder or GitHub (`SKILL.md`), manual-only switch.
+- **Skills**: create, install from a local folder (folder picker built in) or GitHub (`SKILL.md`), manual-only switch.
 - **Subagents**: enable/disable built-ins and concurrency; seeds `general-purpose`, `explore`, `plan`; the create
   form supports tool checkboxes, skills/extensions/MCP resources, code mode, model, thinking level, max turns,
   inherit parent context and background execution.
