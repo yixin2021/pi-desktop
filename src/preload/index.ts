@@ -7,6 +7,7 @@ import type {
   HostEnvelope,
   NotifyInput,
   NotifyTarget,
+  OpenerOption,
   PiBridge,
   RefFileData,
   UpdateState,
@@ -34,6 +35,9 @@ const bridge: PiBridge = {
   },
   showInFolder(path: string): Promise<string | null> {
     return ipcRenderer.invoke('pi:show-in-folder', path)
+  },
+  listOpeners(): Promise<OpenerOption[]> {
+    return ipcRenderer.invoke('pi:list-openers')
   },
   pickRefFiles(): Promise<RefFileData[]> {
     return ipcRenderer.invoke('pi:pick-ref-files')

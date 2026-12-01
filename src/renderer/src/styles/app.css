@@ -2268,6 +2268,23 @@ button {
 .settings-input.is-select {
   flex: 0 0 88px;
 }
+
+/* 设置里的下拉选择（默认打开方式等） */
+.settings-select {
+  height: 30px;
+  min-width: 150px;
+  padding: 0 8px;
+  border: 0.5px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  color: var(--label-1);
+  font: 400 12px var(--font-sans);
+  outline: none;
+  cursor: pointer;
+}
+.settings-select:focus {
+  border-color: var(--accent);
+}
 .settings-input.is-number {
   flex: 0 0 72px;
   min-width: 0;
@@ -4644,6 +4661,10 @@ button {
   opacity: 0;
   cursor: pointer;
   transition: opacity 0.12s var(--ease);
+}
+/* 每行有两个操作按钮（编辑器 / 引用），并排放，靠右对齐 */
+.tree-row-wrap .tree-ref + .tree-ref {
+  right: 24px;
 }
 .tree-row-wrap.is-hover .tree-ref {
   opacity: 1;

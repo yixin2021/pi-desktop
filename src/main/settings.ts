@@ -89,6 +89,8 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
     if (!Number.isFinite(width) || width < 240 || width > 2000) delete next.filePanelWidth
     else next.filePanelWidth = Math.round(width)
   }
+  // 编辑器只接受字符串 id；空串按「系统默认」处理
+  if (next.fileOpener !== undefined && typeof next.fileOpener !== 'string') delete next.fileOpener
   cached = next
   try {
     writeFileSync(settingsPath(), JSON.stringify(withoutDevFields(next), null, 2), 'utf8')

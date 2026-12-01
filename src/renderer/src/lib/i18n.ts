@@ -346,6 +346,7 @@ const DICT: Record<string, string> = {
   变更: 'Changes',
   引用到对话: 'Reference in chat',
   在文件面板打开: 'Open in file panel',
+  用编辑器打开: 'Open in editor',
   '在 Finder 中显示': 'Show in Finder',
   '展开 Diff': 'Show diff',
   '收起 Diff': 'Hide diff',
@@ -429,7 +430,9 @@ const DICT: Record<string, string> = {
   产物: 'Artifacts',
   本会话产物: 'Session artifacts',
   本会话改过的文件: 'Files changed in this session',
-  这个会话还没有改动文件: 'No files changed in this session yet'
+  这个会话还没有改动文件: 'No files changed in this session yet',
+  默认打开方式: 'Default open with',
+  '在产物、文件面板里双击打开文件时用哪个应用': 'App used when opening files from artifacts and the file panel'
 }
 
 const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [

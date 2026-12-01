@@ -13,6 +13,7 @@ import { getSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
 import { createWorktree, checkoutBranch, readGitInfo } from './git'
 import { ensureScratchWorkspace } from './scratch'
+import { listAvailableOpeners, openWithApp } from './openers'
 import { checkForUpdates, downloadUpdate, getUpdateState, initUpdater, quitAndInstall } from './updater'
 
 const isDev = !app.isPackaged
@@ -316,9 +317,15 @@ function registerIpc(): void {
 
   ipcMain.handle('pi:open-path', async (_event, path: string) => {
     if (typeof path !== 'string' || !existsSync(path)) return '文件不存在'
+    // 设置了默认编辑器就交给它，否则走系统默认程序
+    const preferred = await openWithApp(path, getSettings().fileOpener)
+    if (preferred === null) return null
     const error = await shell.openPath(path)
     return error || null
   })
+
+  /** 可选的编辑器列表（只含本机已安装的） */
+  ipcMain.handle('pi:list-openers', () => listAvailableOpeners())
 
   ipcMain.handle('pi:show-in-folder', (_event, path: string) => {
     if (typeof path !== 'string' || !path) return '路径为空'

@@ -549,6 +549,8 @@ export interface PiBridge {
   closeWorkspace(workspace: string): Promise<void>
   openPath(path: string): Promise<string | null>
   showInFolder(path: string): Promise<string | null>
+  /** 可选的「用其他应用打开」目标，只含本机已安装的 */
+  listOpeners(): Promise<OpenerOption[]>
   /** 选择本机文件（支持图片），返回可直接引用的数据 */
   pickRefFiles(): Promise<RefFileData[]>
   /** 读取拖入或粘贴的本机文件 */
@@ -627,6 +629,12 @@ export interface UpdateState {
 /** `defaultWorkspace` 取这个哨兵值时，表示内置草稿目录（不属于任何项目） */
 export const SCRATCH_WORKSPACE = 'scratch'
 
+/** 可选的「用其他应用打开」目标 */
+export interface OpenerOption {
+  id: string
+  label: string
+}
+
 export interface DesktopSettings {
   workspace: string | null
   recentWorkspaces: string[]
@@ -658,4 +666,10 @@ export interface DesktopSettings {
   devSwitchPlan?: Array<{ workspace: string; afterMs: number }>
   /** 右侧文件面板宽度（像素）；缺省用默认值 */
   filePanelWidth?: number
+  /**
+   * 打开文件时使用的编辑器：
+   * - 缺省 / `'system'`：交给系统默认程序
+   * - `'vscode'` / `'cursor'` / `'phpstorm'` 等：用对应 app 打开
+   */
+  fileOpener?: string
 }

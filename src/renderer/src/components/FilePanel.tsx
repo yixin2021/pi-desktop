@@ -182,6 +182,17 @@ export function FilePanel(): ReactElement | null {
           <button
             className="tree-ref"
             type="button"
+            title="用编辑器打开"
+            onClick={(event) => {
+              event.stopPropagation()
+              void window.pi.openPath(absolutePath(entry.path))
+            }}
+          >
+            <Icon name="external" size={11} />
+          </button>
+          <button
+            className="tree-ref"
+            type="button"
             title="引用到对话"
             onClick={(event) => {
               event.stopPropagation()
@@ -259,6 +270,17 @@ export function FilePanel(): ReactElement | null {
           ))}
         </div>
         <div className="file-panel-actions">
+          {/* 当前文件交给设置里的默认编辑器 */}
+          {activeFile ? (
+            <button
+              className="icon-button"
+              type="button"
+              title="用编辑器打开"
+              onClick={() => void window.pi.openPath(absolutePath(activeFile))}
+            >
+              <Icon name="external" size={14} />
+            </button>
+          ) : null}
           <button
             className="icon-button"
             type="button"
@@ -361,6 +383,18 @@ export function FilePanel(): ReactElement | null {
             >
               <Icon name="file" size={12} />
               在文件面板打开
+            </button>
+          )}
+          {menu.dir ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                void window.pi.openPath(absolutePath(menu.path))
+                setMenu(null)
+              }}
+            >
+              <Icon name="external" size={12} />
+              用编辑器打开
             </button>
           )}
           <button

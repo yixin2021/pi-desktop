@@ -25,6 +25,13 @@ export function ArtifactsPanel(): ReactElement {
     return path.split(/[/\\]/).slice(-2).join('/')
   }
 
+  /** 产物里存的是绝对路径，直接交给系统即可 */
+  const absolute = (path: string): string => path
+
+  const openWithEditor = (path: string): void => {
+    void window.pi.openPath(absolute(path))
+  }
+
   if (sessionLoading) {
     return (
       <div className="artifacts-empty">
@@ -91,6 +98,22 @@ export function ArtifactsPanel(): ReactElement {
                 onClick={() => referenceFiles([relative(file.path)])}
               >
                 <Icon name="quote" size={11} />
+              </button>
+              <button
+                className="artifact-ref"
+                type="button"
+                title="用编辑器打开"
+                onClick={() => openWithEditor(file.path)}
+              >
+                <Icon name="external" size={11} />
+              </button>
+              <button
+                className="artifact-ref"
+                type="button"
+                title="在 Finder 中显示"
+                onClick={() => void window.pi.showInFolder(absolute(file.path))}
+              >
+                <Icon name="folder" size={11} />
               </button>
               <button
                 className="artifact-toggle"

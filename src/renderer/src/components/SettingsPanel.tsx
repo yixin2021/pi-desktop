@@ -87,8 +87,16 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   const modes = useAppStore((state) => state.modes)
   const saveMode = useAppStore((state) => state.saveMode)
   const deleteMode = useAppStore((state) => state.deleteMode)
+  const fileOpener = useAppStore((state) => state.fileOpener)
+  const setFileOpener = useAppStore((state) => state.setFileOpener)
+  const [openers, setOpeners] = useState<Array<{ id: string; label: string }>>([])
   const [editing, setEditing] = useState<ChatMode | null>(null)
   const [form, setForm] = useState({ name: '', description: '', tools: [] as string[] })
+
+  // 编辑器列表由主进程按本机安装情况给出，只列真的能用的
+  useEffect(() => {
+    void window.pi.listOpeners().then(setOpeners).catch(() => setOpeners([]))
+  }, [])
 
   const beginNew = (): void => {
     setEditing({ id: `mode-${Date.now()}`, name: '', tools: [] })
@@ -116,6 +124,23 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
       <SectionHead title="常规" hint="外观与对话模式" />
       <div className="settings-subhead">外观</div>
       <div className="settings-list">
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">默认打开方式</div>
+            <div className="settings-row-sub">在产物、文件面板里双击打开文件时用哪个应用</div>
+          </div>
+          <select
+            className="settings-select"
+            value={fileOpener}
+            onChange={(event) => setFileOpener(event.target.value)}
+          >
+            {openers.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="settings-row">
           <div className="settings-row-main">
             <div className="settings-row-title">主题</div>

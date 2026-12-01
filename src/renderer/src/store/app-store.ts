@@ -172,6 +172,8 @@ interface AppState {
   devExpandTools: boolean
   /** 右侧文件面板宽度（像素），可拖拽调整 */
   filePanelWidth: number
+  /** 打开文件用的编辑器 id；'system' 表示交给系统默认程序 */
+  fileOpener: string
   initialized: boolean
   settingsOpen: boolean
   settings: SettingsSnapshot | null
@@ -305,6 +307,8 @@ interface AppState {
   toggleFilePanel: () => void
   /** 拖拽调整文件面板宽度；commit 为 true 时写入设置 */
   setFilePanelWidth: (width: number, commit?: boolean) => void
+  /** 切换打开文件用的编辑器（'system' 表示系统默认程序） */
+  setFileOpener: (opener: string) => void
   /** 在对话、执行轨迹、本会话产物之间切换 */
   setMainView: (view: 'chat' | 'trace' | 'artifacts') => void
   openFilePanel: (path?: string) => void
@@ -521,6 +525,7 @@ export const useAppStore = create<AppState>((set, get) => {
     dirEntries: [],
     filePanelOpen: false,
     filePanelWidth: DEFAULT_FILE_PANEL_WIDTH,
+    fileOpener: 'system',
     mainView: 'chat' as const,
     openFiles: [],
     activeFile: null,
@@ -554,6 +559,7 @@ export const useAppStore = create<AppState>((set, get) => {
         locale: settings.locale ?? 'en',
         devExpandTools: settings.devExpandTools ?? false,
         filePanelWidth: settings.filePanelWidth ?? DEFAULT_FILE_PANEL_WIDTH,
+        fileOpener: settings.fileOpener ?? 'system',
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'standard',
         recentWorkspaces: settings.recentWorkspaces,
@@ -1558,6 +1564,11 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ filePanelWidth: next })
       // 拖动过程中不写盘，松手才持久化
       if (commit) void window.pi.updateSettings({ filePanelWidth: next })
+    },
+
+    setFileOpener(opener) {
+      set({ fileOpener: opener })
+      void window.pi.updateSettings({ fileOpener: opener })
     },
 
     setMainView(view) {
