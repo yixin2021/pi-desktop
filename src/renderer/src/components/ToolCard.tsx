@@ -97,6 +97,7 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
   const summary = useMemo(() => summaryOf(item, workspace), [item.args, workspace])
   const output = (item.output ?? '').trim()
   const status = item.status === 'running' ? 'running' : item.isError ? 'error' : 'done'
+  const isBash = item.toolName === 'bash'
 
   return (
     <div className={`tool-card is-${status}`}>
@@ -122,7 +123,8 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
       </button>
       {expanded ? (
         <div className="tool-details">
-          {item.trace && item.trace.length > 1 ? (
+          {/* bash 只有「发起 → 结束」两个点，没有流式输出，画轨迹反而占地方 */}
+          {item.trace && item.trace.length > 1 && !isBash ? (
             <div className="tool-section">
               <span className="tool-section-label">调用轨迹</span>
               <TraceTimeline
