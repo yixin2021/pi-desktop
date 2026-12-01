@@ -26,6 +26,7 @@
     "@earendil-works/pi-agent-core": "1.7.0",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
+    "electron-updater": "^6.8.11",
     "highlight.js": "^11.12.0"
   },
   "devDependencies": {
@@ -62,6 +63,7 @@
       "node_modules/**/*"
     ],
     "mac": {
+      "artifactName": "Pi-Desktop-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dir",
@@ -71,6 +73,12 @@
         },
         {
           "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
           "arch": [
             "arm64"
           ]
@@ -84,6 +92,14 @@
     },
     "dmg": {
       "title": "Pi Desktop ${version}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "yixin2021",
+        "repo": "pi-desktop",
+        "releaseType": "release"
+      }
+    ]
   }
 }

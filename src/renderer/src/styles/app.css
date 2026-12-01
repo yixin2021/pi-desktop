@@ -5322,3 +5322,60 @@ button {
   background: var(--hover);
   color: var(--label-1);
 }
+
+/* 关于页：版本更新 */
+
+.about-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.about-update {
+  padding: 14px 16px;
+  border: 0.5px solid var(--border-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+.about-update-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--label-1);
+  margin-bottom: 8px;
+}
+.about-update-badge {
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--accent-soft, var(--active));
+  color: var(--accent);
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+}
+.about-update-text {
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--label-2);
+}
+.about-update-text.is-error {
+  color: var(--danger);
+}
+.about-update-bar {
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--border-2);
+  overflow: hidden;
+}
+.about-update-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.about-update-actions {
+  margin-top: 12px;
+}

@@ -1,5 +1,12 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import type { ArchivedSession, ChatMode, McpServerInfo, ModelInfo, SettingsSnapshot } from '../../../shared/protocol'
+import type {
+  ArchivedSession,
+  ChatMode,
+  McpServerInfo,
+  ModelInfo,
+  SettingsSnapshot,
+  UpdateState
+} from '../../../shared/protocol'
 import type { ThemeMode } from '../store/app-store'
 import { PACKAGE_MARKET } from '../lib/marketplace'
 import { PRESET_MODES, useAppStore, workspaceName } from '../store/app-store'
@@ -1731,19 +1738,99 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
     node: string
     pi: string | null
   } | null>(null)
+  const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [busy, setBusy] = useState(false)
+
   useEffect(() => {
     void window.pi.appInfo().then(setInfo)
+    void window.pi.getUpdateState().then(setUpdate)
+    // 主进程推状态：检查中 / 有新版 / 下载进度 / 已下载 / 出错
+    return window.pi.onUpdateState(setUpdate)
   }, [])
 
+  const check = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      setUpdate(await window.pi.checkForUpdates())
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const download = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      await window.pi.downloadUpdate()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const status = update?.status ?? 'idle'
+  const percent = update?.percent ?? 0
+
   return (
-    <div className="about-hero about-hero-solo">
-      <div className="about-mark">π</div>
-      <div className="about-meta">
-        <div className="about-name">Pi Desktop</div>
-        <div className="about-version">v{info?.version ?? '…'}</div>
-        <div className="about-pi">
-          <span>内置 pi</span>
-          <span className="about-pi-version">v{info?.pi ?? '…'}</span>
+    <div className="about-page">
+      <div className="about-hero about-hero-solo">
+        <div className="about-mark">π</div>
+        <div className="about-meta">
+          <div className="about-name">Pi Desktop</div>
+          <div className="about-version">v{info?.version ?? '…'}</div>
+          <div className="about-pi">
+            <span>内置 pi</span>
+            <span className="about-pi-version">v{info?.pi ?? '…'}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="about-update">
+        <div className="about-update-head">
+          <span>版本更新</span>
+          {status === 'available' && update?.version ? (
+            <span className="about-update-badge">v{update.version}</span>
+          ) : null}
+        </div>
+
+        {status === 'checking' ? <div className="about-update-text">正在检查…</div> : null}
+        {status === 'latest' ? <div className="about-update-text">已经是最新版本</div> : null}
+        {status === 'available' ? (
+          <div className="about-update-text">发现新版本 v{update?.version}</div>
+        ) : null}
+        {status === 'downloading' ? (
+          <div className="about-update-text">
+            正在下载 {percent}%
+            <div className="about-update-bar">
+              <div className="about-update-bar-fill" style={{ width: `${Math.max(2, percent)}%` }} />
+            </div>
+          </div>
+        ) : null}
+        {status === 'downloaded' ? (
+          <div className="about-update-text">已下载完成，重启后生效</div>
+        ) : null}
+        {status === 'error' ? (
+          <div className="about-update-text is-error">{update?.error ?? '检查更新失败'}</div>
+        ) : null}
+        {status === 'idle' ? <div className="about-update-text">检查是否有新版本</div> : null}
+
+        <div className="about-update-actions">
+          {status === 'available' ? (
+            <button className="btn-primary" type="button" disabled={busy} onClick={() => void download()}>
+              下载更新
+            </button>
+          ) : status === 'downloaded' ? (
+            <button className="btn-primary" type="button" onClick={() => window.pi.installUpdate()}>
+              重启并安装
+            </button>
+          ) : (
+            <button
+              className="btn-ghost"
+              type="button"
+              disabled={busy || status === 'checking' || status === 'downloading'}
+              onClick={() => void check()}
+            >
+              检查更新
+            </button>
+          )}
         </div>
       </div>
     </div>

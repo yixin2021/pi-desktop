@@ -13,6 +13,7 @@ import { getSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
 import { createWorktree, checkoutBranch, readGitInfo } from './git'
 import { ensureScratchWorkspace } from './scratch'
+import { checkForUpdates, downloadUpdate, getUpdateState, initUpdater, quitAndInstall } from './updater'
 
 const isDev = !app.isPackaged
 
@@ -413,6 +414,11 @@ function registerIpc(): void {
     showNotification(input)
   })
 
+  ipcMain.handle('pi:check-updates', () => checkForUpdates())
+  ipcMain.handle('pi:download-update', () => downloadUpdate())
+  ipcMain.handle('pi:update-state', () => getUpdateState())
+  ipcMain.on('pi:install-update', () => quitAndInstall())
+
   ipcMain.handle('pi:app-info', () => ({
     version: app.getVersion(),
     electron: process.versions.electron,
@@ -475,6 +481,13 @@ if (!app.requestSingleInstanceLock()) {
     buildMenu()
     registerIpc()
     createWindow()
+
+    // 更新状态推给渲染进程；窗口还没就绪时先存着，等它加载完再补一次
+    initUpdater((state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('pi:update-state', state)
+      }
+    })
 
     manager = new WorkspaceManager({
       onEvent: broadcast,

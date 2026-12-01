@@ -9,6 +9,7 @@ import type {
   NotifyTarget,
   PiBridge,
   RefFileData,
+  UpdateState,
   WorktreeResult
 } from '../shared/protocol'
 
@@ -79,6 +80,23 @@ const bridge: PiBridge = {
     const handler = (_event: Electron.IpcRendererEvent, target: NotifyTarget): void => listener(target)
     ipcRenderer.on('pi:notify-click', handler)
     return () => ipcRenderer.removeListener('pi:notify-click', handler)
+  },
+  checkForUpdates(): Promise<UpdateState> {
+    return ipcRenderer.invoke('pi:check-updates')
+  },
+  downloadUpdate(): Promise<void> {
+    return ipcRenderer.invoke('pi:download-update')
+  },
+  installUpdate(): void {
+    ipcRenderer.send('pi:install-update')
+  },
+  getUpdateState(): Promise<UpdateState> {
+    return ipcRenderer.invoke('pi:update-state')
+  },
+  onUpdateState(listener: (state: UpdateState) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, state: UpdateState): void => listener(state)
+    ipcRenderer.on('pi:update-state', handler)
+    return () => ipcRenderer.removeListener('pi:update-state', handler)
   }
 }
 

@@ -578,6 +578,16 @@ export interface PiBridge {
   notify(input: NotifyInput): void
   /** 点通知后回到对应会话：主进程把目标回传给渲染进程 */
   onNotifyClick(listener: (target: NotifyTarget) => void): () => void
+  /** 手动检查更新 */
+  checkForUpdates(): Promise<UpdateState>
+  /** 下载已发现的更新 */
+  downloadUpdate(): Promise<void>
+  /** 退出并安装已下载的更新 */
+  installUpdate(): void
+  /** 当前更新状态（渲染进程挂载时取一次） */
+  getUpdateState(): Promise<UpdateState>
+  /** 订阅更新状态变化 */
+  onUpdateState(listener: (state: UpdateState) => void): () => void
 }
 
 export interface NotifyInput {
@@ -593,6 +603,25 @@ export interface NotifyTarget {
   kind: 'run-end' | 'approval'
   workspace: string
   sessionFile: string | null
+}
+
+/** 自动更新状态：主进程单向推给渲染进程 */
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'latest' | 'error'
+  /** 当前安装的版本 */
+  currentVersion: string
+  /** 远端可用的版本（available / downloading / downloaded 时存在） */
+  version?: string
+  /** 下载进度百分比 */
+  percent?: number
+  /** 已下载字节数 */
+  transferred?: number
+  /** 总字节数 */
+  total?: number
+  /** 发布说明 */
+  notes?: string
+  /** 出错时的说明 */
+  error?: string
 }
 
 /** `defaultWorkspace` 取这个哨兵值时，表示内置草稿目录（不属于任何项目） */
