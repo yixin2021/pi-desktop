@@ -35,6 +35,8 @@ the app downloads the new `.dmg` into `~/Downloads` and opens it for you to drag
 
 - Streaming output, collapsible thinking, tool cards with input/output/duration.
 - Inline approval before dangerous tools (bash / edit / write / unknown): allow once / always in this session / deny.
+- A permission chip next to the model and reasoning controls switches between **Ask each time**, **Auto-approve** and
+  **Full access**; the choice is stored per session and every new chat starts in Ask each time.
 - Hard blocks for `rm -rf /`, `mkfs`, `dd of=/dev/*`, `sudo`, shutdown, fork bombs, etc.; writes are restricted to the workspace.
 - Per-turn token usage, duration and finish time; **branch any turn** into a new session.
 - Added/modified files per turn (+N −M), preview on the right or expand a diff; the file list is persisted with the session.
@@ -179,6 +181,9 @@ npm run dist       # unsigned macOS arm64 .app and .dmg in release/
 
 - Read-only tools (read / ls / grep / find, …) run without prompting.
 - bash / edit / write / unknown tools require approval.
+- Three per-session permission modes: **Ask each time** (default), **Auto-approve** (sensitive tools run without
+  prompting, destructive commands are still blocked), and **Full access** (no approval and no command or path
+  blocking; turning it on requires an explicit risk confirmation).
 - Destructive commands are hard-blocked; writes must stay inside the workspace.
 - Blocks and approvals are returned to the model and shown in the conversation.
 - Referenced local files are read by the main process only when you attach them; nothing outside the
