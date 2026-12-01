@@ -8,3 +8,7 @@ release/
 .env
 .env.*
 docs/技术方案.md
+
+# JetBrains 本地配置
+.idea/
+*.iml
