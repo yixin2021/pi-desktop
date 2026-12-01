@@ -132,24 +132,34 @@ function ModelMenu(): ReactElement {
 function ModeMenu(): ReactElement {
   const modes = useAppStore((state) => state.modes)
   const currentModeId = useAppStore((state) => state.currentModeId)
+  const hasSession = useAppStore((state) => (state.active ? Boolean(state.slices[state.active]?.session) : false))
+  const sessionLoading = useAppStore((state) =>
+    state.active ? Boolean(state.slices[state.active]?.sessionLoading) : false
+  )
+  const sessionModeId = useAppStore((state) => (state.active ? state.slices[state.active]?.modeId : undefined))
+  const sessionModeName = useAppStore((state) => (state.active ? state.slices[state.active]?.modeName : undefined))
   const selectMode = useAppStore((state) => state.selectMode)
   const openTools = useAppStore((state) => state.openTools)
   const [open, setOpen] = useState(false)
   const ref = useOutsideClose(() => setOpen(false))
-  const current = modes.find((mode) => mode.id === currentModeId)
+  // 已打开的会话以它自己的工具模式为准；没有会话（或还在加载）时才用全局默认模式
+  const useSessionMode = hasSession && !sessionLoading
+  const activeModeId = useSessionMode ? sessionModeId : currentModeId
+  const current = modes.find((mode) => mode.id === activeModeId)
+  const label = current?.name ?? (useSessionMode ? sessionModeName ?? '自定义' : '自动')
 
   return (
     <div className="chip-wrap mode-wrap" ref={ref}>
       <button className={`mode-chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
         <Icon name="wrench" size={13} />
-        <span>{current?.name ?? '标准'}</span>
+        <span>{label}</span>
       </button>
       {open ? (
         <div className="popover mode-popover">
           {modes.map((mode) => (
             <button
               key={mode.id}
-              className={`mode-menu-item ${mode.id === currentModeId ? 'is-active' : ''}`}
+              className={`mode-menu-item ${mode.id === activeModeId ? 'is-active' : ''}`}
               type="button"
               onClick={() => {
                 selectMode(mode)
@@ -158,9 +168,15 @@ function ModeMenu(): ReactElement {
             >
               <span className="mode-menu-name">{mode.name}</span>
               <span className="mode-menu-desc">{mode.description}</span>
-              {mode.id === currentModeId ? <Icon name="check" size={13} /> : null}
+              {mode.id === activeModeId ? <Icon name="check" size={13} /> : null}
               <span className="mode-tip">
-                {mode.all ? '全部工具' : mode.tools.length > 0 ? mode.tools.join(' · ') : '不调用工具'}
+                {mode.auto
+                  ? '按需搜索并激活'
+                  : mode.all
+                    ? '全部工具'
+                    : mode.tools.length > 0
+                      ? mode.tools.join(' · ')
+                      : '不调用工具'}
               </span>
             </button>
           ))}

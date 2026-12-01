@@ -14,7 +14,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { createAutoToolDefinitions } from './auto-tools.mjs'
 
 process.env.PI_OFFLINE = process.env.PI_OFFLINE ?? '1'
 
@@ -37,6 +39,8 @@ const AUTO_ALLOW = new Set([
   'memory_search',
   'memory_status',
   'memory_forget',
+  'find_tools',
+  'use_tools',
   'lens_diagnostics',
   'project_report',
   'module_report',
@@ -329,17 +333,33 @@ function sessionTurnMetaPath(sessionFile) {
   return join(agentDir, 'desktop-session-meta', `${basename(sessionFile, '.jsonl')}.json`)
 }
 
-function readSessionTurnFiles(sessionFile) {
+function readSessionMetaRecord(sessionFile) {
   const file = sessionTurnMetaPath(sessionFile)
   if (!file) return {}
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'))
-    return parsed && typeof parsed === 'object' && parsed.turns && typeof parsed.turns === 'object'
-      ? parsed.turns
-      : {}
+    return parsed && typeof parsed === 'object' ? parsed : {}
   } catch {
     return {}
   }
+}
+
+/** 合并写入会话元数据（轮次文件、工具模式等都在这一个文件里） */
+function writeSessionMetaRecord(sessionFile, patch) {
+  const file = sessionTurnMetaPath(sessionFile)
+  if (!file) return
+  try {
+    const next = { version: 1, ...readSessionMetaRecord(sessionFile), ...patch }
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  } catch (error) {
+    log('write session meta failed', String(error))
+  }
+}
+
+function readSessionTurnFiles(sessionFile) {
+  const turns = readSessionMetaRecord(sessionFile).turns
+  return turns && typeof turns === 'object' ? turns : {}
 }
 
 function removeSessionTurnFiles(sessionFile) {
@@ -415,13 +435,10 @@ function summarizeResultForTrace(output, isError, limit = 140) {
 }
 
 function persistSessionTurnFiles(sessionFile, turnIndex, files) {
-  const file = sessionTurnMetaPath(sessionFile)
-  if (!file) return
   try {
     const turns = readSessionTurnFiles(sessionFile)
     turns[String(turnIndex)] = files
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, `${JSON.stringify({ version: 1, turns }, null, 2)}\n`, 'utf8')
+    writeSessionMetaRecord(sessionFile, { turns })
   } catch (error) {
     log('persist turn files failed', String(error))
   }
@@ -920,6 +937,7 @@ async function addSubagentEntry({
   displayName,
   description,
   tools,
+  auto,
   loadSkills,
   loadExtensions,
   mcp,
@@ -943,15 +961,38 @@ async function addSubagentEntry({
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${slug}.md`)
   if (existsSync(file)) throw new Error('同名子代理已存在')
-  const toolList = [...new Set((Array.isArray(tools) ? tools : []).map((tool) => String(tool).trim()).filter(Boolean))]
+  const autoMode = auto === true
+  const toolList = autoMode
+    ? // 子代理的 tools 是硬白名单，没列出来的工具在子会话里根本不存在，
+      // 所以自动模式要给全内置工具，扩展工具才交给 find_tools 按需激活
+      ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'find_tools', 'use_tools']
+    : [...new Set((Array.isArray(tools) ? tools : []).map((tool) => String(tool).trim()).filter(Boolean))]
   const modelName = String(model ?? '').trim()
   const thinkingLevel = String(thinking ?? '').trim()
   const turnLimit = Number(maxTurns) > 0 ? Math.floor(Number(maxTurns)) : 0
+  // pi-subagents 会跳过 description 为空的 agent 定义，这里必须给出非空值
+  const finalPrompt =
+    String(prompt ?? '').trim() ||
+    'Work autonomously on the delegated task. Keep the final answer concise.'
+  const descriptionText =
+    String(description ?? '').trim() ||
+    finalPrompt
+      .split('\n')
+      .map((line) => line.trim())
+      .find(Boolean)
+      ?.slice(0, 160) ||
+    `Delegated tasks for ${displayName || slug}`
   const frontmatter = [
     `name: ${slug}`,
     `display_name: ${JSON.stringify(displayName || slug)}`,
-    `description: ${JSON.stringify(String(description ?? '').trim())}`,
+    `description: ${JSON.stringify(descriptionText)}`,
     `tools: ${toolList.length > 0 ? toolList.join(', ') : 'none'}`,
+    ...(autoMode
+      ? [
+          'auto_tools: true',
+          `subagentOnlyExtensions: ${JSON.stringify(AUTO_TOOLS_EXTENSION_PATH)}`
+        ]
+      : []),
     `load_skills: ${loadSkills === true}`,
     `load_extensions: ${loadExtensions === true}`,
     `codemode: ${codemode === 'inherit' ? 'inherit' : codemode === 'on' ? 'on' : 'off'}`,
@@ -964,7 +1005,7 @@ async function addSubagentEntry({
     ...(turnLimit > 0 ? [`max_turns: ${turnLimit}`] : []),
     'enabled: true'
   ].join('\n')
-  const body = String(prompt ?? '').trim() || 'Work autonomously on the delegated task. Keep the final answer concise.'
+  const body = finalPrompt
   writeFileSync(file, `---\n${frontmatter}\n---\n\n${body}\n`, 'utf8')
   return file
 }
@@ -1011,16 +1052,20 @@ async function readSubagents() {
       try {
         const frontmatter = parseFrontmatter(readFileSync(filePath, 'utf8'))
         knownSubagentProfiles.add(filePath)
+        const toolList = String(frontmatter.tools ?? '')
+          .split(',')
+          .map((tool) => tool.trim())
+          .filter(Boolean)
         profiles.push({
           name: frontmatter.name || file.replace(/\.md$/, ''),
           displayName: frontmatter.display_name || undefined,
           path: filePath,
           description: frontmatter.description || '',
           model: frontmatter.model || '',
-          tools: String(frontmatter.tools ?? '')
-            .split(',')
-            .map((tool) => tool.trim())
-            .filter(Boolean),
+          tools: toolList,
+          auto:
+            flagValue(frontmatter.auto_tools, false) ||
+            (toolList.includes('find_tools') && toolList.includes('use_tools')),
           loadSkills: flagValue(frontmatter.load_skills, false),
           loadExtensions: flagValue(frontmatter.load_extensions, false),
           mcp: flagValue(frontmatter.mcp, false),
@@ -1315,7 +1360,7 @@ async function archiveSessionToStore(file) {
   let target = join(targetDir, basename(file))
   if (existsSync(target)) target = join(targetDir, `${Date.now()}_${basename(file)}`)
   renameSync(file, target)
-  if (session?.sessionFile === file) await startPiSession({ newCwd: cwd })
+  if (session?.sessionFile === file) await startPiSession({ newCwd: cwd, toolSpec: activeToolSpec })
   send({ type: 'sessions', sessions: await listSessions() })
   await sendArchived()
 }
@@ -1325,7 +1370,7 @@ async function deleteSessionOnDisk(file) {
   if (!insideDir(sessionsRoot, file)) throw new Error('只能删除会话目录里的文件')
   rmSync(file, { force: true })
   removeSessionTurnFiles(file)
-  if (session?.sessionFile === file) await startPiSession({ newCwd: cwd })
+  if (session?.sessionFile === file) await startPiSession({ newCwd: cwd, toolSpec: activeToolSpec })
   send({ type: 'sessions', sessions: await listSessions() })
 }
 
@@ -2047,16 +2092,89 @@ function classifyTool(name) {
 
 function toolInfos() {
   const all = session?.getAllTools?.() ?? []
-  return all.map((tool) => ({
-    name: tool.name,
-    description: tool.description ?? '',
-    source: classifyTool(tool.name)
-  }))
+  return all
+    .filter((tool) => !AUTO_META_TOOL_SET.has(tool.name))
+    .map((tool) => ({
+      name: tool.name,
+      description: tool.description ?? '',
+      source: classifyTool(tool.name)
+    }))
 }
 
-function allToolNames() {
-  return (session?.getAllTools?.() ?? []).map((tool) => tool.name)
+/**
+ * 当前会话使用的工具模式。pi 的会话文件本身不记录激活工具，
+ * 所以桌面端把它存进会话元数据，重新打开时才能还原成用户选过的那一套。
+ */
+let activeToolSpec = null
+
+/** 自动模式首屏挂载的核心工具 */
+const AUTO_CORE_TOOL_NAMES = ['read', 'bash', 'edit', 'write']
+/** 自动模式的元工具：只负责搜索和激活，不直接干活 */
+const AUTO_META_TOOL_NAMES = ['find_tools', 'use_tools']
+const AUTO_META_TOOL_SET = new Set(AUTO_META_TOOL_NAMES)
+
+function normalizeToolSpec(spec) {
+  if (!spec || typeof spec !== 'object') return null
+  const tools = Array.isArray(spec.tools) ? spec.tools.map((name) => String(name)) : []
+  return {
+    modeId: typeof spec.modeId === 'string' && spec.modeId ? spec.modeId : undefined,
+    modeName: typeof spec.modeName === 'string' && spec.modeName ? spec.modeName : undefined,
+    tools,
+    all: spec.all === true,
+    auto: spec.auto === true
+  }
 }
+
+function registeredToolNames(agentSession) {
+  return (agentSession?.getAllTools?.() ?? []).map((tool) => tool.name)
+}
+
+function autoToolNames(agentSession) {
+  const available = new Set(registeredToolNames(agentSession))
+  return [...AUTO_CORE_TOOL_NAMES, ...AUTO_META_TOOL_NAMES].filter((name) => available.has(name))
+}
+
+function resolveToolNames(agentSession, spec) {
+  if (spec.auto) return autoToolNames(agentSession)
+  const available = new Set(registeredToolNames(agentSession))
+  const wanted = spec.all
+    ? [...available].filter((name) => !AUTO_META_TOOL_SET.has(name))
+    : spec.tools.filter((name) => available.has(name))
+  return [...new Set(wanted)]
+}
+
+function applyToolSpec(agentSession, spec) {
+  agentSession.setActiveToolsByName(resolveToolNames(agentSession, spec))
+}
+
+function toolModePayload(spec) {
+  return { modeId: spec?.modeId, modeName: spec?.modeName }
+}
+
+/** 会话文件落盘后，把当前工具模式补写进元数据 */
+function persistActiveToolSpec() {
+  const file = session?.sessionFile
+  if (!file || !activeToolSpec) return
+  writeSessionMetaRecord(file, { toolSpec: activeToolSpec })
+}
+
+let autoToolDefs = null
+
+/** 自动模式的两个元工具，实现在 auto-tools.mjs 里，子代理加载同一个文件 */
+function autoToolDefinitions() {
+  if (autoToolDefs) return autoToolDefs
+  autoToolDefs = createAutoToolDefinitions({
+    getAllTools: () => session?.getAllTools?.() ?? [],
+    getActiveTools: () => session?.getActiveToolNames?.() ?? [],
+    setActiveTools: (names) => session?.setActiveToolsByName?.(names),
+    onChange: (active) => send({ type: 'tools', active }),
+    metaTools: AUTO_META_TOOL_NAMES
+  })
+  return autoToolDefs
+}
+
+/** 子代理自动模式要加载的扩展路径（和主会话共用同一份实现） */
+const AUTO_TOOLS_EXTENSION_PATH = join(dirname(fileURLToPath(import.meta.url)), 'auto-tools.mjs')
 
 async function updateModelEntry(command) {
   const { getAgentDir } = await ensureSdk()
@@ -2477,7 +2595,16 @@ function attachSession(agentSession) {
   // hasUI 必须为 true，否则扩展的后台结果投递链路整段不工作
   void Promise.resolve(
     agentSession.bindExtensions?.({ uiContext: headlessUIContext(), mode: 'rpc' })
-  ).catch((error) => log('bindExtensions failed', String(error)))
+  )
+    .then(() => {
+      // 扩展（MCP、computer_* 等）是在绑定后才注册进工具表的，
+      // 建会话时立刻应用「全部」会漏掉它们，所以绑定完成后再套一次
+      if (!activeToolSpec || agentSession !== session) return
+      applyToolSpec(agentSession, activeToolSpec)
+      persistActiveToolSpec()
+      send({ type: 'tools', active: agentSession.getActiveToolNames(), ...toolModePayload(activeToolSpec) })
+    })
+    .catch((error) => log('bindExtensions failed', String(error)))
 
   agentSession.agent.beforeToolCall = async (context, signal) => {
     const toolCall = context.toolCall
@@ -2497,6 +2624,7 @@ function attachSession(agentSession) {
       case 'agent_start':
         runTurnFiles = new Map()
         pendingDiffTasks.clear()
+        persistActiveToolSpec()
         send({ type: 'run-start' })
         break
       case 'message_update': {
@@ -2680,7 +2808,16 @@ async function truncateSessionForEdit(entryId, replaceLast) {
   await startPiSession({ file, newCwd: cwd ?? process.cwd(), silent: true })
 }
 
-async function startPiSession({ file, newCwd, model, tools, all, sessionManager: providedManager, silent }) {
+async function startPiSession({
+  file,
+  newCwd,
+  model,
+  tools,
+  all,
+  toolSpec,
+  sessionManager: providedManager,
+  silent
+}) {
   const { createAgentSession, SessionManager, SettingsManager, getAgentDir } = await ensureSdk()
   disposeSession()
 
@@ -2696,7 +2833,9 @@ async function startPiSession({ file, newCwd, model, tools, all, sessionManager:
     agentDir,
     modelRuntime: await ensureRuntime(),
     sessionManager,
-    settingsManager
+    settingsManager,
+    // 自动模式的两个元工具常驻注册但默认不激活，切到自动模式时直接启用
+    customTools: autoToolDefinitions()
   }
   const preferred = model ?? preferredDefaultModel ?? selectedModel
   if (preferred) {
@@ -2705,9 +2844,18 @@ async function startPiSession({ file, newCwd, model, tools, all, sessionManager:
   }
 
   const { session: created } = await createAgentSession(options)
-  if (!all && Array.isArray(tools)) {
-    const available = new Set((created.getAllTools?.() ?? []).map((tool) => tool.name))
-    created.setActiveToolsByName(tools.filter((name) => available.has(name)))
+  // 会话自己存过的模式优先（重新打开历史会话），否则用调用方给的模式（新建会话）
+  const metaFile = file ?? providedManager?.sessionFile ?? null
+  const storedSpec = metaFile ? normalizeToolSpec(readSessionMetaRecord(metaFile)?.toolSpec) : null
+  const requestedSpec = normalizeToolSpec(
+    toolSpec ?? (Array.isArray(tools) || all ? { tools, all } : null)
+  )
+  const appliedSpec = storedSpec ?? requestedSpec
+  if (appliedSpec) {
+    applyToolSpec(created, appliedSpec)
+    activeToolSpec = appliedSpec
+  } else {
+    activeToolSpec = null
   }
   session = created
   selectedModel = toModelInfo(created.model) ?? selectedModel
@@ -2716,7 +2864,8 @@ async function startPiSession({ file, newCwd, model, tools, all, sessionManager:
   attachSession(created)
 
   const meta = sessionMeta()
-  send({ type: 'tools', active: created.getActiveToolNames() })
+  persistActiveToolSpec()
+  send({ type: 'tools', active: created.getActiveToolNames(), ...toolModePayload(activeToolSpec) })
   if (silent) return
   const transcript = buildTranscript(created)
   send({
@@ -2727,7 +2876,8 @@ async function startPiSession({ file, newCwd, model, tools, all, sessionManager:
     model: toModelInfo(created.model),
     thinking,
     context: contextInfo(),
-    usage: sessionUsage(created)
+    usage: sessionUsage(created),
+    ...toolModePayload(activeToolSpec)
   })
 }
 
@@ -2743,10 +2893,37 @@ async function handlePi(command) {
       break
     }
     case 'new-session':
-      await startPiSession({ newCwd: command.cwd ?? cwd, tools: command.tools, all: command.all })
+      await startPiSession({
+        newCwd: command.cwd ?? cwd,
+        tools: command.tools,
+        all: command.all,
+        toolSpec:
+          Array.isArray(command.tools) || command.all || command.auto
+            ? {
+                modeId: command.modeId,
+                modeName: command.modeName,
+                tools: command.tools ?? [],
+                all: command.all,
+                auto: command.auto
+              }
+            : undefined
+      })
       break
     case 'open-session':
-      await startPiSession({ file: command.file, newCwd: cwd })
+      await startPiSession({
+        file: command.file,
+        newCwd: cwd,
+        toolSpec:
+          Array.isArray(command.tools) || command.all || command.auto || command.modeId
+            ? {
+                modeId: command.modeId,
+                modeName: command.modeName,
+                tools: command.tools ?? [],
+                all: command.all,
+                auto: command.auto
+              }
+            : undefined
+      })
       break
     case 'list-sessions':
       send({ type: 'sessions', sessions: await listSessions() })
@@ -2780,6 +2957,7 @@ async function handlePi(command) {
     case 'prompt': {
       if (!session) throw new Error('没有活动会话')
       await submitPrompt(command)
+      persistActiveToolSpec()
       break
     }
     case 'abort':
@@ -2851,12 +3029,17 @@ async function handlePi(command) {
     }
     case 'set-active-tools': {
       if (!session) throw new Error('没有活动会话')
-      const available = new Set(allToolNames())
-      const chosen = command.all
-        ? [...available]
-        : (command.tools ?? []).filter((name) => available.has(name))
-      session.setActiveToolsByName(chosen)
-      send({ type: 'tools', active: session.getActiveToolNames() })
+      const spec = normalizeToolSpec({
+        modeId: command.modeId,
+        modeName: command.modeName,
+        tools: command.tools ?? [],
+        all: command.all,
+        auto: command.auto
+      })
+      applyToolSpec(session, spec)
+      activeToolSpec = spec
+      persistActiveToolSpec()
+      send({ type: 'tools', active: session.getActiveToolNames(), ...toolModePayload(spec) })
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }

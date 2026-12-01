@@ -32,6 +32,13 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 
 /** 单个工作区的完整状态。切换工作区时整体保留，后台 agent 继续跑。 */
 export const PRESET_MODES: ChatMode[] = [
+  {
+    id: 'auto',
+    name: '自动',
+    description: '首屏只挂 4 个核心工具，其余工具按需搜索并激活',
+    tools: [],
+    auto: true
+  },
   { id: 'standard', name: '标准', description: '可调用 4 个内置工具', tools: ['read', 'bash', 'edit', 'write'] },
   { id: 'read-only', name: '只读', description: '可调用 4 个只读内置工具', tools: ['read', 'grep', 'find', 'ls'] },
   { id: 'chat-only', name: '仅聊天', description: '不调用工具', tools: [] },
@@ -305,6 +312,7 @@ interface AppState {
     displayName?: string
     description?: string
     tools?: string[]
+    auto?: boolean
     loadSkills?: boolean
     loadExtensions?: boolean
     mcp?: boolean
@@ -658,7 +666,7 @@ export const useAppStore = create<AppState>((set, get) => {
     removingSource: null,
     settingsError: null,
     modes: DEFAULT_MODES,
-    currentModeId: 'standard',
+    currentModeId: 'auto',
     toolsOpen: false,
     files: [],
     dirPath: '',
@@ -723,7 +731,7 @@ export const useAppStore = create<AppState>((set, get) => {
         codeFontFamily: settings.codeFontFamily ?? '',
         codeFontSize: settings.codeFontSize ?? DEFAULT_FONT_SIZE,
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
-        currentModeId: settings.defaultModeId ?? 'standard',
+        currentModeId: settings.defaultModeId ?? 'auto',
         recentWorkspaces: settings.recentWorkspaces,
         defaultWorkspace: settings.defaultWorkspace ?? null,
         scratchWorkspace: scratch || null,
@@ -777,7 +785,16 @@ export const useAppStore = create<AppState>((set, get) => {
           if (forceNewWorkspace === workspace) {
             forceNewWorkspace = null
             patchSlice(workspace, { pendingOpenFile: null })
-            window.pi.send(workspace, { type: 'new-session', cwd: workspace })
+            const forcedMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+            window.pi.send(workspace, {
+              type: 'new-session',
+              cwd: workspace,
+              tools: forcedMode.tools,
+              all: forcedMode.all,
+              auto: forcedMode.auto,
+              modeId: forcedMode.id,
+              modeName: forcedMode.name
+            })
             break
           }
           const candidates = event.sessions.filter((item) => item.cwd === workspace)
@@ -785,9 +802,27 @@ export const useAppStore = create<AppState>((set, get) => {
           const wanted = target && candidates.some((item) => item.file === target) ? target : candidates[0]?.file
           if (wanted) {
             patchSlice(workspace, { sessionLoading: true })
-            window.pi.send(workspace, { type: 'open-session', file: wanted })
+            const openMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+            window.pi.send(workspace, {
+              type: 'open-session',
+              file: wanted,
+              tools: openMode.tools,
+              all: openMode.all,
+              auto: openMode.auto,
+              modeId: openMode.id,
+              modeName: openMode.name
+            })
           } else {
-            window.pi.send(workspace, { type: 'new-session', cwd: workspace })
+            const freshMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+            window.pi.send(workspace, {
+              type: 'new-session',
+              cwd: workspace,
+              tools: freshMode.tools,
+              all: freshMode.all,
+              auto: freshMode.auto,
+              modeId: freshMode.id,
+              modeName: freshMode.name
+            })
           }
           break
         }
@@ -828,7 +863,12 @@ export const useAppStore = create<AppState>((set, get) => {
             pendingNotice: null,
             // 历史会话用宿主重建的轨迹；轮次序号取轨迹里最大的那个
             trace: event.trace ?? [],
-            traceTurn: (event.trace ?? []).reduce((max, item) => Math.max(max, item.turn), 0)
+            traceTurn: (event.trace ?? []).reduce((max, item) => Math.max(max, item.turn), 0),
+            // 宿主还原会话时会告诉我们这个会话实际用的工具模式，
+            // 再用全局默认模式显示就会「标签说全部、实际只有默认工具」
+            ...(event.modeId !== undefined || event.modeName !== undefined
+              ? { modeId: event.modeId, modeName: event.modeName }
+              : {})
           })
           if (event.session.file && workspace === get().active) {
             void window.pi.updateSettings({ lastSessionFile: event.session.file })
@@ -869,7 +909,12 @@ export const useAppStore = create<AppState>((set, get) => {
           })
           break
         case 'tools':
-          patchSlice(workspace, { activeTools: event.active })
+          patchSlice(workspace, {
+            activeTools: event.active,
+            ...('modeId' in event || 'modeName' in event
+              ? { modeId: event.modeId, modeName: event.modeName }
+              : {})
+          })
           break
         case 'files':
           // 文件面板/补全是全局单实例：只接受当前工作区的事件
@@ -1524,7 +1569,15 @@ export const useAppStore = create<AppState>((set, get) => {
         modeId: mode.id,
         modeName: mode.name
       })
-      window.pi.send(workspace, { type: 'new-session', cwd: workspace, tools: mode.tools, all: mode.all })
+      window.pi.send(workspace, {
+        type: 'new-session',
+        cwd: workspace,
+        tools: mode.tools,
+        all: mode.all,
+        auto: mode.auto,
+        modeId: mode.id,
+        modeName: mode.name
+      })
     },
 
     selectMode(mode) {
@@ -1533,7 +1586,14 @@ export const useAppStore = create<AppState>((set, get) => {
       void window.pi.updateSettings({ defaultModeId: mode.id })
       if (!workspace) return
       patchSlice(workspace, { modeId: mode.id, modeName: mode.name })
-      window.pi.send(workspace, { type: 'set-active-tools', tools: mode.tools, all: mode.all })
+      window.pi.send(workspace, {
+        type: 'set-active-tools',
+        tools: mode.tools,
+        all: mode.all,
+        auto: mode.auto,
+        modeId: mode.id,
+        modeName: mode.name
+      })
     },
 
     openTools() {
@@ -1549,8 +1609,9 @@ export const useAppStore = create<AppState>((set, get) => {
     setActiveTools(tools) {
       const workspace = get().active
       if (!workspace) return
-      patchSlice(workspace, { activeTools: tools })
-      window.pi.send(workspace, { type: 'set-active-tools', tools })
+      // 手动勾选不再对应任何预设模式，标签显示「自定义」
+      patchSlice(workspace, { activeTools: tools, modeId: undefined, modeName: '自定义' })
+      window.pi.send(workspace, { type: 'set-active-tools', tools, modeName: '自定义' })
     },
 
     saveMode(mode) {
@@ -1597,7 +1658,16 @@ export const useAppStore = create<AppState>((set, get) => {
         sessionLoading: true,
         queuedPrompts: []
       })
-      window.pi.send(workspace, { type: 'open-session', file })
+      const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+      window.pi.send(workspace, {
+        type: 'open-session',
+        file,
+        tools: mode.tools,
+        all: mode.all,
+        auto: mode.auto,
+        modeId: mode.id,
+        modeName: mode.name
+      })
     },
 
     openSessionAndRead(workspace, file) {

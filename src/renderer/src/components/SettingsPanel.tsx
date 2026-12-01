@@ -463,13 +463,25 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
                 <div className="settings-row-title">
                   {mode.name}
                   <span className="tag">
-                    {mode.all ? '全部工具' : mode.tools.length === 0 ? '不使用工具' : `${mode.tools.length} 个工具`}
+                    {mode.auto
+                      ? '按需启用'
+                      : mode.all
+                        ? '全部工具'
+                        : mode.tools.length === 0
+                          ? '不使用工具'
+                          : `${mode.tools.length} 个工具`}
                   </span>
                   {preset ? <span className="tag">内置</span> : null}
                 </div>
                 <div className="settings-row-sub">{mode.description || '没有描述'}</div>
                 <div className="settings-row-sub mode-tools-line">
-                  {mode.all ? '工具：全部' : mode.tools.length > 0 ? `工具：${mode.tools.join(' · ')}` : '工具：无（仅聊天）'}
+                  {mode.auto
+                    ? '工具：核心 4 个 + 按需搜索'
+                    : mode.all
+                      ? '工具：全部'
+                      : mode.tools.length > 0
+                        ? `工具：${mode.tools.join(' · ')}`
+                        : '工具：无（仅聊天）'}
                 </div>
               </div>
               {preset ? null : (
@@ -973,6 +985,7 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
     displayName: '',
     description: '',
     tools: ['read', 'grep', 'find', 'ls'] as string[],
+    auto: true,
     loadSkills: false,
     loadExtensions: false,
     mcp: false,
@@ -1002,6 +1015,7 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
       displayName: form.displayName.trim() || undefined,
       description: form.description.trim() || undefined,
       tools: form.tools,
+      auto: form.auto,
       loadSkills: form.loadSkills,
       loadExtensions: form.loadExtensions,
       mcp: form.mcp,
@@ -1068,21 +1082,54 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
           </div>
 
           <div className="subagent-section">
-            <div className="subagent-label">工具</div>
+            <div className="subagent-label">工具模式</div>
             <div className="subagent-options">
-              {SUBAGENT_TOOL_OPTIONS.map((tool) => (
-                <label className="subagent-option" key={tool}>
-                  <input
-                    className="subagent-checkbox"
-                    type="checkbox"
-                    checked={form.tools.includes(tool)}
-                    onChange={() => toggleTool(tool)}
-                  />
-                  <span className="mono">{tool}</span>
-                </label>
-              ))}
+              <label className="subagent-option">
+                <input
+                  className="subagent-checkbox"
+                  type="radio"
+                  name="subagent-tool-mode"
+                  checked={form.auto}
+                  onChange={() => setForm({ ...form, auto: true })}
+                />
+                <span>自动（内置工具 + 按需搜索）</span>
+              </label>
+              <label className="subagent-option">
+                <input
+                  className="subagent-checkbox"
+                  type="radio"
+                  name="subagent-tool-mode"
+                  checked={!form.auto}
+                  onChange={() => setForm({ ...form, auto: false })}
+                />
+                <span>手动选择</span>
+              </label>
             </div>
+            {form.auto ? (
+              <div className="settings-row-sub">
+                自动挂载内置工具（read、bash、edit、write、grep、find、ls），扩展工具由子代理用 find_tools 搜索、use_tools 激活，不用手动勾选。
+              </div>
+            ) : null}
           </div>
+
+          {form.auto ? null : (
+            <div className="subagent-section">
+              <div className="subagent-label">工具</div>
+              <div className="subagent-options">
+                {SUBAGENT_TOOL_OPTIONS.map((tool) => (
+                  <label className="subagent-option" key={tool}>
+                    <input
+                      className="subagent-checkbox"
+                      type="checkbox"
+                      checked={form.tools.includes(tool)}
+                      onChange={() => toggleTool(tool)}
+                    />
+                    <span className="mono">{tool}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="subagent-section">
             <div className="subagent-label">资源</div>
@@ -1255,13 +1302,18 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
                   <span className="tag mono">{profile.name}</span>
                 ) : null}
                 <span className="tag">{profile.scope === 'project' ? '项目' : '全局'}</span>
+                {profile.auto ? <span className="tag">自动</span> : null}
                 {profile.model ? <span className="tag mono">{profile.model}</span> : null}
               </div>
               <div className="settings-row-sub">{profile.description || '没有描述'}</div>
               <div className="settings-row-meta">
                 <span>
                   <span className="meta-label">工具</span>{' '}
-                  {profile.tools.length > 0 ? profile.tools.join(', ') : '无'}
+                  {profile.auto
+                    ? '内置工具 + 按需搜索'
+                    : profile.tools.length > 0
+                      ? profile.tools.join(', ')
+                      : '无'}
                 </span>
                 {profile.loadSkills ? <span>技能</span> : null}
                 {profile.loadExtensions ? <span>扩展</span> : null}

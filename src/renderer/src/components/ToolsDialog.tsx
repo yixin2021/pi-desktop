@@ -10,20 +10,25 @@ export function ToolsDialog(): ReactElement | null {
   const setActiveTools = useAppStore((state) => state.setActiveTools)
   const { activeTools, modeName } = useWorkspace()
   const [selected, setSelected] = useState<string[]>([])
-  const initialized = useRef(false)
+  // 用户动过勾选后就不再被宿主的 tools 事件覆盖，避免刚勾完就被同步回去
+  const dirty = useRef(false)
 
   const tools = settings?.tools ?? []
 
   useEffect(() => {
     if (!open) {
-      initialized.current = false
+      dirty.current = false
       return
     }
-    if (initialized.current || tools.length === 0) return
+    if (dirty.current || tools.length === 0) return
     const all = tools.map((tool) => tool.name)
     setSelected(activeTools.length > 0 ? activeTools.filter((name) => all.includes(name)) : all)
-    initialized.current = true
   }, [open, settings, activeTools, tools])
+
+  const updateSelected = (next: string[]): void => {
+    dirty.current = true
+    setSelected(next)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -56,11 +61,11 @@ export function ToolsDialog(): ReactElement | null {
           <button
             className="settings-ghost"
             type="button"
-            onClick={() => setSelected(tools.map((tool) => tool.name))}
+            onClick={() => updateSelected(tools.map((tool) => tool.name))}
           >
             全选
           </button>
-          <button className="settings-ghost" type="button" onClick={() => setSelected([])}>
+          <button className="settings-ghost" type="button" onClick={() => updateSelected([])}>
             清空
           </button>
           <span className="settings-toolbar-count">
@@ -68,7 +73,7 @@ export function ToolsDialog(): ReactElement | null {
           </span>
         </div>
 
-        <ToolChecklist tools={tools} selected={selected} onChange={setSelected} />
+        <ToolChecklist tools={tools} selected={selected} onChange={updateSelected} />
 
         <footer className="modal-foot">
           <button className="settings-ghost" type="button" onClick={close}>

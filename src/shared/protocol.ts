@@ -62,6 +62,8 @@ export interface ChatMode {
   tools: string[]
   /** true 表示全部工具 */
   all?: boolean
+  /** 自动模式：首屏只挂核心工具，其余工具由模型用 find_tools + use_tools 按需激活 */
+  auto?: boolean
 }
 
 export interface McpServerInfo {
@@ -122,6 +124,8 @@ export interface SubagentProfileInfo {
   description: string
   model: string
   tools: string[]
+  /** 自动模式：工具由子代理自己按需搜索并激活 */
+  auto?: boolean
   loadSkills: boolean
   loadExtensions: boolean
   mcp: boolean
@@ -386,8 +390,25 @@ export interface ApprovalRequest {
 
 export type HostCommand =
   | { type: 'init'; cwd: string; model?: { provider: string; modelId: string } }
-  | { type: 'new-session'; cwd?: string; tools?: string[]; all?: boolean }
-  | { type: 'open-session'; file: string }
+  | {
+      type: 'new-session'
+      cwd?: string
+      tools?: string[]
+      all?: boolean
+      auto?: boolean
+      modeId?: string
+      modeName?: string
+    }
+  | {
+      type: 'open-session'
+      file: string
+      /** 会话自己没有存过工具模式时的兜底：沿用当前模式 */
+      tools?: string[]
+      all?: boolean
+      auto?: boolean
+      modeId?: string
+      modeName?: string
+    }
   | { type: 'list-sessions' }
   | { type: 'list-models' }
   | {
@@ -440,6 +461,8 @@ export type HostCommand =
       displayName?: string
       description?: string
       tools?: string[]
+      /** 自动模式：子代理自动挂内置工具，扩展工具用 find_tools/use_tools 按需激活 */
+      auto?: boolean
       loadSkills?: boolean
       loadExtensions?: boolean
       mcp?: boolean
@@ -451,7 +474,14 @@ export type HostCommand =
       runInBackground?: boolean
       prompt?: string
     }
-  | { type: 'set-active-tools'; tools: string[]; all?: boolean }
+  | {
+      type: 'set-active-tools'
+      tools: string[]
+      all?: boolean
+      auto?: boolean
+      modeId?: string
+      modeName?: string
+    }
   | {
       type: 'update-model'
       provider: string
@@ -494,6 +524,9 @@ export type HostEvent =
       context?: ContextInfo
       /** 恢复历史会话时的累计用量，让状态栏直接有数而不是等下一轮 */
       usage?: UsageInfo
+      /** 这个会话实际使用的工具模式；自定义选择时 modeId 为空 */
+      modeId?: string
+      modeName?: string
     }
   | { type: 'session-meta'; session: SessionMeta }
   | { type: 'sessions'; sessions: SessionMeta[] }
@@ -522,7 +555,7 @@ export type HostEvent =
   | { type: 'settings'; snapshot: SettingsSnapshot }
   | { type: 'archived'; sessions: ArchivedSession[] }
   | { type: 'settings-error'; message: string }
-  | { type: 'tools'; active: string[] }
+  | { type: 'tools'; active: string[]; modeId?: string; modeName?: string }
   | { type: 'files'; files: WorkspaceFile[] }
   | { type: 'dir-entries'; path: string; entries: DirEntry[] }
   | ({ type: 'file-preview' } & FilePreview)
