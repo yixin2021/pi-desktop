@@ -342,6 +342,8 @@ export interface UserItem {
   entryId?: string
   /** 这条消息附带的引用（文件/图片/片段），仅用于回显 */
   refs?: ComposerRef[]
+  /** 运行中插入的引导消息，界面上要标出来区别于普通提问 */
+  steer?: boolean
 }
 
 export interface AssistantItem {

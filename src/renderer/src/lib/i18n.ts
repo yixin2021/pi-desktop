@@ -351,6 +351,13 @@ const DICT: Record<string, string> = {
   '展开 Diff': 'Show diff',
   '收起 Diff': 'Hide diff',
   '正在编辑消息，发送后将替换原消息': 'Editing message; sending will replace the original',
+  引导: 'Guidance',
+  发送引导: 'Send guidance',
+  '发送引导（插入当前对话）': 'Send guidance (inserts into the current turn)',
+  '运行中也能补充要求，Enter 立即引导，Shift+Enter 换行':
+    'Add requirements while running; Enter sends guidance, Shift+Enter for a new line',
+  'pi 正在执行，现在发消息会作为引导插入当前这一轮':
+    'pi is running; a message now becomes guidance inserted into the current turn',
   移除引用: 'Remove reference',
   '引用本机文件或图片': 'Attach a local file or image',
   松开以引用这个文件: 'Drop to reference this file',

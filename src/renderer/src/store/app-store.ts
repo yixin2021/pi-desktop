@@ -1530,6 +1530,8 @@ export const useAppStore = create<AppState>((set, get) => {
           id: nextId('u'),
           text: displayText,
           at: Date.now(),
+          // 流式期间发送就是引导：标出来，界面上能区分于普通提问
+          ...(slice.streaming ? { steer: true } : {}),
           ...(refs.length > 0 ? { refs } : {})
         }
         return {

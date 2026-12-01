@@ -654,6 +654,24 @@ button {
   word-break: break-word;
 }
 
+/* 引导消息：运行中插入的要求，用左侧强调线区分于普通提问 */
+.user-steer-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.msg.user.is-steer .user-bubble {
+  border-left: 2px solid var(--accent);
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
 .msg.assistant {
   display: flex;
   gap: 12px;
@@ -1627,6 +1645,20 @@ button {
 .send-button.is-stop {
   background: var(--ink-button);
   color: var(--bg-base);
+}
+/* 运行中的发送按钮是「引导」：用描边区分于停止按钮 */
+.send-button.is-guide {
+  background: transparent;
+  border: 1.5px solid var(--accent);
+  color: var(--accent);
+}
+.send-button.is-guide:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.send-button.is-guide:disabled {
+  border-color: var(--border-2);
+  color: var(--label-4);
+  background: transparent;
 }
 [data-theme='dark'] .send-button {
   color: #0f1115;
@@ -4498,6 +4530,24 @@ button {
 .composer-edit button:hover {
   background: var(--hover);
   color: var(--label-1);
+}
+
+/* 运行中的引导提示：告诉用户现在发消息会插进当前这一轮 */
+.composer-guide-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 5px 9px;
+  border: 0.5px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--label-2);
+  font-size: 11px;
+}
+.composer-guide-hint svg {
+  flex: none;
+  color: var(--accent);
 }
 
 /* 本轮变更文件更醒目 */

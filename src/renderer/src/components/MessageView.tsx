@@ -25,7 +25,14 @@ function UserMessage({ item }: { item: UserItem }): ReactElement {
   }
 
   return (
-    <div className="msg user">
+    <div className={`msg user ${item.steer ? 'is-steer' : ''}`}>
+      {/* 引导消息：运行中插入的要求，不是新一轮提问 */}
+      {item.steer ? (
+        <div className="user-steer-tag">
+          <Icon name="sparkle" size={10} />
+          引导
+        </div>
+      ) : null}
       {refs.length > 0 ? (
         <div className="user-refs">
           {refs.map((ref) => (

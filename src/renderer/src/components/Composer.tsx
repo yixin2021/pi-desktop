@@ -603,6 +603,13 @@ export function Composer(): ReactElement {
             </button>
           </div>
         ) : null}
+        {/* 运行中：说明现在发消息是「引导」，不会另起一轮 */}
+        {streaming && !editing ? (
+          <div className="composer-guide-hint">
+            <Icon name="sparkle" size={11} />
+            <span>pi 正在执行，现在发消息会作为引导插入当前这一轮</span>
+          </div>
+        ) : null}
         {refs.length > 0 ? (
           <div className="composer-refs">
             {refs.map((refItem) => (
@@ -623,7 +630,11 @@ export function Composer(): ReactElement {
             ref={ref}
             value={text}
             rows={1}
-            placeholder="给 pi 布置一个任务，Enter 发送，Shift+Enter 换行"
+            placeholder={
+              streaming
+                ? '运行中也能补充要求，Enter 立即引导，Shift+Enter 换行'
+                : '给 pi 布置一个任务，Enter 发送，Shift+Enter 换行'
+            }
             onChange={(event) => {
               setText(event.target.value)
               updateSuggestion(event.target.value, event.target.selectionStart ?? event.target.value.length)
@@ -641,9 +652,21 @@ export function Composer(): ReactElement {
           <div className="composer-actions">
             <ModeMenu />
             {streaming ? (
-              <button className="send-button is-stop" type="button" title="停止" onClick={abort}>
-                <Icon name="stop" size={14} />
-              </button>
+              <>
+                {/* 运行中也能发消息：这是「引导」，会插进当前这一轮而不是排队等下一轮 */}
+                <button
+                  className="send-button is-guide"
+                  type="button"
+                  title="发送引导（插入当前对话）"
+                  disabled={!text.trim() && refs.length === 0}
+                  onClick={submit}
+                >
+                  <Icon name="send" size={15} />
+                </button>
+                <button className="send-button is-stop" type="button" title="停止" onClick={abort}>
+                  <Icon name="stop" size={14} />
+                </button>
+              </>
             ) : (
               <button
                 className="send-button"
