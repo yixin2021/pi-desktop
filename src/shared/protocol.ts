@@ -633,6 +633,8 @@ export const SCRATCH_WORKSPACE = 'scratch'
 export interface OpenerOption {
   id: string
   label: string
+  /** app 图标（PNG data URL），取不到时省略 */
+  icon?: string
 }
 
 export interface DesktopSettings {

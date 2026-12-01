@@ -317,9 +317,9 @@ function registerIpc(): void {
 
   ipcMain.handle('pi:open-path', async (_event, path: string) => {
     if (typeof path !== 'string' || !existsSync(path)) return '文件不存在'
-    // 设置了默认编辑器就交给它，否则走系统默认程序
-    const preferred = await openWithApp(path, getSettings().fileOpener)
-    if (preferred === null) return null
+    // 设置了默认编辑器就交给它；没配或那个 app 已经不在，退回系统默认程序
+    const handled = await openWithApp(path, getSettings().fileOpener)
+    if (handled.handled) return handled.error
     const error = await shell.openPath(path)
     return error || null
   })

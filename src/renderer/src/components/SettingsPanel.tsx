@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type {
   ArchivedSession,
   ChatMode,
@@ -89,7 +89,9 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   const deleteMode = useAppStore((state) => state.deleteMode)
   const fileOpener = useAppStore((state) => state.fileOpener)
   const setFileOpener = useAppStore((state) => state.setFileOpener)
-  const [openers, setOpeners] = useState<Array<{ id: string; label: string }>>([])
+  const [openers, setOpeners] = useState<Array<{ id: string; label: string; icon?: string }>>([])
+  const [openerOpen, setOpenerOpen] = useState(false)
+  const openerRef = useRef<HTMLDivElement | null>(null)
   const [editing, setEditing] = useState<ChatMode | null>(null)
   const [form, setForm] = useState({ name: '', description: '', tools: [] as string[] })
 
@@ -97,6 +99,17 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   useEffect(() => {
     void window.pi.listOpeners().then(setOpeners).catch(() => setOpeners([]))
   }, [])
+
+  // 点外面收起编辑器下拉
+  useEffect(() => {
+    if (!openerOpen) return
+    const onDown = (event: MouseEvent): void => {
+      if (openerRef.current?.contains(event.target as Node)) return
+      setOpenerOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [openerOpen])
 
   const beginNew = (): void => {
     setEditing({ id: `mode-${Date.now()}`, name: '', tools: [] })
@@ -129,17 +142,55 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
             <div className="settings-row-title">默认打开方式</div>
             <div className="settings-row-sub">在产物、文件面板里双击打开文件时用哪个应用</div>
           </div>
-          <select
-            className="settings-select"
-            value={fileOpener}
-            onChange={(event) => setFileOpener(event.target.value)}
-          >
-            {openers.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          <div className="opener-picker" ref={openerRef}>
+            <button
+              className={`opener-trigger ${openerOpen ? 'is-open' : ''}`}
+              type="button"
+              onClick={() => setOpenerOpen(!openerOpen)}
+            >
+              {(() => {
+                const current = openers.find((item) => item.id === fileOpener)
+                return (
+                  <>
+                    {current?.icon ? (
+                      <img className="opener-icon" src={current.icon} alt="" />
+                    ) : (
+                      <span className="opener-icon is-fallback">
+                        <Icon name="monitor" size={12} />
+                      </span>
+                    )}
+                    <span className="opener-label">{current?.label ?? '系统默认'}</span>
+                  </>
+                )
+              })()}
+              <Icon name="chevron-down" size={11} />
+            </button>
+            {openerOpen ? (
+              <div className="opener-menu">
+                {openers.map((option) => (
+                  <button
+                    key={option.id}
+                    className={`opener-item ${option.id === fileOpener ? 'is-active' : ''}`}
+                    type="button"
+                    onClick={() => {
+                      setFileOpener(option.id)
+                      setOpenerOpen(false)
+                    }}
+                  >
+                    {option.icon ? (
+                      <img className="opener-icon" src={option.icon} alt="" />
+                    ) : (
+                      <span className="opener-icon is-fallback">
+                        <Icon name="monitor" size={12} />
+                      </span>
+                    )}
+                    <span className="opener-label">{option.label}</span>
+                    {option.id === fileOpener ? <Icon name="check" size={12} /> : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
         <div className="settings-row">
           <div className="settings-row-main">
