@@ -1,0 +1,112 @@
+/**
+ * electron-builder afterPack 钩子：清理运行时用不到的文件。
+ *
+ * 体积大头不是业务代码（app.asar 只有 5M），而是 pi SDK 的传递依赖：
+ * openai / @anthropic-ai / @google / @aws-sdk 这几家 SDK 加起来 100M+，
+ * 里面塞了大量 source map 与 TypeScript 源码，运行时全都用不到。
+ *
+ * 只删这两类「运行时绝不会 import」的文件：
+ * - `.map`：source map，只在调试时用
+ * - `.ts`（非 .d.ts）：TypeScript 源码，运行的是编译后的 .js
+ *
+ * 刻意不按文件名匹配：pi SDK 的 dist/utils/changelog.js 是真实运行时模块，
+ * 早期版本按 changelog 名字匹配把它删掉，直接让 agent 起不来。
+ */
+const { readdirSync, statSync, rmSync } = require('node:fs')
+const { join, extname } = require('node:path')
+
+/**
+ * 目录名命中这些就整目录删掉：只放测试与覆盖率报告。
+ *
+ * 不要加 docs / doc：pi SDK 里有 dist/doc/directives.js 这类真实运行时模块，
+ * 按目录名猜「这是文档」会直接把 agent 搞挂（踩过两次）。
+ */
+const DROP_DIRS = new Set(['test', 'tests', '__tests__', 'coverage'])
+
+function shouldDropFile(name) {
+  const ext = extname(name)
+  if (ext === '.map') return true
+  if (ext === '.ts' && !name.endsWith('.d.ts')) return true
+  return false
+}
+
+let removedBytes = 0
+let removedFiles = 0
+
+function dirSize(dir) {
+  let total = 0
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) total += dirSize(full)
+    else {
+      try {
+        total += statSync(full).size
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return total
+}
+
+function walk(dir) {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (DROP_DIRS.has(entry.name)) {
+        try {
+          const size = dirSize(full)
+          rmSync(full, { recursive: true, force: true })
+          removedBytes += size
+          removedFiles += 1
+        } catch {
+          // 删不掉就跳过，不影响打包
+        }
+        continue
+      }
+      walk(full)
+      continue
+    }
+    if (!entry.isFile()) continue
+    if (!shouldDropFile(entry.name)) continue
+    try {
+      const size = statSync(full).size
+      rmSync(full, { force: true })
+      removedBytes += size
+      removedFiles += 1
+    } catch {
+      // 同上
+    }
+  }
+}
+
+exports.default = async function afterPack(context) {
+  const appOutDir = context.appOutDir
+  const resources = join(
+    appOutDir,
+    `${context.packager.appInfo.productFilename}.app`,
+    'Contents',
+    'Resources'
+  )
+  const unpacked = join(resources, 'app.asar.unpacked', 'node_modules')
+
+  const before = dirSize(unpacked)
+  walk(unpacked)
+  const after = dirSize(unpacked)
+
+  console.log(
+    `[slim] 清理 ${removedFiles} 项，${(before / 1024 / 1024).toFixed(1)}M -> ${(after / 1024 / 1024).toFixed(1)}M`
+  )
+}

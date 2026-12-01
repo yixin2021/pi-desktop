@@ -26,8 +26,7 @@
     "@earendil-works/pi-agent-core": "1.7.0",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
-    "electron-updater": "^6.8.11",
-    "highlight.js": "^11.12.0"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
@@ -37,6 +36,7 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "highlight.js": "^11.12.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
@@ -49,6 +49,7 @@
     "appId": "dev.pidesktop.app",
     "productName": "Pi Desktop",
     "copyright": "Pi Desktop",
+    "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "release",
       "buildResources": "build"
