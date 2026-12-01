@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { useAppStore } from '../store/app-store'
+import { useAppStore, DEFAULT_FILE_PANEL_WIDTH } from '../store/app-store'
 import { FileViewer } from './FileViewer'
 import { Icon } from './Icon'
 
@@ -31,6 +31,8 @@ export function FilePanel(): ReactElement | null {
   const refreshTree = useAppStore((state) => state.refreshTree)
   const referenceFiles = useAppStore((state) => state.referenceFiles)
   const quoteText = useAppStore((state) => state.quoteText)
+  const width = useAppStore((state) => state.filePanelWidth)
+  const setFilePanelWidth = useAppStore((state) => state.setFilePanelWidth)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<TreeMenu | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
@@ -38,6 +40,33 @@ export function FilePanel(): ReactElement | null {
   const [fullscreen, setFullscreen] = useState(false)
   const [selection, setSelection] = useState<{ x: number; y: number; bottom: number; text: string } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  /** 拖拽调整宽度中 */
+  const [resizing, setResizing] = useState(false)
+
+  // 拖拽调宽：从面板左边缘往左拖是变宽，所以用窗口右边界减鼠标位置
+  useEffect(() => {
+    if (!resizing) return
+    const onMove = (event: MouseEvent): void => {
+      setFilePanelWidth(window.innerWidth - event.clientX)
+    }
+    const onUp = (event: MouseEvent): void => {
+      setResizing(false)
+      setFilePanelWidth(window.innerWidth - event.clientX, true)
+    }
+    // 拖动时禁止选中文本，否则会选到面板里的内容
+    const prevCursor = document.body.style.cursor
+    const prevSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevSelect
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [resizing, setFilePanelWidth])
 
   // 全屏时 Esc 退出；面板关闭时也复位，避免下次打开还是全屏
   useEffect(() => {
@@ -183,7 +212,24 @@ export function FilePanel(): ReactElement | null {
   }
 
   return (
-    <aside className={`file-panel ${fullscreen ? 'is-fullscreen' : ''}`}>
+    <aside
+      className={`file-panel ${fullscreen ? 'is-fullscreen' : ''} ${resizing ? 'is-resizing' : ''}`}
+      style={fullscreen ? undefined : { width: `${width}px` }}
+    >
+      {/* 拖拽把手：贴左边缘，全屏时不需要 */}
+      {fullscreen ? null : (
+        <div
+          className="file-panel-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          title="拖动调整宽度"
+          onMouseDown={(event) => {
+            event.preventDefault()
+            setResizing(true)
+          }}
+          onDoubleClick={() => setFilePanelWidth(DEFAULT_FILE_PANEL_WIDTH, true)}
+        />
+      )}
       <header className="file-panel-head">
         <div className="file-panel-tabs">
           <button

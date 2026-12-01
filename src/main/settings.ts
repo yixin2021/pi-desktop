@@ -83,6 +83,12 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
     next.defaultWorkspace = null
   }
   next.recentWorkspaces = [...new Set(next.recentWorkspaces.filter((item) => existsSync(item)))].slice(0, 12)
+  // 面板宽度只接受合理数字，手改坏了就退回默认
+  if (next.filePanelWidth !== undefined) {
+    const width = Number(next.filePanelWidth)
+    if (!Number.isFinite(width) || width < 240 || width > 2000) delete next.filePanelWidth
+    else next.filePanelWidth = Math.round(width)
+  }
   cached = next
   try {
     writeFileSync(settingsPath(), JSON.stringify(withoutDevFields(next), null, 2), 'utf8')

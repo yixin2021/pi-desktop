@@ -170,6 +170,8 @@ interface AppState {
   theme: ThemeMode
   locale: Locale
   devExpandTools: boolean
+  /** 右侧文件面板宽度（像素），可拖拽调整 */
+  filePanelWidth: number
   initialized: boolean
   settingsOpen: boolean
   settings: SettingsSnapshot | null
@@ -301,6 +303,8 @@ interface AppState {
   listFiles: (query?: string) => void
   listDir: (path?: string) => void
   toggleFilePanel: () => void
+  /** 拖拽调整文件面板宽度；commit 为 true 时写入设置 */
+  setFilePanelWidth: (width: number, commit?: boolean) => void
   /** 在对话和执行轨迹之间切换 */
   setMainView: (view: 'chat' | 'trace') => void
   openFilePanel: (path?: string) => void
@@ -423,6 +427,12 @@ function appendTrace(item: ToolItem, next: ToolTraceEvent): ToolTraceEvent[] {
   return trace
 }
 
+/** 文件面板默认宽度与可拖拽范围 */
+export const DEFAULT_FILE_PANEL_WIDTH = 560
+export const MIN_FILE_PANEL_WIDTH = 320
+/** 至少给对话区留这么多，避免拖到把输入框挤成只剩图标 */
+export const FILE_PANEL_MIN_CHAT = 620
+
 let initialized = false
 let devAutoprompt: string | null = null
 let devAutoApprove = false
@@ -510,6 +520,7 @@ export const useAppStore = create<AppState>((set, get) => {
     dirPath: '',
     dirEntries: [],
     filePanelOpen: false,
+    filePanelWidth: DEFAULT_FILE_PANEL_WIDTH,
     mainView: 'chat' as const,
     openFiles: [],
     activeFile: null,
@@ -542,6 +553,7 @@ export const useAppStore = create<AppState>((set, get) => {
         theme: settings.theme,
         locale: settings.locale ?? 'en',
         devExpandTools: settings.devExpandTools ?? false,
+        filePanelWidth: settings.filePanelWidth ?? DEFAULT_FILE_PANEL_WIDTH,
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'standard',
         recentWorkspaces: settings.recentWorkspaces,
@@ -1537,6 +1549,15 @@ export const useAppStore = create<AppState>((set, get) => {
     toggleFilePanel() {
       if (get().filePanelOpen) get().closeFilePanel()
       else get().openFilePanel()
+    },
+
+    setFilePanelWidth(width, commit) {
+      // 上限按窗口宽度算：至少给对话区留出 FILE_PANEL_MIN_CHAT
+      const max = Math.max(MIN_FILE_PANEL_WIDTH, window.innerWidth - FILE_PANEL_MIN_CHAT)
+      const next = Math.round(Math.min(Math.max(width, MIN_FILE_PANEL_WIDTH), max))
+      set({ filePanelWidth: next })
+      // 拖动过程中不写盘，松手才持久化
+      if (commit) void window.pi.updateSettings({ filePanelWidth: next })
     },
 
     setMainView(view) {

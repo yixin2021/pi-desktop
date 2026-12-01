@@ -1464,10 +1464,23 @@ button {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  /* 对话区被压窄时，芯片组先收缩，别把右侧按钮挤出去 */
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .chip-wrap {
   position: relative;
+  min-width: 0;
+  /* 让芯片跟着容器一起缩，省略号才落在芯片内部而不是被外层裁掉 */
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+/* 只让第一个芯片（模型名，长度不可控）收缩，思考强度这类短标签保持原样 */
+.composer-chips .chip-wrap:not(:first-child) {
+  flex: none;
+  overflow: visible;
 }
 
 .chip {
@@ -1482,11 +1495,16 @@ button {
   color: var(--label-2);
   font-size: 12.5px;
   cursor: pointer;
-  max-width: 220px;
+  /* 对话区被压窄时跟着容器缩，不要硬撑 220px 溢出 */
+  max-width: min(220px, 100%);
+  /* 空间不够时跟着缩，而不是溢出盖住旁边的按钮 */
+  min-width: 0;
+  flex: 0 1 auto;
   white-space: nowrap;
   overflow: hidden;
 }
 .chip span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -4047,13 +4065,40 @@ button {
   flex-direction: column;
 }
 .file-panel {
+  /* 宽度由内联样式控制（可拖拽），这里只兜底 */
   width: min(560px, 46%);
   min-width: 320px;
   flex: none;
+  position: relative;
   display: flex;
   flex-direction: column;
   border-left: 0.5px solid var(--border-3);
   background: var(--bg-layer-1);
+}
+
+/* 左边缘的拖拽把手：命中区域比视觉宽度大，方便抓 */
+.file-panel-resizer {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+}
+.file-panel-resizer::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+.file-panel-resizer:hover::after,
+.file-panel.is-resizing .file-panel-resizer::after {
+  background: var(--accent);
 }
 
 /* 全屏查看：铺满会话区，但不盖住左侧项目/会话列表 */

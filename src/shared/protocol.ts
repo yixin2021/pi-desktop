@@ -656,4 +656,6 @@ export interface DesktopSettings {
   devExpandTools?: boolean
   /** 仅开发/自动化使用：按时间点自动切换工作区 */
   devSwitchPlan?: Array<{ workspace: string; afterMs: number }>
+  /** 右侧文件面板宽度（像素）；缺省用默认值 */
+  filePanelWidth?: number
 }
