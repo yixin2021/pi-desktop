@@ -36,7 +36,8 @@ export function SessionTargetBar(): ReactElement | null {
   const isRepo = !!git?.repo && !isScratch
   const branch = target.newBranch.trim() || target.branch || git?.branch || ''
   // 已经聊起来就不再需要选择落点
-  const conversationStarted = streaming || messages.some((item) => item.kind !== 'notice')
+  const conversationStarted =
+    streaming || messages.some((item) => item.kind !== 'notice' && item.kind !== 'context')
 
   useEffect(() => {
     let cancelled = false

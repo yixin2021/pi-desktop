@@ -626,6 +626,11 @@ const DICT: Record<string, string> = {
   已允许一次: 'Allowed once',
   会话已完成: 'Session finished',
   会话已跑完: 'Session finished',
+  本次会话上下文: 'Session context',
+  提示词上下文: 'Prompt context',
+  系统提示: 'System prompt',
+  上下文文件: 'Context files',
+  提示模板: 'Prompt templates',
   '请先选择或填写分支名': 'Pick or type a branch name first',
   未知原因: 'unknown reason'
 }
@@ -654,6 +659,9 @@ const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
   [/^(\d+) 分钟前$/, (m) => `${m[1]} min ago`],
   [/^还有 (\d+) 个会话$/, (m) => `${m[1]} more sessions`],
   [/^(\d+) 个工具$/, (m) => `${m[1]} tools`],
+  [/^思考 (.+) · (\d+) 个工具$/, (m) => `Thinking ${m[1]} · ${m[2]} tools`],
+  // 上下文说明卡的分组计数：技能 · 45
+  [/^(提示词上下文|上下文文件|技能|提示模板|扩展) · (\d+)$/, (m) => `${translate(m[1])} · ${m[2]}`],
   [/^(\d+) 个直出工具$/, (m) => `${m[1]} direct tools`],
   [/^(\d+)k 上下文$/, (m) => `${m[1]}k context`],
   [/^(\d+) 字$/, (m) => `${m[1]} chars`],

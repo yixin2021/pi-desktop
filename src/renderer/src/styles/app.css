@@ -2269,6 +2269,119 @@ button {
   color: var(--danger);
 }
 
+/*
+ * 会话顶部：本次实际注入的上下文。
+ * 和工具调用行保持同一种单行样式：图标 + 标题 + 灰色摘要 + 右侧箭头，
+ * 不铺底色，避免新会话一上来就是几块灰色大方块。
+ */
+.context-summary {
+  margin: 0 0 2px;
+  padding: 0;
+}
+.context-summary-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font-size: calc(13px * var(--ui-scale));
+  line-height: 24px;
+  text-align: left;
+  color: var(--label-1);
+  cursor: pointer;
+  transition: background 0.12s var(--ease), color 0.12s var(--ease);
+}
+.context-summary-head:hover {
+  background: var(--hover);
+}
+.context-icon {
+  color: var(--label-3);
+  display: inline-flex;
+  flex: none;
+}
+.context-title {
+  flex: none;
+}
+.context-sep {
+  width: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--label-4);
+  flex: none;
+}
+.context-brief {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-3);
+  font-size: calc(13px * var(--ui-scale));
+}
+.context-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.context-chevron {
+  color: var(--label-4);
+}
+.context-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 2px 0 6px 29px;
+  color: var(--label-3);
+  font-size: calc(11.5px * var(--ui-scale));
+}
+.context-chip {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--fill-1);
+  color: var(--label-2);
+  font-size: calc(11px * var(--ui-scale));
+}
+
+/* 提示词正文：按来源折起，展开后直接读注入的内容 */
+.context-blocks {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.context-block-label {
+  display: inline-block;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  color: var(--label-3);
+  font-size: calc(11.5px * var(--ui-scale));
+}
+.context-block pre {
+  margin: 2px 0 6px;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  color: var(--label-2);
+  font-family: var(--font-mono);
+  font-size: calc(11px * var(--code-scale));
+  line-height: calc(18px * var(--code-scale));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .empty-state {
   padding: 72px 8px 24px;
   text-align: center;

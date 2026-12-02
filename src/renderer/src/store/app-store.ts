@@ -6,6 +6,7 @@ import type {
   ChatMode,
   ComposerRef,
   ContextDetails,
+  ContextItem,
   DirEntry,
   ContextInfo,
   DesktopSettings,
@@ -102,8 +103,8 @@ export interface WsSlice {
   sessionLoading: boolean
   /** 会话列表加载失败原因（可在侧栏重试） */
   sessionsError: string | null
-  /** 会话加载完成后要补一条提示（例如已创建工作树） */
-  pendingNotice: string | null
+  /** 会话加载完成后要补一条上下文说明（例如已创建工作树） */
+  pendingContext: PendingContext | null
   /** 整段对话的执行轨迹，供「轨迹」标签页展示 */
   trace: TraceEvent[]
   /** 当前轮次序号，轨迹事件按它分组 */
@@ -118,6 +119,11 @@ export interface QueuedPrompt {
   text: string
   refs: ComposerRef[]
   at: number
+}
+
+/** 新会话落点相关的补充说明，会拼进顶部上下文卡片 */
+export interface PendingContext {
+  notes: string[]
 }
 
 /** 发往 host 的 prompt 命令载荷（不含 type） */
@@ -162,7 +168,7 @@ const EMPTY_SLICE: WsSlice = {
   sessionsLoading: true,
   sessionLoading: false,
   sessionsError: null,
-  pendingNotice: null,
+  pendingContext: null,
   trace: [],
   traceTurn: 0,
   queuedPrompts: []
@@ -264,7 +270,7 @@ interface AppState {
   /** 在指定项目里新建会话；不传则用当前项目 */
   newSession: (workspace?: string) => void
   openNewSession: () => Promise<void>
-  createSession: (input: { workspace: string; notice?: string }) => Promise<void>
+  createSession: (input: { workspace: string; notes?: string[] }) => Promise<void>
   setSessionTarget: (patch: Partial<SessionTarget>) => void
   /** 设置新建会话的默认项目（null 表示跟随当前项目） */
   setDefaultWorkspace: (workspace: string | null) => void
@@ -877,21 +883,59 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         }
         case 'session': {
-          const pendingNotice = slice.pendingNotice
+          const pending = slice.pendingContext
+          const injection = event.injection
+          // 新会话开头按类型分别说明注入内容，每类各占一条消息
+          const at = Date.now()
+          const contextOf = (
+            group: ContextItem['group'],
+            items: string[],
+            extra: Partial<ContextItem> = {}
+          ): ContextItem => ({
+            kind: 'context',
+            id: nextId('c'),
+            at,
+            group,
+            items,
+            notes: [],
+            ...extra
+          })
+          const notes = pending?.notes ?? []
+          const contextItem: UiItem[] = injection
+            ? [
+                // 概览只在有补充说明（新分支 / 工作树）时出现，不再重复思考强度
+                ...(notes.length > 0
+                  ? [contextOf('overview', [], { notes })]
+                  : []),
+                contextOf('tools', injection.tools),
+                ...(injection.instructions.length > 0
+                  ? [
+                      contextOf(
+                        'instructions',
+                        injection.instructions.map((entry) => entry.name),
+                        {
+                          blocks: injection.instructions.map((entry) => ({
+                            title: entry.name,
+                            body: entry.content
+                          }))
+                        }
+                      )
+                    ]
+                  : []),
+                ...(
+                  [
+                    ['skills', injection.skills],
+                    ['prompts', injection.prompts],
+                    ['extensions', injection.extensions]
+                  ] as const
+                )
+                  .filter(([, values]) => values.length > 0)
+                  .map(([group, values]) => contextOf(group, values))
+              ]
+            : []
           patchSlice(workspace, {
             session: event.session,
-            messages: pendingNotice
-              ? [
-                  ...event.messages,
-                  {
-                    kind: 'notice' as const,
-                    id: nextId('n'),
-                    level: 'info' as const,
-                    text: pendingNotice,
-                    at: Date.now()
-                  }
-                ]
-              : event.messages,
+            messages: [...contextItem, ...event.messages],
             currentModel: event.model ?? slice.currentModel,
             thinking: event.thinking,
             permission: event.permission ?? slice.permission,
@@ -911,7 +955,7 @@ export const useAppStore = create<AppState>((set, get) => {
             liveThinking: '',
             pendingOpenFile: null,
             sessionLoading: false,
-            pendingNotice: null,
+            pendingContext: null,
             // 历史会话用宿主重建的轨迹；轮次序号取轨迹里最大的那个
             trace: event.trace ?? [],
             traceTurn: (event.trace ?? []).reduce((max, item) => Math.max(max, item.turn), 0),
@@ -1578,7 +1622,7 @@ export const useAppStore = create<AppState>((set, get) => {
           existing: !sessionTarget.newBranch.trim()
         })
         if (!result.path) return fail(result.error ?? '创建工作树失败')
-        await get().createSession({ workspace: result.path, notice: `已创建工作树 ${result.path}` })
+        await get().createSession({ workspace: result.path, notes: [`已创建工作树 ${result.path}`] })
         return true
       }
 
@@ -1592,13 +1636,13 @@ export const useAppStore = create<AppState>((set, get) => {
 
       await get().createSession({
         workspace,
-        ...(branchName ? { notice: `已在 ${branchName} 上新建会话` } : {})
+        ...(branchName ? { notes: [`已在 ${branchName} 上新建会话`] } : {})
       })
       return true
     },
 
     /** 在指定项目里新建会话；项目不同则先切换过去 */
-    async createSession({ workspace, notice }) {
+    async createSession({ workspace, notes }) {
       const alreadyBooted = !!get().slices[workspace]?.booted
       if (get().active !== workspace) await get().switchWorkspace(workspace)
       // 连点别的项目时 switchWorkspace 会放弃本次切换，这里补一次，
@@ -1616,8 +1660,8 @@ export const useAppStore = create<AppState>((set, get) => {
       // 显式传目标项目：switchWorkspace 可能因连点被判定过期而没更新 active，
       // 这时若让 newSession 自己取 active，就会在上一个项目里建会话
       get().newSession(workspace)
-      // newSession 会清空消息，提示要等会话真正加载后再补，否则会被覆盖
-      if (notice) patchSlice(workspace, { pendingNotice: notice })
+      // newSession 会清空消息，说明要等会话真正加载后再补，否则会被覆盖
+      if (notes?.length) patchSlice(workspace, { pendingContext: { notes } })
     },
 
     newSession(target) {

@@ -438,7 +438,32 @@ export interface NoticeItem {
   at: number
 }
 
-export type UiItem = UserItem | AssistantItem | ToolItem | TurnItem | NoticeItem
+/** 会话启动时实际注入的上下文；按类型拆成多条，各占一条消息 */
+export interface ContextItem {
+  kind: 'context'
+  id: string
+  at: number
+  /** overview 汇总思考强度；其余几类各列一份清单 */
+  group: 'overview' | 'instructions' | 'skills' | 'prompts' | 'extensions' | 'tools'
+  /** 该条消息要列出的条目 */
+  items: string[]
+  /** 提示词类上下文：展开后直接显示正文 */
+  blocks?: Array<{ title: string; body: string }>
+  /** 额外说明，例如新建分支 / 工作树 */
+  notes: string[]
+}
+
+/** 会话启动时实际注入的上下文（由宿主上报，用于顶部说明卡片） */
+export interface ContextInjection {
+  /** 系统提示、AGENTS.md 这类提示词上下文，带正文供 UI 展示 */
+  instructions: Array<{ name: string; content: string }>
+  skills: string[]
+  prompts: string[]
+  extensions: string[]
+  tools: string[]
+}
+
+export type UiItem = UserItem | AssistantItem | ToolItem | TurnItem | NoticeItem | ContextItem
 
 export interface ApprovalRequest {
   requestId: string
@@ -590,6 +615,8 @@ export type HostEvent =
       modeName?: string
       /** 这个会话实际使用的工具权限档位 */
       permission?: PermissionMode
+      /** 本次会话启动时实际注入的上下文（AGENTS.md、技能、提示模板、扩展、工具） */
+      injection?: ContextInjection
     }
   | { type: 'session-meta'; session: SessionMeta }
   | { type: 'sessions'; sessions: SessionMeta[] }

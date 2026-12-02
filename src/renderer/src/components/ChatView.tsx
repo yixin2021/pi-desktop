@@ -255,7 +255,7 @@ export function ChatView(): ReactElement {
 
   const loading = !booted || sessionLoading || (sessionsLoading && messages.length === 0)
   // 只有提示、没有对话内容时仍算空会话，欢迎卡片要保留
-  const empty = !loading && !streaming && !messages.some((item) => item.kind !== 'notice')
+  const empty = !loading && !streaming && !messages.some((item) => item.kind !== 'notice' && item.kind !== 'context')
 
   /** 跳到最新：滚到底部并恢复自动跟随 */
   const jumpToLatest = (): void => {

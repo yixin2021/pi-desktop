@@ -2194,6 +2194,85 @@ function toolModePayload(spec) {
   return { modeId: spec?.modeId, modeName: spec?.modeName }
 }
 
+/**
+ * 会话启动时实际注入了什么：提示词上下文、技能、提示模板、扩展、工具。
+ * 只在 UI 里做说明，不参与模型上下文。
+ */
+function contextInjection() {
+  const loader = session?.resourceLoader
+  const read = (fn, fallback) => {
+    try {
+      return fn() ?? fallback
+    } catch {
+      return fallback
+    }
+  }
+  // 系统提示 + 各级 AGENTS.md：带上正文，UI 展开后直接展示注入了什么内容
+  const instructions = read(() => {
+    const list = []
+    const systemPrompt = loader?.getSystemPrompt?.()
+    const systemSource = read(() => loader?.getSystemPromptSource?.(), undefined)
+    if (systemPrompt) {
+      const file = systemSource?.path ?? ''
+      list.push({ name: file ? basename(file) : '系统提示', content: systemPrompt })
+    }
+    for (const file of read(() => loader?.getAgentsFiles?.()?.agentsFiles ?? [], [])) {
+      if (file?.path) list.push({ name: basename(file.path), content: String(file.content ?? '') })
+    }
+    const appends = read(() => loader?.getAppendSystemPrompt?.() ?? [], [])
+    const appendSources = read(() => loader?.getAppendSystemPromptSources?.() ?? [], [])
+    appends.forEach((content, index) => {
+      const file = appendSources[index]?.path ?? ''
+      list.push({ name: file ? basename(file) : `系统提示追加 ${index + 1}`, content: String(content ?? '') })
+    })
+    return list
+  }, [])
+  // 去重：同名同内容只留一份
+  const seenInstructions = new Set()
+  const uniqueInstructions = instructions.filter((entry) => {
+    const key = `${entry?.name}\u0000${entry?.content}`
+    if (!entry?.name || seenInstructions.has(key)) return false
+    seenInstructions.add(key)
+    return true
+  })
+  const skills = read(() => loader?.getSkills?.()?.skills ?? [], []).map((skill) => skill.name)
+  const prompts = read(() => loader?.getPrompts?.()?.prompts ?? [], []).map((prompt) => prompt.name)
+  const extensions = read(() => {
+    const result = loader?.getExtensions?.()
+    // 扩展自身没有名字，路径末段又常是 dist/src/bundle，优先用安装包名
+    const packageName = (file) => {
+      const marker = `${sep}node_modules${sep}`
+      const index = file ? file.lastIndexOf(marker) : -1
+      if (index < 0) return ''
+      const rest = file.slice(index + marker.length).split(sep)
+      if (!rest[0]) return ''
+      return rest[0].startsWith('@') && rest[1] ? `${rest[0]}/${rest[1]}` : rest[0]
+    }
+    return (result?.extensions ?? [])
+      .filter((extension) => !extension?.hidden)
+      // 只报扩展名，避免把整条安装路径塞进会话说明
+      .map((extension) => {
+        const file = extension?.sourceInfo?.path ?? extension?.path ?? ''
+        const fromPackage = packageName(extension?.resolvedPath ?? file)
+        if (fromPackage) return fromPackage
+        const source = extension?.sourceInfo?.source ?? ''
+        if (source.startsWith('npm:')) return source.slice(4).replace(/@[^@/]+$/, '')
+        if (source.startsWith('builtin:')) return source.slice(8)
+        const name = basename(file).replace(/\.[^./]+$/, '')
+        // index.ts / index.js 这类入口文件名没意义，用所在目录名代替
+        return name === 'index' || name === 'main' ? basename(dirname(file)) : name
+      })
+  }, []).filter(Boolean)
+  const tools = read(() => session?.getActiveToolNames?.() ?? [], [])
+  return {
+    instructions: uniqueInstructions,
+    skills: [...new Set(skills)].filter(Boolean),
+    prompts: [...new Set(prompts)].filter(Boolean),
+    extensions: [...new Set(extensions)],
+    tools
+  }
+}
+
 /** 会话文件落盘后，把当前工具模式补写进元数据 */
 function persistActiveToolSpec() {
   const file = session?.sessionFile
@@ -2964,6 +3043,8 @@ async function startPiSession({
     permission: permissionMode,
     context: contextInfo(),
     usage: sessionUsage(created),
+    // 只在新建会话时说明注入内容；重新打开历史会话不再重复插入
+    injection: file ? undefined : contextInjection(),
     ...toolModePayload(activeToolSpec)
   })
 }
