@@ -150,47 +150,52 @@ function createWindow(): void {
 }
 
 function buildMenu(): void {
+  const en = getSettings().locale === 'en'
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: 'Pi Desktop',
       submenu: [
         { role: 'about' },
         { type: 'separator' },
-        { role: 'hide' },
-        { role: 'hideOthers' },
-        { role: 'unhide' },
+        { role: 'hide', label: en ? 'Hide Pi Desktop' : '隐藏 Pi Desktop' },
+        { role: 'hideOthers', label: en ? 'Hide Others' : '隐藏其他' },
+        { role: 'unhide', label: en ? 'Show All' : '全部显示' },
         { type: 'separator' },
-        { role: 'quit' }
+        { role: 'quit', label: en ? 'Quit Pi Desktop' : '退出 Pi Desktop' }
       ]
     },
     {
-      label: '编辑',
+      label: en ? 'Edit' : '编辑',
       submenu: [
-        { role: 'undo', label: '撤销' },
-        { role: 'redo', label: '重做' },
+        { role: 'undo', label: en ? 'Undo' : '撤销' },
+        { role: 'redo', label: en ? 'Redo' : '重做' },
         { type: 'separator' },
-        { role: 'cut', label: '剪切' },
-        { role: 'copy', label: '复制' },
-        { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' }
+        { role: 'cut', label: en ? 'Cut' : '剪切' },
+        { role: 'copy', label: en ? 'Copy' : '复制' },
+        { role: 'paste', label: en ? 'Paste' : '粘贴' },
+        { role: 'selectAll', label: en ? 'Select All' : '全选' }
       ]
     },
     {
-      label: '视图',
+      label: en ? 'View' : '视图',
       submenu: [
-        { role: 'reload', label: '重新载入' },
-        { role: 'toggleDevTools', label: '开发者工具' },
+        { role: 'reload', label: en ? 'Reload' : '重新载入' },
+        { role: 'toggleDevTools', label: en ? 'Toggle Developer Tools' : '开发者工具' },
         { type: 'separator' },
-        { role: 'resetZoom', label: '实际大小' },
-        { role: 'zoomIn', label: '放大' },
-        { role: 'zoomOut', label: '缩小' },
+        { role: 'resetZoom', label: en ? 'Actual Size' : '实际大小' },
+        { role: 'zoomIn', label: en ? 'Zoom In' : '放大' },
+        { role: 'zoomOut', label: en ? 'Zoom Out' : '缩小' },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: '全屏' }
+        { role: 'togglefullscreen', label: en ? 'Toggle Full Screen' : '全屏' }
       ]
     },
     {
-      label: '窗口',
-      submenu: [{ role: 'minimize', label: '最小化' }, { role: 'zoom', label: '缩放' }, { role: 'close', label: '关闭' }]
+      label: en ? 'Window' : '窗口',
+      submenu: [
+        { role: 'minimize', label: en ? 'Minimize' : '最小化' },
+        { role: 'zoom', label: en ? 'Zoom' : '缩放' },
+        { role: 'close', label: en ? 'Close' : '关闭' }
+      ]
     }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
@@ -315,9 +320,12 @@ function registerIpc(): void {
 
   ipcMain.handle('pi:get-settings', (): DesktopSettings => getSettings())
 
-  ipcMain.handle('pi:update-settings', (_event, patch: Partial<DesktopSettings>): DesktopSettings =>
-    updateSettings(patch)
-  )
+  ipcMain.handle('pi:update-settings', (_event, patch: Partial<DesktopSettings>): DesktopSettings => {
+    const next = updateSettings(patch)
+    // 应用菜单由主进程绘制，语言切换后要重建一次，否则菜单栏仍是旧语言
+    if (patch.locale) buildMenu()
+    return next
+  })
 
   /** 只挑目录，不写 recentWorkspaces：技能安装、字体目录这类场景用 */
   ipcMain.handle('pi:pick-directory', async (): Promise<string | null> => {
