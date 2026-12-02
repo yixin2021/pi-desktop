@@ -22,7 +22,7 @@ export function AppRail(): ReactElement {
       <div className="rail-items">
         {hasWorkspace && sidebarCollapsed ? (
           <button className="rail-item" type="button" title="展开侧栏" onClick={toggleSidebar}>
-            <Icon name="sidebar" size={17} />
+            <Icon name="sidebar" size={20} />
           </button>
         ) : null}
         <button
@@ -31,7 +31,7 @@ export function AppRail(): ReactElement {
           title="会话"
           onClick={() => closeSettings()}
         >
-          <Icon name="home" size={17} />
+          <Icon name="home" size={20} />
         </button>
         <button
           className={`rail-item ${pluginsOpen ? 'is-active' : ''}`}
@@ -39,7 +39,7 @@ export function AppRail(): ReactElement {
           title="插件"
           onClick={() => openSettings('plugin-manage')}
         >
-          <Icon name="box" size={17} />
+          <Icon name="box" size={20} />
         </button>
       </div>
       <div className="rail-items rail-bottom">
@@ -49,7 +49,7 @@ export function AppRail(): ReactElement {
           title="设置"
           onClick={() => openSettings('general')}
         >
-          <Icon name="gear" size={17} />
+          <Icon name="gear" size={20} />
         </button>
       </div>
     </nav>

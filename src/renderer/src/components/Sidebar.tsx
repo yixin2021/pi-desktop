@@ -494,7 +494,7 @@ export function Sidebar(): ReactElement {
           title="收起侧栏"
           onClick={toggleSidebar}
         >
-          <Icon name="sidebar" size={15} />
+          <Icon name="sidebar" size={18} />
         </button>
       </div>
 

@@ -133,8 +133,8 @@ button {
 }
 
 .rail-item {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
   border: 0;
@@ -205,6 +205,8 @@ button {
   right: 8px;
   top: 72px;
   transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
   -webkit-app-region: no-drag;
 }
 

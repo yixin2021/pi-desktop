@@ -8,6 +8,15 @@ const strokeProps = {
   strokeLinejoin: 'round' as const
 }
 
+/** 24 网格图标按 2/3 缩到 16 网格，线宽随缩放变细，视觉更轻盈 */
+function lucide(children: ReactElement, strokeWidth = 1.3): ReactElement {
+  return (
+    <g transform="scale(0.66667)" strokeWidth={strokeWidth}>
+      {children}
+    </g>
+  )
+}
+
 const paths: Record<string, ReactElement> = {
   plus: <path d="M8 3.2v9.6M3.2 8h9.6" />,
   // 跳到最新消息
@@ -26,7 +35,12 @@ const paths: Record<string, ReactElement> = {
   file: <><path d="M4 2.6h5l3 3v7.8H4z" /><path d="M9 2.6v3h3" /></>,
   search: <><circle cx="7.2" cy="7.2" r="4.2" /><path d="m10.4 10.4 2.4 2.4" /></>,
   settings: <><circle cx="8" cy="8" r="2.2" /><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" /></>,
-  home: <><path d="M2.6 7.3 8 2.8l5.4 4.5" /><path d="M4 6.6v6.1c0 .4.3.7.7.7h2.6V9.9h1.4v3.5h2.6c.4 0 .7-.3.7-.7V6.6" /></>,
+  home: lucide(
+    <>
+      <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+      <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </>
+  ),
   layers: <><path d="M8 2.6 13.6 5.5 8 8.4 2.4 5.5z" /><path d="m2.4 8.4 5.6 2.9 5.6-2.9" /><path d="m2.4 11.2 5.6 2.9 5.6-2.9" /></>,
   sun: <><circle cx="8" cy="8" r="3" /><path d="M8 1.8v1.1M8 13.1v1.1M1.8 8h1.1M13.1 8h1.1M3.6 3.6l.8.8M11.6 11.6l.8.8M12.4 3.6l-.8.8M4.4 11.6l-.8.8" /></>,
   moon: <path d="M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2a5.2 5.2 0 1 0 6.4 6.4Z" />,
@@ -68,7 +82,13 @@ const paths: Record<string, ReactElement> = {
   refresh: <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.6h-2.6" />,
   book: <><path d="M3 3.4h4.4c.9 0 1.6.7 1.6 1.6v7.6c0-.9-.7-1.6-1.6-1.6H3z" /><path d="M13 3.4H8.6c-.9 0-1.6.7-1.6 1.6v7.6c0-.9.7-1.6 1.6-1.6H13z" /></>,
   users: <><circle cx="6" cy="5.6" r="2.2" /><path d="M2.6 12.6c0-1.9 1.5-3.2 3.4-3.2s3.4 1.3 3.4 3.2" /><circle cx="11.4" cy="6.4" r="1.7" /><path d="M10.4 9.6c1.6 0 3 1.1 3 2.9" /></>,
-  box: <><path d="M8 2.4 13.4 5v6L8 13.6 2.6 11V5z" /><path d="M2.6 5 8 7.6 13.4 5M8 7.6v6" /></>,
+  // 插件：叠加的模块块，小尺寸下比拼图更清晰
+  box: lucide(
+    <>
+      <rect width="7" height="7" x="14" y="3" rx="1" />
+      <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
+    </>
+  ),
   plug: <><path d="M6.2 2.4v3M9.8 2.4v3" /><path d="M4.4 5.4h7.2v2.2a3.6 3.6 0 0 1-7.2 0z" /><path d="M8 11.2v2.4" /></>,
   info: <><circle cx="8" cy="8" r="5.6" /><path d="M8 7.2v4M8 4.9v.6" /></>,
   wrench: (
@@ -153,25 +173,16 @@ const paths: Record<string, ReactElement> = {
     </>
   ),
   // 侧栏收起 / 展开：与 macOS 侧栏按钮同形
-  sidebar: (
+  sidebar: lucide(
     <>
-      <rect x="2.3" y="2.9" width="11.4" height="10.2" rx="2.3" />
-      <path d="M6.5 2.9v10.2" />
-      <path
-        d="M6.5 3.4H4.7c-.8 0-1.4.6-1.4 1.4v6.4c0 .8.6 1.4 1.4 1.4h1.8z"
-        fill="currentColor"
-        stroke="none"
-      />
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M9 3v18" />
     </>
   ),
-  gear: (
+  gear: lucide(
     <>
-      <path
-        d="M12.35 6.67 L14.25 6.90 L14.25 9.10 L12.35 9.33 L11.33 11.10 L12.08 12.86 L10.17 13.97 L9.02 12.43 L6.98 12.43 L5.83 13.97 L3.92 12.86 L4.67 11.10 L3.65 9.33 L1.75 9.10 L1.75 6.90 L3.65 6.67 L4.67 4.90 L3.92 3.14 L5.83 2.03 L6.98 3.57 L9.02 3.57 L10.17 2.03 L12.08 3.14 L11.33 4.90 Z"
-        strokeWidth={1.5}
-        strokeLinejoin="round"
-      />
-      <circle cx="8" cy="8" r="1.9" strokeWidth={1.5} />
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+      <circle cx="12" cy="12" r="3" />
     </>
   )
 }
