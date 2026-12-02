@@ -110,11 +110,16 @@ export function Sidebar(): ReactElement {
     return matches.slice(0, 60)
   }, [allSessions, query])
 
+  const closeSearch = (): void => {
+    setSearchOpen(false)
+    setSearch('')
+  }
+
   const openSearchResult = async (item: SessionMeta): Promise<void> => {
     if (!item.file) return
     if (item.cwd !== active) await switchWorkspace(item.cwd)
     openSession(item.file)
-    setSearch('')
+    closeSearch()
   }
 
   /**
@@ -530,8 +535,8 @@ export function Sidebar(): ReactElement {
             title="搜索会话"
             onClick={(event) => {
               event.stopPropagation()
-              setSearchOpen(!searchOpen)
-              if (searchOpen) setSearch('')
+              if (searchOpen) closeSearch()
+              else setSearchOpen(true)
             }}
           >
             <Icon name="search" size={13} />
@@ -560,13 +565,22 @@ export function Sidebar(): ReactElement {
           </button>
         </div>
         {searchOpen ? (
-          <div className="sidebar-search">
+          <div
+            className="sidebar-search"
+            onBlur={(event) => {
+              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+              closeSearch()
+            }}
+          >
             <Icon name="search" size={13} />
             <input
               autoFocus
               value={search}
               placeholder="搜索会话"
               onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') closeSearch()
+              }}
             />
             {search ? (
               <button type="button" title="清除" onClick={() => setSearch('')}>
@@ -579,7 +593,11 @@ export function Sidebar(): ReactElement {
 
       <div className="sidebar-scroll">
         {searchOpen && query ? (
-          <div className="search-results">
+          <div
+            className="search-results"
+            /* 点击结果时保持输入框焦点，避免失焦先收起导致点击落空 */
+            onMouseDown={(event) => event.preventDefault()}
+          >
             {results.length > 0 ? (
               results.map((item) => (
                 <button
