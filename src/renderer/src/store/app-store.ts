@@ -103,8 +103,6 @@ export interface WsSlice {
   sessionLoading: boolean
   /** 会话列表加载失败原因（可在侧栏重试） */
   sessionsError: string | null
-  /** 会话加载完成后要补一条上下文说明（例如已创建工作树） */
-  pendingContext: PendingContext | null
   /** 整段对话的执行轨迹，供「轨迹」标签页展示 */
   trace: TraceEvent[]
   /** 当前轮次序号，轨迹事件按它分组 */
@@ -119,11 +117,6 @@ export interface QueuedPrompt {
   text: string
   refs: ComposerRef[]
   at: number
-}
-
-/** 新会话落点相关的补充说明，会拼进顶部上下文卡片 */
-export interface PendingContext {
-  notes: string[]
 }
 
 /** 发往 host 的 prompt 命令载荷（不含 type） */
@@ -168,7 +161,6 @@ const EMPTY_SLICE: WsSlice = {
   sessionsLoading: true,
   sessionLoading: false,
   sessionsError: null,
-  pendingContext: null,
   trace: [],
   traceTurn: 0,
   queuedPrompts: []
@@ -685,11 +677,41 @@ export const useAppStore = create<AppState>((set, get) => {
         itemId: userItem.id
       })
     }))
+    // 新会话在首条消息发出前只是草稿，不进侧栏；发出后再显示并置顶
+    const activeSession = get().slices[workspace]?.session
+    if (activeSession?.draft) {
+      const now = Date.now()
+      set((state) => ({
+        allSessions: mergeSessionMeta(get().allSessions, {
+          ...activeSession,
+          created: activeSession.created ?? now,
+          modified: now
+        })
+      }))
+    } else {
+      // 刚发过言的会话排到最前面：列表按 modified 倒序，先把本地时间顶上去，
+      // 等这一轮跑完宿主返回真实时间再覆盖
+      bumpSessionActivity(workspace)
+    }
     window.pi.send(workspace, {
       type: 'prompt',
       ...payload,
       ...(options?.behavior ? { behavior: options.behavior } : {})
     })
+  }
+
+  /** 把某个工作区当前会话的修改时间更新为现在，让侧栏立即置顶 */
+  const bumpSessionActivity = (workspace: string): void => {
+    const slice = get().slices[workspace]
+    const key = slice?.session?.file ?? slice?.session?.id
+    if (!key) return
+    set((state) => ({
+      allSessions: sortSessions(
+        state.allSessions.map((item) =>
+          (item.file ?? item.id) === key ? { ...item, modified: Date.now() } : item
+        )
+      )
+    }))
   }
 
   return {
@@ -834,8 +856,32 @@ export const useAppStore = create<AppState>((set, get) => {
           patchSlice(workspace, { models: event.models, currentModel: event.current ?? slice.currentModel })
           break
         case 'sessions': {
-          set({ allSessions: event.sessions, sessionsLoaded: true })
+          // 还没落盘的新会话不会出现在磁盘扫描结果里，保留当前打开的那条草稿
+          const drafts = get().allSessions.filter((item) => {
+            if (!item.draft) return false
+            return get().slices[item.cwd]?.session?.file === item.file
+          })
+          const listed = new Set(event.sessions.map((item) => item.file ?? item.id))
+          set({
+            allSessions: sortSessions([
+              ...event.sessions,
+              ...drafts.filter(
+                (item, index, items) =>
+                  !listed.has(item.file ?? item.id) &&
+                  items.findIndex((other) => (other.file ?? other.id) === (item.file ?? item.id)) === index
+              )
+            ]),
+            sessionsLoaded: true
+          })
           patchSlice(workspace, { sessions: event.sessions, sessionsLoading: false, sessionsError: null })
+          // 草稿已经写盘：换成正式条目，标题和修改时间跟着更新
+          const draftSession = get().slices[workspace]?.session
+          const persisted = draftSession?.draft
+            ? event.sessions.find((item) => item.file === draftSession.file)
+            : undefined
+          if (draftSession && persisted) {
+            patchSlice(workspace, { session: { ...draftSession, ...persisted, draft: undefined } })
+          }
           const current = get().slices[workspace]
           if (current.session || current.streaming) break
           if (forceNewWorkspace === workspace) {
@@ -883,8 +929,16 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         }
         case 'session': {
-          const pending = slice.pendingContext
           const injection = event.injection
+          // 新建会话在首条消息发出前只是草稿，不进侧栏；dispatchPrompt 会在发出时插入
+          if (event.session) {
+            const key = event.session.file ?? event.session.id
+            const known = get().allSessions.some((item) => (item.file ?? item.id) === key)
+            if (event.session.file && !known && !event.session.draft) {
+              // 分支出来的会话还没进过列表：让宿主重新扫一遍，补上标题和时间
+              window.pi.send(workspace, { type: 'list-sessions' })
+            }
+          }
           // 新会话开头按类型分别说明注入内容，每类各占一条消息
           const at = Date.now()
           const contextOf = (
@@ -897,16 +951,10 @@ export const useAppStore = create<AppState>((set, get) => {
             at,
             group,
             items,
-            notes: [],
             ...extra
           })
-          const notes = pending?.notes ?? []
           const contextItem: UiItem[] = injection
             ? [
-                // 概览只在有补充说明（新分支 / 工作树）时出现，不再重复思考强度
-                ...(notes.length > 0
-                  ? [contextOf('overview', [], { notes })]
-                  : []),
                 contextOf('tools', injection.tools),
                 ...(injection.instructions.length > 0
                   ? [
@@ -925,7 +973,6 @@ export const useAppStore = create<AppState>((set, get) => {
                 ...(
                   [
                     ['skills', injection.skills],
-                    ['prompts', injection.prompts],
                     ['extensions', injection.extensions]
                   ] as const
                 )
@@ -955,7 +1002,6 @@ export const useAppStore = create<AppState>((set, get) => {
             liveThinking: '',
             pendingOpenFile: null,
             sessionLoading: false,
-            pendingContext: null,
             // 历史会话用宿主重建的轨迹；轮次序号取轨迹里最大的那个
             trace: event.trace ?? [],
             traceTurn: (event.trace ?? []).reduce((max, item) => Math.max(max, item.turn), 0),
@@ -1054,6 +1100,9 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         case 'session-meta':
           patchSlice(workspace, { session: event.session })
+          if (event.session) {
+            set({ allSessions: mergeSessionMeta(get().allSessions, event.session) })
+          }
           break
         case 'run-start':
           updateSlice(workspace, (s) => ({
@@ -1082,6 +1131,10 @@ export const useAppStore = create<AppState>((set, get) => {
             }
             return { messages }
           })
+          // 首条消息写入磁盘后草稿才有正式文件，刷新一次把标题换成真实内容
+          if (get().slices[workspace]?.session?.draft) {
+            window.pi.send(workspace, { type: 'list-sessions' })
+          }
           break
         case 'text-delta':
           updateSlice(workspace, (s) => ({ liveText: s.liveText + event.delta }))
@@ -1549,7 +1602,13 @@ export const useAppStore = create<AppState>((set, get) => {
       delete slices[workspace]
       const wasActive = state.active === workspace
       const next = recent[0] ?? null
-      set({ recentWorkspaces: recent, slices, active: wasActive ? null : state.active })
+      set({
+        recentWorkspaces: recent,
+        slices,
+        // 关掉的项目里未落盘的草稿已经没有对应 host，不能继续挂在侧栏
+        allSessions: state.allSessions.filter((item) => !(item.draft && item.cwd === workspace)),
+        active: wasActive ? null : state.active
+      })
       if (wasActive && next) await get().switchWorkspace(next)
     },
 
@@ -1622,7 +1681,7 @@ export const useAppStore = create<AppState>((set, get) => {
           existing: !sessionTarget.newBranch.trim()
         })
         if (!result.path) return fail(result.error ?? '创建工作树失败')
-        await get().createSession({ workspace: result.path, notes: [`已创建工作树 ${result.path}`] })
+        await get().createSession({ workspace: result.path })
         return true
       }
 
@@ -1634,15 +1693,12 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       }
 
-      await get().createSession({
-        workspace,
-        ...(branchName ? { notes: [`已在 ${branchName} 上新建会话`] } : {})
-      })
+      await get().createSession({ workspace })
       return true
     },
 
     /** 在指定项目里新建会话；项目不同则先切换过去 */
-    async createSession({ workspace, notes }) {
+    async createSession({ workspace }) {
       const alreadyBooted = !!get().slices[workspace]?.booted
       if (get().active !== workspace) await get().switchWorkspace(workspace)
       // 连点别的项目时 switchWorkspace 会放弃本次切换，这里补一次，
@@ -1660,13 +1716,17 @@ export const useAppStore = create<AppState>((set, get) => {
       // 显式传目标项目：switchWorkspace 可能因连点被判定过期而没更新 active，
       // 这时若让 newSession 自己取 active，就会在上一个项目里建会话
       get().newSession(workspace)
-      // newSession 会清空消息，说明要等会话真正加载后再补，否则会被覆盖
-      if (notes?.length) patchSlice(workspace, { pendingContext: { notes } })
     },
 
     newSession(target) {
       const workspace = target ?? get().active
       if (!workspace) return
+      // 上一个会话如果还是没落盘的草稿，换会话后就不该继续留在侧栏
+      set((state) => ({
+        allSessions: state.allSessions.filter(
+          (item) => !(item.draft && item.cwd === workspace)
+        )
+      }))
       // 新会话没有轨迹可看，回到对话；顺带把 active 对齐到目标项目，
       // 否则界面顶部还显示上一个项目
       set({
@@ -1775,6 +1835,10 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = get().active
       if (!workspace) return
       if (get().slices[workspace]?.streaming) return
+      // 打开历史会话意味着放弃未落盘的新会话草稿
+      set((state) => ({
+        allSessions: state.allSessions.filter((item) => !(item.draft && item.cwd === workspace))
+      }))
       // 轨迹是「看这个会话」的临时视图，换会话就回到对话，
       // 否则会拿上一个会话的轨迹页去配新会话的内容
       set({ editingMessage: null, composerDraft: '', composerRefs: [], mainView: 'chat' })
@@ -2598,6 +2662,21 @@ export const workspaceName = (workspace: string | null): string => basename(work
 
 /** 会话级状态（未读/待审批）的键：工作区与会话文件组合，避免同名会话串号 */
 export const sessionKey = (workspace: string, file: string): string => `${workspace}\u0000${file}`
+
+/** 按文件（或未落盘会话的 id）合并一条会话元数据，避免侧栏出现重复条目 */
+export function mergeSessionMeta(list: SessionMeta[], incoming: SessionMeta): SessionMeta[] {
+  const key = incoming.file ?? incoming.id
+  const index = list.findIndex((item) => (item.file ?? item.id) === key)
+  if (index === -1) return sortSessions([incoming, ...list])
+  const next = [...list]
+  next[index] = { ...next[index], ...incoming }
+  return sortSessions(next)
+}
+
+/** 侧栏统一按最近修改时间倒序，新会话草稿排在最前 */
+function sortSessions(list: SessionMeta[]): SessionMeta[] {
+  return [...list].sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
+}
 
 /** 当前是否正盯着这个会话：窗口有焦点、没隐藏，且停在这个会话上 */
 export function isLookingAt(workspace: string, file: string | null): boolean {

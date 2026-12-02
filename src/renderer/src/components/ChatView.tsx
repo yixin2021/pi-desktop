@@ -256,6 +256,8 @@ export function ChatView(): ReactElement {
   const loading = !booted || sessionLoading || (sessionsLoading && messages.length === 0)
   // 只有提示、没有对话内容时仍算空会话，欢迎卡片要保留
   const empty = !loading && !streaming && !messages.some((item) => item.kind !== 'notice' && item.kind !== 'context')
+  // 空会话首屏不展示上下文清单，发出第一条消息后再出现
+  const visibleMessages = empty ? messages.filter((item) => item.kind !== 'context') : messages
 
   /** 跳到最新：滚到底部并恢复自动跟随 */
   const jumpToLatest = (): void => {
@@ -269,7 +271,7 @@ export function ChatView(): ReactElement {
   return (
     <>
       <div className="chat-area">
-        <MessageRail messages={messages} scrollRef={scrollRef} />
+        <MessageRail messages={visibleMessages} scrollRef={scrollRef} />
         <div className="chat-scroll" ref={scrollRef} onPointerDown={markSessionRead} onClick={markSessionRead}>
           <div className="chat-column">
             {loading ? (
@@ -277,13 +279,13 @@ export function ChatView(): ReactElement {
             ) : empty ? (
               <>
                 <EmptyState />
-                {messages.map((item) => (
+                {visibleMessages.map((item) => (
                   <MessageView key={item.id} item={item} />
                 ))}
               </>
             ) : (
               <>
-                {messages.map((item) => (
+                {visibleMessages.map((item) => (
                   <MessageView key={item.id} item={item} />
                 ))}
                 {streaming ? <LiveMessage /> : null}

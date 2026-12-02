@@ -287,8 +287,7 @@ function Notice({ item }: { item: NoticeItem }): ReactElement {
 }
 
 const CONTEXT_GROUP_LABELS: Record<string, string> = {
-  overview: '本次会话上下文',
-  instructions: '提示词上下文',
+  instructions: '提示词',
   skills: '技能',
   prompts: '提示模板',
   extensions: '扩展',
@@ -296,7 +295,6 @@ const CONTEXT_GROUP_LABELS: Record<string, string> = {
 }
 
 const CONTEXT_GROUP_ICONS: Record<string, string> = {
-  overview: 'layers',
   instructions: 'book',
   skills: 'sparkle',
   prompts: 'message',
@@ -304,10 +302,6 @@ const CONTEXT_GROUP_ICONS: Record<string, string> = {
   tools: 'wrench'
 }
 
-/**
- * 会话开头的上下文说明，按类型各占一条消息：
- * overview 只报思考强度，其余各自列出注入的清单；提示词类直接展示正文。
- */
 function ContextSummary({ item }: { item: ContextItem }): ReactElement {
   // 默认收起，只留一行标题，避免新会话被上下文清单淹没
   const [expanded, setExpanded] = useState(false)
@@ -327,12 +321,7 @@ function ContextSummary({ item }: { item: ContextItem }): ReactElement {
     .join(' ')
     .slice(0, 160)
   // 收起态只留一行：标题 + 一句摘要，和工具调用行保持同样的阅读节奏
-  const brief =
-    item.group === 'overview'
-      ? item.notes[0] ?? ''
-      : item.blocks?.length
-        ? preview
-        : item.items.join(', ').slice(0, 160)
+  const brief = item.blocks?.length ? preview : item.items.join(', ').slice(0, 160)
   return (
     <div className="context-summary">
       <button
@@ -357,9 +346,6 @@ function ContextSummary({ item }: { item: ContextItem }): ReactElement {
       </button>
       {expanded ? (
         <div className="context-detail">
-          {item.group === 'overview' ? (
-            item.notes.map((note, index) => <span key={index}>{note}</span>)
-          ) : null}
           {item.blocks?.length ? (
             <div className="context-blocks">
               {item.blocks.map((block) => (

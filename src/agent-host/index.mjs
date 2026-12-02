@@ -322,10 +322,13 @@ function contextInfo() {
 
 function sessionMeta() {
   if (!session) return null
+  const file = session.sessionFile ?? null
   return {
-    file: session.sessionFile ?? null,
+    file,
     id: session.sessionId,
     cwd: cwd ?? '',
+    // 新会话要等首条消息才会真正写盘，侧栏需要先把它当草稿显示出来
+    draft: !file || !existsSync(file),
     name: session.sessionName ?? undefined
   }
 }

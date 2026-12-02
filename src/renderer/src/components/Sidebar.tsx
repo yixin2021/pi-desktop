@@ -22,6 +22,7 @@ function relativeTime(ts?: number): string {
 }
 
 function sessionTitle(item: SessionMeta): string {
+  if (item.draft) return '新会话'
   if (item.name) return item.name
   const first = (item.firstMessage ?? '').replace(/\s+/g, ' ').trim()
   if (!first) return '空会话'
@@ -74,6 +75,19 @@ export function Sidebar(): ReactElement {
     })
   )
 
+  /** 正在跑的会话：键为「工作区 + 文件/id」，草稿会话用 id 兜底 */
+  const runningSessions = useAppStore(
+    useShallow((state) => {
+      const map: Record<string, true> = {}
+      for (const [path, slice] of Object.entries(state.slices)) {
+        if (!slice.streaming) continue
+        const id = slice.session?.file ?? slice.session?.id
+        if (id) map[sessionKey(path, id)] = true
+      }
+      return map
+    })
+  )
+
   const activeSessionsError = useAppStore((state) =>
     state.active ? state.slices[state.active]?.sessionsError ?? null : null
   )
@@ -101,6 +115,8 @@ export function Sidebar(): ReactElement {
     const seen = new Set<string>()
     const matches: SessionMeta[] = []
     for (const item of allSessions) {
+      // 还没落盘的草稿没有文件可打开，搜索里不列出来
+      if (item.draft) continue
       const key = item.file ?? item.id
       if (seen.has(key)) continue
       seen.add(key)
@@ -128,7 +144,8 @@ export function Sidebar(): ReactElement {
    * 同时清掉未读标记——用户既然点开了，就算看过了。
    */
   const openSessionInProject = (item: SessionMeta): void => {
-    if (!item.file) return
+    // 草稿就是当前正在看的会话，还没有文件可打开
+    if (!item.file || item.draft) return
     const target = item.cwd || active
     if (!target) return
     if (item.cwd && item.cwd !== active) {
@@ -223,7 +240,8 @@ export function Sidebar(): ReactElement {
 
   const renderSession = (item: SessionMeta): ReactElement => {
     const key = item.file ?? item.id
-    const flag = item.file ? sessionFlags[sessionKey(item.cwd, item.file)] : undefined
+    const flag = item.file && !item.draft ? sessionFlags[sessionKey(item.cwd, item.file)] : undefined
+    const running = runningSessions[sessionKey(item.cwd, key)] === true
     if (editing?.file === key) {
       return (
         <input
@@ -278,7 +296,7 @@ export function Sidebar(): ReactElement {
         onContextMenu={(event) => openMenu(event, item)}
         onDoubleClick={(event) => {
           event.preventDefault()
-          if (item.file) setEditing({ file: item.file, value: item.name ?? '' })
+          if (item.file && !item.draft) setEditing({ file: item.file, value: item.name ?? '' })
         }}
         title={sessionTitle(item)}
       >
@@ -286,11 +304,13 @@ export function Sidebar(): ReactElement {
         <span className="session-title">{sessionTitle(item)}</span>
         {flag === 'approval' ? (
           <span className="session-flag is-approval" title="正在等待授权" />
+        ) : running ? (
+          <span className="session-flag is-running" title="正在运行" />
         ) : flag === 'unread' ? (
           <span className="session-flag is-unread" title="有新的结果" />
         ) : null}
         <span className="session-time">{relativeTime(item.modified)}</span>
-        {item.file ? (
+        {item.file && !item.draft ? (
           <span className="session-actions">
             <button
               className="session-action"
@@ -636,6 +656,9 @@ export function Sidebar(): ReactElement {
                   >
                     <span className="flat-session-title">{sessionTitle(item)}</span>
                     <span className="flat-session-meta">
+                      {runningSessions[sessionKey(item.cwd, item.file ?? item.id)] ? (
+                        <span className="flat-running-dot" title="正在运行" />
+                      ) : null}
                       {workspaceLabel(item.cwd, scratchWorkspace)} · {relativeTime(item.modified)}
                     </span>
                   </button>

@@ -199,6 +199,8 @@ export interface SessionMeta {
   file: string | null
   id: string
   cwd: string
+  /** 新会话在首条消息写入磁盘前还没有文件，此时为 true */
+  draft?: boolean
   name?: string
   firstMessage?: string
   created?: number
@@ -443,14 +445,11 @@ export interface ContextItem {
   kind: 'context'
   id: string
   at: number
-  /** overview 汇总思考强度；其余几类各列一份清单 */
-  group: 'overview' | 'instructions' | 'skills' | 'prompts' | 'extensions' | 'tools'
+  group: 'instructions' | 'skills' | 'prompts' | 'extensions' | 'tools'
   /** 该条消息要列出的条目 */
   items: string[]
   /** 提示词类上下文：展开后直接显示正文 */
   blocks?: Array<{ title: string; body: string }>
-  /** 额外说明，例如新建分支 / 工作树 */
-  notes: string[]
 }
 
 /** 会话启动时实际注入的上下文（由宿主上报，用于顶部说明卡片） */
