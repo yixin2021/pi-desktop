@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import type { TraceEvent, ToolItem } from '../../../shared/protocol'
+import type { SubagentRun, TraceEvent, ToolDiff, ToolItem } from '../../../shared/protocol'
 import { useAppStore, useWorkspace } from '../store/app-store'
 import { Icon } from './Icon'
+import { SubagentRunSummary, useSessionSubagentRuns, useSubagentRun } from './SubagentSummary'
 import { formatDuration } from '../lib/duration'
 import { formatTokens } from '../lib/format'
 
@@ -10,11 +11,22 @@ const KIND_META: Record<TraceEvent['kind'], { label: string; icon: string; tone:
   user: { label: '用户', icon: 'message', tone: 'user' },
   // 「模型」会被设置页的词典条目翻成 Models，这里用「助手」避开，语义也清楚
   assistant: { label: '助手', icon: 'sparkle', tone: 'assistant' },
-  thinking: { label: '思考', icon: 'sparkle', tone: 'thinking' },
+  thinking: { label: '思考', icon: 'thought', tone: 'thinking' },
   tool: { label: '工具', icon: 'terminal', tone: 'tool' },
+  subagent: { label: '子代理', icon: 'users', tone: 'subagent' },
   context: { label: '上下文', icon: 'database', tone: 'context' },
   notice: { label: '提示', icon: 'alert', tone: 'notice' }
 }
+
+type Filter = 'all' | 'error' | 'file' | 'subagent' | 'approval'
+
+const FILTERS: Array<{ id: Filter; label: string }> = [
+  { id: 'all', label: '全部事件' },
+  { id: 'error', label: '错误' },
+  { id: 'file', label: '文件' },
+  { id: 'subagent', label: '子代理' },
+  { id: 'approval', label: '审批' }
+]
 
 function iconOf(event: TraceEvent): string {
   if (event.kind === 'tool') {
@@ -27,48 +39,131 @@ function iconOf(event: TraceEvent): string {
   return KIND_META[event.kind].icon
 }
 
-/**
- * 顶部的甘特图：每轮一行，横向按该轮内的时间铺开。
- * 全塞成一行的话，几十轮的会话根本看不出节奏。
- */
+function isSubagent(event: TraceEvent): boolean {
+  return event.kind === 'subagent'
+}
+
+function isFileEvent(event: TraceEvent): boolean {
+  if (event.kind !== 'tool') return false
+  return /edit|write|patch|ast_grep_replace|apply/i.test(event.label)
+}
+
+function isApproval(event: TraceEvent): boolean {
+  return /approval|approve|授权|审批/i.test(`${event.label} ${event.detail ?? ''}`)
+}
+
+/** 框架内部工具：不是用户关心的实际动作，单独折叠，避免淹没真正的步骤 */
+const META_TOOLS = new Set(['find_tools', 'use_tools'])
+
+function isMetaTool(event: TraceEvent): boolean {
+  return event.kind === 'tool' && META_TOOLS.has(event.label.trim().toLowerCase())
+}
+
+function matchesFilter(event: TraceEvent, filter: Filter): boolean {
+  if (filter === 'all') return true
+  if (filter === 'error') return !!event.isError
+  if (filter === 'file') return isFileEvent(event)
+  if (filter === 'subagent') return isSubagent(event)
+  return isApproval(event)
+}
+
+function flat(text: string | undefined, limit: number): string {
+  const value = (text ?? '').replace(/\s+/g, ' ').trim()
+  return value.length > limit ? `${value.slice(0, limit)}…` : value
+}
+
+interface TurnGroup {
+  turn: number
+  events: TraceEvent[]
+  startedAt: number
+  durationMs: number
+  running: boolean
+  tokens: number
+  errors: number
+  goal: string
+  goalItemId?: string
+  /** 这一轮最后一条模型回复：最能说明「做成了什么」 */
+  outcome?: TraceEvent
+  subagents: TraceEvent[]
+  tools: TraceEvent[]
+  metaTools: TraceEvent[]
+  /** 思考与中间过程，默认收起 */
+  process: TraceEvent[]
+  changedFiles: string[]
+}
+
+function groupTurns(events: TraceEvent[], now: number, diffs: Map<string, ToolDiff>): TurnGroup[] {
+  const map = new Map<number, TraceEvent[]>()
+  for (const event of events) {
+    const list = map.get(event.turn) ?? []
+    list.push(event)
+    map.set(event.turn, list)
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([turn, list]) => {
+      const startedAt = Math.min(...list.map((item) => item.at))
+      const running = list.some((item) => item.running)
+      const endedAt = Math.max(...list.map((item) => item.at + (item.durationMs ?? 0)), running ? now : 0)
+      const user = list.find((item) => item.kind === 'user')
+      const assistants = list.filter((item) => item.kind === 'assistant' && item.detail?.trim())
+      const changedFiles = [
+        ...new Set(
+          list
+            .map((item) => (item.toolCallId ? diffs.get(item.toolCallId)?.path : undefined))
+            .filter((path): path is string => !!path)
+        )
+      ]
+      return {
+        turn,
+        events: list,
+        startedAt,
+        durationMs: Math.max(0, endedAt - startedAt),
+        running,
+        tokens: list.reduce((sum, item) => sum + (item.kind === 'assistant' ? item.tokens ?? 0 : 0), 0),
+        errors: list.filter((item) => item.isError).length,
+        goal: user?.label || '（未记录用户目标）',
+        goalItemId: user?.itemId,
+        outcome: assistants[assistants.length - 1],
+        subagents: list.filter(isSubagent),
+        tools: list.filter((item) => item.kind === 'tool' && !isMetaTool(item)),
+        metaTools: list.filter(isMetaTool),
+        process: list.filter(
+          (item) =>
+            item.kind === 'thinking' ||
+            (item.kind === 'assistant' && item !== assistants[assistants.length - 1])
+        ),
+        changedFiles
+      }
+    })
+}
+
+/** 甘特图：保留按轮时间轴，作为可切换视图 */
 function Timeline({
-  events,
+  groups,
   now,
   selectedId,
   onSelect
 }: {
-  events: TraceEvent[]
+  groups: TurnGroup[]
   now: number
   selectedId: string | null
   onSelect: (event: TraceEvent) => void
 }): ReactElement {
-  const turns = useMemo(() => {
-    const map = new Map<number, TraceEvent[]>()
-    for (const event of events) {
-      const list = map.get(event.turn) ?? []
-      list.push(event)
-      map.set(event.turn, list)
-    }
-    return [...map.entries()].sort((a, b) => a[0] - b[0])
-  }, [events])
-
   return (
     <div className="trace-timeline">
-      {turns.map(([turn, list]) => {
-        // 每轮独立比例尺：轮与轮之间时长差几个数量级，共用比例尺会让短轮缩成一个点
-        const start = Math.min(...list.map((item) => item.at))
-        const running = list.some((item) => item.running)
+      {groups.map(({ turn, events, startedAt, running }) => {
         const end = Math.max(
-          ...list.map((item) => item.at + (item.durationMs ?? 0)),
+          ...events.map((item) => item.at + (item.durationMs ?? 0)),
           running ? now : 0
         )
-        const total = Math.max(1, end - start)
+        const total = Math.max(1, end - startedAt)
         return (
           <div key={turn} className="trace-lane">
             <span className="trace-lane-label">{`第 ${turn} 轮`}</span>
             <div className="trace-lane-track">
-              {list.map((event) => {
-                const left = ((event.at - start) / total) * 100
+              {events.map((event) => {
+                const left = ((event.at - startedAt) / total) * 100
                 // 瞬时事件（用户消息、回复）时长为 0，给个最小宽度才看得见
                 const width = Math.max(((event.durationMs ?? 0) / total) * 100, 0.8)
                 // 贴着右边界的事件把左端往回挪一个条宽，避免整根条被裁到轨道外
@@ -99,89 +194,347 @@ function Timeline({
   )
 }
 
-/** 事件列表：按轮分组，组内显示相对该轮开始的时间 */
-function EventList({
-  events,
-  selectedId,
+/** 一步工具调用：默认一行，失败会顶到前面并标红 */
+function StepRow({
+  event,
+  selected,
   onSelect
 }: {
-  events: TraceEvent[]
-  selectedId: string | null
-  onSelect: (event: TraceEvent) => void
+  event: TraceEvent
+  selected: boolean
+  onSelect: () => void
 }): ReactElement {
-  // 每一轮的起始时间：该轮第一条事件的时间
-  const turnStart = new Map<number, number>()
-  for (const event of events) {
-    const current = turnStart.get(event.turn)
-    if (current === undefined || event.at < current) turnStart.set(event.turn, event.at)
-  }
-  let lastTurn: number | null = null
   return (
-    <ol className="trace-list">
-      {events.map((event) => {
-        // 跨轮时插入一条分隔，长会话里能分清「第几轮」
-        const showTurnHeader = event.turn !== lastTurn && event.turn > 0
-        lastTurn = event.turn
-        // 偏移只算轮内，避免出现 +58:14 这种跨轮累计
-        const offset = event.at - (turnStart.get(event.turn) ?? event.at)
-        return (
-          <li key={event.id}>
-            {showTurnHeader ? (
-              <div className="trace-turn-head">{`第 ${event.turn} 轮`}</div>
-            ) : null}
-            <button
-              type="button"
-              className={`trace-row ${selectedId === event.id ? 'is-selected' : ''} ${
-                event.isError ? 'is-error' : ''
-              }`}
-              onClick={() => onSelect(event)}
-            >
-              <span className={`trace-kind is-${KIND_META[event.kind].tone}`}>
-                <Icon name={iconOf(event)} size={11} />
-                {event.kind === 'tool' ? event.label : KIND_META[event.kind].label}
-              </span>
-              <span className="trace-row-detail">{event.detail || event.label}</span>
-              {/* 用户消息这类瞬时事件没有时长，显示成「—」而不是 0s */}
-              <span className="trace-row-time">
-                {event.running
-                  ? '进行中'
-                  : event.durationMs !== undefined
-                    ? formatDuration(event.durationMs)
-                    : '—'}
-              </span>
-              <span className="trace-row-offset">+{formatDuration(offset)}</span>
-            </button>
-          </li>
-        )
-      })}
-    </ol>
+    <button
+      type="button"
+      className={`trace-step ${selected ? 'is-selected' : ''} ${event.isError ? 'is-error' : ''}`}
+      onClick={onSelect}
+      title={`${event.label}${event.detail ? ` · ${event.detail}` : ''}`}
+    >
+      <span className="trace-step-icon">
+        <Icon name={iconOf(event)} size={11} />
+      </span>
+      <span className="trace-step-name">{event.label}</span>
+      <span className="trace-step-detail">{event.detail ? flat(event.detail, 120) : ''}</span>
+      {event.running ? (
+        <span className="trace-step-time is-running">进行中</span>
+      ) : event.durationMs !== undefined ? (
+        <span className="trace-step-time">{formatDuration(event.durationMs)}</span>
+      ) : null}
+      {event.isError ? <span className="trace-step-bad">失败</span> : null}
+    </button>
   )
 }
 
-/** 右侧详情：选中的那条事件完整信息 */
+function SubagentRow({
+  event,
+  run,
+  task,
+  onOpen
+}: {
+  event: TraceEvent
+  run: SubagentRun | null
+  task: string
+  onOpen: () => void
+}): ReactElement {
+  const status = run?.status ?? (event.running ? 'running' : event.isError ? 'failed' : 'unknown')
+  const label = run?.agent || event.subagentAgent || event.label
+  return (
+    <button type="button" className="trace-agent" onClick={onOpen}>
+      <span className={`trace-agent-dot is-${status}`} />
+      <span className="trace-agent-name">{label}</span>
+      <span className="trace-agent-task">{flat(task, 90)}</span>
+      <span className="trace-agent-meta">
+        {status === 'running' ? '进行中' : status === 'ok' ? '完成' : status === 'failed' ? '失败' : ''}
+        {run?.durationMs ? ` · ${formatDuration(run.durationMs)}` : ''}
+        {run?.usage ? ` · ${formatTokens(run.usage.input + run.usage.output)} tok` : ''}
+      </span>
+      <Icon name="arrow-right" size={10} />
+    </button>
+  )
+}
+
+function TurnCard({
+  group,
+  selectedId,
+  filter,
+  workspace,
+  runsById,
+  tasksById,
+  onSelect,
+  onLocate,
+  onOpenSubagent
+}: {
+  group: TurnGroup
+  selectedId: string | null
+  filter: Filter
+  workspace: string | null
+  runsById: Map<string, SubagentRun>
+  tasksById: Map<string, string>
+  onSelect: (event: TraceEvent) => void
+  onLocate: (itemId: string) => void
+  onOpenSubagent: (runId: string) => void
+}): ReactElement {
+  const [open, setOpen] = useState(true)
+  const [showSteps, setShowSteps] = useState(false)
+  const [showMeta, setShowMeta] = useState(false)
+  const [showProcess, setShowProcess] = useState(false)
+  const matching = group.events.filter((item) => matchesFilter(item, filter))
+  const filtered = filter !== 'all'
+  const steps = filtered
+    ? matching.filter((item) => item.kind === 'tool')
+    : group.events.filter((item) => item.kind === 'tool')
+  const metaSteps = steps.filter(isMetaTool)
+  // 筛错/筛文件时不做折叠，避免命中的内部工具被藏掉
+  const realSteps = filtered ? steps : steps.filter((item) => !isMetaTool(item))
+  const agents = filtered ? matching.filter(isSubagent) : group.subagents
+  const outcome = group.outcome && (!filtered || matching.includes(group.outcome)) ? group.outcome : null
+  // 失败步骤永远优先露出，其余按时间顺序
+  const sortedSteps = [...realSteps].sort(
+    (a, b) => Number(!!b.isError) - Number(!!a.isError) || a.at - b.at
+  )
+  const visibleSteps = showSteps ? sortedSteps : sortedSteps.slice(0, 6)
+  // 轨迹里只展示工作区内的相对路径，避免整屏绝对路径
+  const relative = (path: string): string =>
+    workspace && path.startsWith(`${workspace}/`) ? path.slice(workspace.length + 1) : path
+
+  return (
+    <section className={`trace-turn ${open ? 'is-open' : ''} ${group.running ? 'is-running' : ''}`}>
+      <button type="button" className="trace-turn-head" onClick={() => setOpen((value) => !value)}>
+        <span className={`trace-turn-chevron ${open ? 'is-open' : ''}`}>
+          <Icon name="chevron-right" size={11} />
+        </span>
+        <span className="trace-turn-index">{`第 ${group.turn} 轮`}</span>
+        {/* 展开时目标在正文里完整显示，头部不再重复同一句话 */}
+        {!open ? (
+          <span className="trace-turn-goal" title={group.goal}>
+            {group.goal}
+          </span>
+        ) : (
+          <span className="trace-turn-goal is-empty" />
+        )}
+        <span className="trace-turn-meta">
+          {group.running ? <span className="trace-turn-live">进行中</span> : null}
+          {group.errors > 0 ? <span className="trace-turn-bad">{`${group.errors} 失败`}</span> : null}
+          {group.subagents.length > 0 ? (
+            <span className="trace-turn-agent">{`${group.subagents.length} 子代理`}</span>
+          ) : null}
+          {group.tools.length + group.metaTools.length > 0 ? (
+            <span>{`${group.tools.length + group.metaTools.length} 工具`}</span>
+          ) : null}
+          {group.changedFiles.length > 0 ? <span>{`${group.changedFiles.length} 文件`}</span> : null}
+          {group.tokens > 0 ? <span>{formatTokens(group.tokens)} tok</span> : null}
+          <span>{formatDuration(group.durationMs)}</span>
+        </span>
+      </button>
+      {open ? (
+        <div className="trace-turn-body">
+          <div className="trace-turn-section">
+            <span className="trace-turn-label">目标</span>
+            <button
+              type="button"
+              className="trace-turn-goal-row"
+              onClick={() => group.goalItemId && onLocate(group.goalItemId)}
+              title="在对话中定位这条消息"
+            >
+              <Icon name="message" size={11} />
+              <span>{group.goal}</span>
+            </button>
+          </div>
+
+          {outcome ? (
+            <div className="trace-turn-section">
+              <span className="trace-turn-label">结果</span>
+              <button type="button" className="trace-turn-outcome" onClick={() => onSelect(outcome)}>
+                <span className="trace-turn-outcome-text">{flat(outcome.detail, 220)}</span>
+                <Icon name="chevron-right" size={10} />
+              </button>
+            </div>
+          ) : null}
+
+          {agents.length > 0 ? (
+            <div className="trace-turn-section">
+              <span className="trace-turn-label">子代理</span>
+              <div className="trace-agents">
+                {agents.map((event) => {
+                  const run = event.subagentRunId ? runsById.get(event.subagentRunId) ?? null : null
+                  return (
+                    <SubagentRow
+                      key={event.id}
+                      event={event}
+                      run={run}
+                      task={
+                        (event.subagentRunId ? tasksById.get(event.subagentRunId) : '') ||
+                        (run?.task && run.task !== '[prompt redacted]' ? run.task : '') ||
+                        event.detail ||
+                        ''
+                      }
+                      onOpen={() =>
+                        event.subagentRunId
+                          ? onOpenSubagent(event.subagentRunId)
+                          : onSelect(event)
+                      }
+                    />
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {group.changedFiles.length > 0 ? (
+            <div className="trace-turn-section">
+              <span className="trace-turn-label">改动文件</span>
+              <div className="trace-turn-files">
+                {group.changedFiles.slice(0, 6).map((file) => (
+                  <span className="trace-turn-file" key={file} title={relative(file)}>
+                    {relative(file)}
+                  </span>
+                ))}
+                {group.changedFiles.length > 6 ? (
+                  <span className="trace-turn-file is-more">{`+${group.changedFiles.length - 6}`}</span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {visibleSteps.length > 0 ? (
+            <div className="trace-turn-section">
+              <span className="trace-turn-label">{`步骤 · ${sortedSteps.length}`}</span>
+              <div className="trace-steps">
+                {visibleSteps.map((event) => (
+                  <StepRow
+                    key={event.id}
+                    event={event}
+                    selected={selectedId === event.id}
+                    onSelect={() => onSelect(event)}
+                  />
+                ))}
+              </div>
+              {sortedSteps.length > 6 ? (
+                <button type="button" className="trace-turn-more" onClick={() => setShowSteps((v) => !v)}>
+                  {showSteps ? '收起步骤' : `展开其余 ${sortedSteps.length - 6} 步`}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!filtered && metaSteps.length > 0 ? (
+            <div className="trace-turn-section is-full">
+              <button
+                type="button"
+                className="trace-turn-process-toggle"
+                onClick={() => setShowMeta((value) => !value)}
+              >
+                <Icon name={showMeta ? 'chevron-down' : 'chevron-right'} size={10} />
+                {`内部工具 · ${metaSteps.length}`}
+              </button>
+              {showMeta ? (
+                <div className="trace-steps">
+                  {metaSteps.map((event) => (
+                    <StepRow
+                      key={event.id}
+                      event={event}
+                      selected={selectedId === event.id}
+                      onSelect={() => onSelect(event)}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!filtered && group.process.length > 0 ? (
+            <div className="trace-turn-section is-full">
+              <button
+                type="button"
+                className="trace-turn-process-toggle"
+                onClick={() => setShowProcess((value) => !value)}
+              >
+                <Icon name={showProcess ? 'chevron-down' : 'chevron-right'} size={10} />
+                {`过程 · ${group.process.length} 条思考与中间回复`}
+              </button>
+              {showProcess ? (
+                <div className="trace-process">
+                  {group.process.map((event) => (
+                    <button
+                      type="button"
+                      className="trace-process-item"
+                      key={event.id}
+                      onClick={() => onSelect(event)}
+                    >
+                      <span className={`trace-process-kind is-${KIND_META[event.kind].tone}`}>
+                        {KIND_META[event.kind].label}
+                      </span>
+                      <span>{flat(event.detail, 160)}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {filtered && matching.length === 0 ? (
+            <p className="trace-turn-empty">没有符合当前筛选的事件</p>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+/** 右侧详情抽屉：点开才出现，避免长期挤占列表宽度 */
 function EventDetail({
   event,
   tool,
-  onLocate
+  onClose,
+  onLocate,
+  onOpenSubagent
 }: {
   event: TraceEvent
   tool: ToolItem | null
+  onClose: () => void
   onLocate: () => void
+  onOpenSubagent: (runId: string) => void
 }): ReactElement {
+  const [showOutput, setShowOutput] = useState(false)
+  const output = tool?.output ?? ''
+  const subagentRun = useSubagentRun(event.subagentRunId, event.subagentAgent)
   return (
-    <div className="trace-detail">
+    <aside className="trace-detail">
       <div className="trace-detail-head">
         <span className={`trace-kind is-${KIND_META[event.kind].tone}`}>
           <Icon name={iconOf(event)} size={11} />
           {KIND_META[event.kind].label}
         </span>
         <span className="trace-detail-status">{event.isError ? '失败' : event.running ? '进行中' : '已完成'}</span>
-      </div>
-      {event.itemId ? (
-        <button className="trace-locate" type="button" onClick={onLocate}>
-          <Icon name="message" size={11} />
-          在对话中定位
+        <button type="button" className="trace-detail-close" title="关闭" onClick={onClose}>
+          <Icon name="x" size={12} />
         </button>
+      </div>
+      <div className="trace-detail-actions">
+        {event.itemId ? (
+          <button className="trace-locate" type="button" onClick={onLocate}>
+            <Icon name="message" size={11} />
+            在对话中定位
+          </button>
+        ) : null}
+        {event.kind === 'subagent' && event.subagentRunId ? (
+          <button
+            className="trace-locate"
+            type="button"
+            onClick={() => onOpenSubagent(event.subagentRunId!)}
+          >
+            <Icon name="users" size={11} />
+            打开子代理详情
+          </button>
+        ) : null}
+      </div>
+      {event.kind === 'subagent' ? (
+        <SubagentRunSummary
+          run={subagentRun}
+          agentLabel={event.subagentAgent || event.label}
+          onOpen={() => event.subagentRunId && onOpenSubagent(event.subagentRunId)}
+        />
       ) : null}
       <div className="trace-detail-rows">
         <span>标签</span>
@@ -218,23 +571,36 @@ function EventDetail({
             <pre className="trace-pre">{JSON.stringify(tool.args, null, 2)?.slice(0, 4000) ?? '—'}</pre>
           </div>
           <div className="trace-detail-block">
-            <span className="trace-detail-label">结果</span>
+            <div className="trace-detail-block-head">
+              <span className="trace-detail-label">结果</span>
+              {output.length > 2000 ? (
+                <button type="button" className="trace-link" onClick={() => setShowOutput((value) => !value)}>
+                  {showOutput ? '收起' : '查看完整输出'}
+                </button>
+              ) : null}
+            </div>
             <pre className="trace-pre">
-              {(tool.output ?? '').slice(0, 6000) || (tool.status === 'running' ? '执行中…' : '没有输出')}
+              {showOutput
+                ? output.slice(0, 40000)
+                : output.slice(0, 2000) || (tool.status === 'running' ? '执行中…' : '没有输出')}
             </pre>
           </div>
         </>
       ) : null}
-    </div>
+    </aside>
   )
 }
 
 export function TracePanel(): ReactElement {
-  const { trace, messages, sessionLoading } = useWorkspace()
+  const { trace, messages, sessionLoading, usage, sessionTokens, session } = useWorkspace()
   const setMainView = useAppStore((state) => state.setMainView)
+  const openSubagentRun = useAppStore((state) => state.openSubagentRun)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [view, setView] = useState<'turns' | 'timeline'>('turns')
   const [now, setNow] = useState(() => Date.now())
   const listRef = useRef<HTMLDivElement | null>(null)
+  const runs = useSessionSubagentRuns()
 
   const running = trace.some((item) => item.running)
   useEffect(() => {
@@ -243,9 +609,33 @@ export function TracePanel(): ReactElement {
     return () => clearInterval(timer)
   }, [running])
 
-  // 默认选中最后一条，打开就是最近发生的事
+  const diffs = useMemo(() => {
+    const map = new Map<string, ToolDiff>()
+    for (const item of messages) {
+      if (item.kind === 'tool' && item.diff) map.set(item.toolCallId, item.diff)
+    }
+    return map
+  }, [messages])
+  const runsById = useMemo(() => {
+    const map = new Map<string, SubagentRun>()
+    for (const run of runs) map.set(run.runId, run)
+    return map
+  }, [runs])
+  /** 产物里的 task 可能被脱敏，用会话里 subagent 工具参数补回来 */
+  const tasksById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of messages) {
+      if (item.kind !== 'tool' || !item.subagentRunId) continue
+      const args = item.args as Record<string, unknown> | undefined
+      const task = typeof args?.task === 'string' ? args.task : ''
+      if (task) map.set(item.subagentRunId, task)
+    }
+    return map
+  }, [messages])
+  const groups = useMemo(() => groupTurns(trace, now, diffs), [trace, now, diffs])
+  // 详情只在用户点开时出现；选中项被新会话清空后自动回落到无
   const selected = useMemo(
-    () => trace.find((item) => item.id === selectedId) ?? trace[trace.length - 1] ?? null,
+    () => (selectedId ? trace.find((item) => item.id === selectedId) ?? null : null),
     [trace, selectedId]
   )
   const selectedTool = useMemo(() => {
@@ -257,12 +647,26 @@ export function TracePanel(): ReactElement {
     )
   }, [messages, selected])
 
-  // 有新事件时滚到底部，跟着执行进度走
-  useEffect(() => {
-    const el = listRef.current
-    if (!el) return
-    el.scrollTop = el.scrollHeight
-  }, [trace.length])
+  const stats = useMemo(() => {
+    const tools = trace.filter((item) => item.kind === 'tool').length
+    const errors = trace.filter((item) => item.isError).length
+    const subagents = trace.filter(isSubagent).length
+    const files = new Set([...diffs.values()].map((diff) => diff.path).filter(Boolean)).size
+    const tokens = usage?.totalTokens ?? sessionTokens
+    const cost = usage?.cost ?? 0
+    const startedAt = trace.length > 0 ? Math.min(...trace.map((item) => item.at)) : 0
+    const endedAt = Math.max(...trace.map((item) => item.at + (item.durationMs ?? 0)), running ? now : 0)
+    return {
+      turns: groups.length,
+      tools,
+      errors,
+      subagents,
+      files,
+      tokens,
+      cost,
+      elapsed: startedAt > 0 ? Math.max(0, endedAt - startedAt) : 0
+    }
+  }, [trace, diffs, groups.length, usage, sessionTokens, running, now])
 
   if (sessionLoading) {
     return (
@@ -285,8 +689,6 @@ export function TracePanel(): ReactElement {
     )
   }
 
-  const turns = [...new Set(trace.map((item) => item.turn))].filter((turn) => turn > 0)
-
   /** 回到对话并滚到对应那条消息 */
   const locate = (itemId: string): void => {
     setMainView('chat')
@@ -305,29 +707,117 @@ export function TracePanel(): ReactElement {
       <div className="trace-head">
         <div className="trace-title">
           执行轨迹
-          <span className="trace-sub">{`${turns.length} 轮 · ${trace.length} 个事件`}</span>
+          <span className="trace-sub">{`${stats.turns} 轮 · ${trace.length} 个事件`}</span>
         </div>
-        <button type="button" className="trace-back" onClick={() => setMainView('chat')}>
-          <Icon name="chevron-left" size={12} />
-          回到对话
-        </button>
+        <div className="trace-head-actions">
+          <div className="trace-view-switch">
+            <button
+              type="button"
+              className={view === 'turns' ? 'is-active' : ''}
+              onClick={() => setView('turns')}
+            >
+              按轮
+            </button>
+            <button
+              type="button"
+              className={view === 'timeline' ? 'is-active' : ''}
+              onClick={() => setView('timeline')}
+            >
+              时间线
+            </button>
+          </div>
+          <button type="button" className="trace-back" onClick={() => setMainView('chat')}>
+            <Icon name="chevron-left" size={12} />
+            回到对话
+          </button>
+        </div>
       </div>
-      <Timeline
-        events={trace}
-        now={now}
-        selectedId={selected?.id ?? null}
-        onSelect={(item) => setSelectedId(item.id)}
-      />
-      <div className="trace-body">
+
+      <div className="trace-overview">
+        <div className="trace-stat">
+          <span className="trace-stat-value">{stats.turns}</span>
+          <span className="trace-stat-label">轮次</span>
+        </div>
+        <div className="trace-stat">
+          <span className="trace-stat-value">{stats.tools}</span>
+          <span className="trace-stat-label">工具调用</span>
+        </div>
+        <div className={`trace-stat ${stats.errors > 0 ? 'is-bad' : ''}`}>
+          <span className="trace-stat-value">{stats.errors}</span>
+          <span className="trace-stat-label">失败</span>
+        </div>
+        <div className="trace-stat">
+          <span className="trace-stat-value">{stats.subagents}</span>
+          <span className="trace-stat-label">子代理</span>
+        </div>
+        <div className="trace-stat">
+          <span className="trace-stat-value">{stats.files}</span>
+          <span className="trace-stat-label">文件改动</span>
+        </div>
+        <div className="trace-stat">
+          <span className="trace-stat-value">{formatTokens(stats.tokens)}</span>
+          <span className="trace-stat-label">Token</span>
+        </div>
+        {stats.cost > 0 ? (
+          <div className="trace-stat">
+            <span className="trace-stat-value">{`$${stats.cost.toFixed(3)}`}</span>
+            <span className="trace-stat-label">成本</span>
+          </div>
+        ) : null}
+        <div className="trace-stat">
+          <span className="trace-stat-value">{formatDuration(stats.elapsed)}</span>
+          <span className="trace-stat-label">总耗时</span>
+        </div>
+      </div>
+
+      <div className="trace-filters">
+        {FILTERS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`trace-filter ${filter === item.id ? 'is-active' : ''}`}
+            onClick={() => setFilter(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'timeline' ? (
+        <Timeline
+          groups={groups}
+          now={now}
+          selectedId={selected?.id ?? null}
+          onSelect={(item) => setSelectedId(item.id)}
+        />
+      ) : null}
+
+      <div className={`trace-body ${view === 'timeline' ? 'is-timeline' : ''}`}>
         <div className="trace-list-wrap" ref={listRef}>
-          <EventList
-            events={trace}
-            selectedId={selected?.id ?? null}
-            onSelect={(item) => setSelectedId(item.id)}
-          />
+          {groups.map((group) => (
+            <TurnCard
+              key={group.turn}
+              group={group}
+              selectedId={selected?.id ?? null}
+              filter={filter}
+              workspace={session?.cwd ?? null}
+              runsById={runsById}
+              tasksById={tasksById}
+              onSelect={(item) => setSelectedId(item.id)}
+              onLocate={locate}
+              onOpenSubagent={openSubagentRun}
+            />
+          ))}
         </div>
         {selected ? (
-          <EventDetail event={selected} tool={selectedTool} onLocate={() => selected.itemId && locate(selected.itemId)} />
+          <EventDetail
+            key={selected.id}
+            event={selected}
+            tool={selectedTool}
+            onClose={() => setSelectedId(null)}
+            onLocate={() => selected.itemId && locate(selected.itemId)}
+            onOpenSubagent={openSubagentRun}
+          />
         ) : null}
       </div>
     </div>

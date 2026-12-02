@@ -26,6 +26,8 @@ const paths: Record<string, ReactElement> = {
   file: <><path d="M4 2.6h5l3 3v7.8H4z" /><path d="M9 2.6v3h3" /></>,
   search: <><circle cx="7.2" cy="7.2" r="4.2" /><path d="m10.4 10.4 2.4 2.4" /></>,
   settings: <><circle cx="8" cy="8" r="2.2" /><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" /></>,
+  home: <><path d="M2.6 7.3 8 2.8l5.4 4.5" /><path d="M4 6.6v6.1c0 .4.3.7.7.7h2.6V9.9h1.4v3.5h2.6c.4 0 .7-.3.7-.7V6.6" /></>,
+  layers: <><path d="M8 2.6 13.6 5.5 8 8.4 2.4 5.5z" /><path d="m2.4 8.4 5.6 2.9 5.6-2.9" /><path d="m2.4 11.2 5.6 2.9 5.6-2.9" /></>,
   sun: <><circle cx="8" cy="8" r="3" /><path d="M8 1.8v1.1M8 13.1v1.1M1.8 8h1.1M13.1 8h1.1M3.6 3.6l.8.8M11.6 11.6l.8.8M12.4 3.6l-.8.8M4.4 11.6l-.8.8" /></>,
   moon: <path d="M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2a5.2 5.2 0 1 0 6.4 6.4Z" />,
   check: <path d="m3.4 8.4 3 3 6.2-6.8" />,
@@ -35,6 +37,14 @@ const paths: Record<string, ReactElement> = {
   copy: <><rect x="5.4" y="5.4" width="7.2" height="7.2" rx="1.4" /><path d="M10.6 5.4V4.2c0-.6-.5-1-1-1H4.2c-.6 0-1 .4-1 1v5.4c0 .6.4 1 1 1h1.2" /></>,
   external: <><path d="M9.4 2.8h3.8v3.8" /><path d="m13.2 2.8-5 5" /><path d="M11.8 9.2v3.4c0 .6-.4 1-1 1H3.9c-.6 0-1-.4-1-1V5.7c0-.6.4-1 1-1h3.4" /></>,
   sparkle: <path d="M8 1.9 9.2 6l4.1 1.2-4.1 1.2L8 12.5 6.8 8.4 2.7 7.2 6.8 6z" />,
+  // 思考：灯泡轮廓，比四角星更贴合「推理过程」的语义
+  thought: (
+    <>
+      <path d="M5.4 10.1a4.6 4.6 0 1 1 5.2 0v1.3c0 .5-.4.9-.9.9H6.3c-.5 0-.9-.4-.9-.9z" />
+      <path d="M6.5 12.9v.5c0 .6.5 1 1 1h1c.6 0 1-.4 1-1v-.5" />
+      <path d="M6.9 7.6c0-1.2 1-2.1 2.2-2.1" />
+    </>
+  ),
   // 拖动排序用的抓取把手
   grip: (
     <>
@@ -124,6 +134,34 @@ const paths: Record<string, ReactElement> = {
       <circle cx="6" cy="4.5" r="1.3" />
       <circle cx="10" cy="8" r="1.3" />
       <circle cx="5" cy="11.5" r="1.3" />
+    </>
+  ),
+  // 模式：罗盘，表示可切换的工作方式预设
+  mode: (
+    <>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M11.1 4.9 9.4 9.4 4.9 11.1 6.6 6.6z" fill="currentColor" stroke="none" />
+    </>
+  ),
+  // 合并会话列表
+  list: (
+    <>
+      <path d="M5.6 4.4h8M5.6 8h8M5.6 11.6h8" />
+      <circle cx="2.9" cy="4.4" r="1" fill="currentColor" stroke="none" />
+      <circle cx="2.9" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="2.9" cy="11.6" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  // 侧栏收起 / 展开：与 macOS 侧栏按钮同形
+  sidebar: (
+    <>
+      <rect x="2.3" y="2.9" width="11.4" height="10.2" rx="2.3" />
+      <path d="M6.5 2.9v10.2" />
+      <path
+        d="M6.5 3.4H4.7c-.8 0-1.4.6-1.4 1.4v6.4c0 .8.6 1.4 1.4 1.4h1.8z"
+        fill="currentColor"
+        stroke="none"
+      />
     </>
   ),
   gear: (

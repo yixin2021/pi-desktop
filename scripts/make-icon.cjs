@@ -2,19 +2,28 @@ const { app, BrowserWindow } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 
+/*
+ * 白底 + 深色 Pi 方块 logo：路径与渲染进程的 PiLogo.tsx 完全一致，
+ * 保证 Dock / 安装包图标和界面左上角的标识是同一个图形。
+ */
 const html = `<!doctype html>
 <html><head><meta charset="utf-8"><style>
   html,body{margin:0;background:transparent;width:1024px;height:1024px;overflow:hidden}
-  /* 纯色扁平风格，与 Pi Agent 官方图标一致 */
-  .icon{width:1024px;height:1024px;border-radius:232px;position:relative;
-    background:#17181a;
-    display:grid;place-items:center;overflow:hidden}
-  .glyph{position:relative;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
-    font-size:600px;font-weight:600;line-height:1;letter-spacing:-6px;margin-top:0;transform:translateY(-64px)}
-  .dot{position:absolute;right:214px;bottom:214px;width:106px;height:106px;border-radius:50%;
-    background:#0a84ff}
+  /* 按 macOS 图标网格留白：1024 画布里圆角方块 824，四周 100 透明边距 */
+  .icon{width:824px;height:824px;margin:100px;border-radius:186px;position:relative;
+    background:#ffffff;
+    display:grid;place-items:center;overflow:hidden;
+    box-shadow:inset 0 0 0 2px rgba(0,0,0,0.08)}
+  /* 图形约占方块 75%，与其他 Dock 图标填满方块的比例接近 */
+  .logo{width:620px;height:620px;color:#17181a}
 </style></head>
-<body><div class="icon"><div class="glyph">π</div><div class="dot"></div></div></body></html>`
+<body><div class="icon">
+  <svg class="logo" viewBox="0 0 800 800" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
+    <path d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/>
+    <path d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/>
+    <path d="M517.36 400H634.72V634.72H517.36Z"/>
+  </svg>
+</div></body></html>`
 
 app.disableHardwareAcceleration()
 

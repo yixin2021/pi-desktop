@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useAppStore, sessionKey, workspaceLabel, workspaceName } from '../store/app-store'
 import type { SessionMeta } from '../../../shared/protocol'
 import { Icon } from './Icon'
+import { PiLogo } from './PiLogo'
 
 function relativeTime(ts?: number): string {
   if (!ts) return ''
@@ -41,13 +42,15 @@ export function Sidebar(): ReactElement {
   const branchSessionFromFile = useAppStore((state) => state.branchSessionFromFile)
   const archiveSession = useAppStore((state) => state.archiveSession)
   const deleteSessionFile = useAppStore((state) => state.deleteSessionFile)
-  const openSettings = useAppStore((state) => state.openSettings)
   const retrySessions = useAppStore((state) => state.retrySessions)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const setRecentWorkspaces = useAppStore((state) => state.setRecentWorkspaces)
 
   const allSessions = useAppStore((state) => state.allSessions)
   const sessionsLoaded = useAppStore((state) => state.sessionsLoaded)
+  const sidebarMode = useAppStore((state) => state.sidebarMode)
+  const setSidebarMode = useAppStore((state) => state.setSidebarMode)
+  const toggleSidebar = useAppStore((state) => state.toggleSidebar)
 
   const status = useAppStore(
     useShallow((state) => {
@@ -81,6 +84,18 @@ export function Sidebar(): ReactElement {
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const query = search.trim().toLowerCase()
+  /** 合并模式：所有会话按最近修改时间平铺 */
+  const flatSessions = useMemo(() => {
+    const seen = new Set<string>()
+    return allSessions
+      .filter((item) => {
+        const key = item.file ?? item.id
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
+  }, [allSessions])
   const results = useMemo(() => {
     if (!query) return []
     const seen = new Set<string>()
@@ -469,7 +484,19 @@ export function Sidebar(): ReactElement {
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-top" />
+      <div className="sidebar-top">
+        <div className="sidebar-brand" title="Pi">
+          <PiLogo size={40} />
+        </div>
+        <button
+          className="icon-button sidebar-toggle"
+          type="button"
+          title="收起侧栏"
+          onClick={toggleSidebar}
+        >
+          <Icon name="sidebar" size={15} />
+        </button>
+      </div>
 
       <div className="sidebar-actions">
         <button className="new-chat" onClick={openNewSession} type="button">
@@ -481,20 +508,22 @@ export function Sidebar(): ReactElement {
           </kbd>
         </button>
         <div
-          className="workspace-add-row"
+          className={`workspace-add-row ${sidebarMode === 'flat' ? 'is-flat' : ''}`}
           role="button"
           tabIndex={0}
-          title="打开项目目录"
-          onClick={() => void chooseWorkspace()}
+          title={sidebarMode === 'flat' ? '全部会话按最近修改排序' : '打开项目目录'}
+          onClick={() => {
+            if (sidebarMode !== 'flat') void chooseWorkspace()
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault()
-              void chooseWorkspace()
+              if (sidebarMode !== 'flat') void chooseWorkspace()
             }
           }}
         >
-          <Icon name="folder" size={14} />
-          <span>项目</span>
+          <Icon name={sidebarMode === 'flat' ? 'list' : 'folder'} size={14} />
+          <span>{sidebarMode === 'flat' ? '全部会话' : '项目'}</span>
           <button
             className={`ws-action ${searchOpen ? 'is-active' : ''}`}
             type="button"
@@ -506,6 +535,17 @@ export function Sidebar(): ReactElement {
             }}
           >
             <Icon name="search" size={13} />
+          </button>
+          <button
+            className={`ws-action ${sidebarMode === 'flat' ? 'is-active' : ''}`}
+            type="button"
+            title={sidebarMode === 'flat' ? '切换为按项目显示' : '切换为合并显示'}
+            onClick={(event) => {
+              event.stopPropagation()
+              setSidebarMode(sidebarMode === 'flat' ? 'grouped' : 'flat')
+            }}
+          >
+            <Icon name={sidebarMode === 'flat' ? 'layers' : 'list'} size={13} />
           </button>
           <button
             className="ws-action"
@@ -564,7 +604,56 @@ export function Sidebar(): ReactElement {
             )}
           </div>
         ) : null}
-        {(!searchOpen || !query) &&
+        {(!searchOpen || !query) && sidebarMode === 'flat' ? (
+          <div className="flat-sessions">
+            {flatSessions.length > 0 ? (
+              flatSessions.map((item) => (
+                <div key={item.file ?? item.id} className="flat-session">
+                  <button
+                    className="flat-session-main"
+                    type="button"
+                    onClick={() => openSessionInProject(item)}
+                    onContextMenu={(event) => openMenu(event, item)}
+                    title={sessionTitle(item)}
+                  >
+                    <span className="flat-session-title">{sessionTitle(item)}</span>
+                    <span className="flat-session-meta">
+                      {workspaceLabel(item.cwd, scratchWorkspace)} · {relativeTime(item.modified)}
+                    </span>
+                  </button>
+                  {item.file ? (
+                    <button
+                      className="flat-session-more"
+                      type="button"
+                      title="更多"
+                      onClick={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        setMenu({
+                          x: rect.left,
+                          y: rect.bottom + 4,
+                          file: item.file!,
+                          name: item.name ?? '',
+                          title: sessionTitle(item)
+                        })
+                      }}
+                    >
+                      <Icon name="more" size={13} />
+                    </button>
+                  ) : null}
+                </div>
+              ))
+            ) : sessionsLoaded ? (
+              <div className="session-sublist-empty">还没有会话</div>
+            ) : (
+              <div className="session-skeleton" aria-busy="true" aria-label="会话加载中">
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+          </div>
+        ) : null}
+        {(!searchOpen || !query) && sidebarMode === 'grouped' &&
           recentWorkspaces.map((path, index) =>
             renderWorkspaceGroup(path, {
               scratch: false,
@@ -574,23 +663,13 @@ export function Sidebar(): ReactElement {
               dropAfter: dropIndex === index + 1 && index === recentWorkspaces.length - 1
             })
           )}
-        {(!searchOpen || !query) && recentWorkspaces.length === 0 ? (
+        {(!searchOpen || !query) && sidebarMode === 'grouped' && recentWorkspaces.length === 0 ? (
           <div className="workspace-empty">还没有项目</div>
         ) : null}
         {/* 默认工作区不属于任何项目，固定排在项目列表最后 */}
-        {(!searchOpen || !query) && scratchWorkspace ? (
+        {(!searchOpen || !query) && sidebarMode === 'grouped' && scratchWorkspace ? (
           renderWorkspaceGroup(scratchWorkspace, { scratch: true })
         ) : null}
-      </div>
-
-      <div className="sidebar-bottom">
-        <div className="brand">
-          <span className="brand-mark">π</span>
-          <span className="brand-name">pi desktop</span>
-        </div>
-        <button className="icon-button" type="button" title="设置" onClick={openSettings}>
-          <Icon name="gear" size={16} />
-        </button>
       </div>
 
       {menu ? (

@@ -13,25 +13,28 @@ import { PRESET_MODES, useAppStore, workspaceName } from '../store/app-store'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { ToolChecklist } from './ToolChecklist'
+import { PiLogo } from './PiLogo'
 
 type Tab =
   | 'general'
+  | 'appearance'
   | 'modes'
   | 'models'
   | 'skills'
   | 'subagents'
-  | 'plugins'
+  | 'plugin-manage'
+  | 'plugin-market'
   | 'mcp'
   | 'archive'
   | 'about'
 
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'general', label: '常规', icon: 'gear' },
-  { id: 'modes', label: '模式', icon: 'sliders' },
+  { id: 'appearance', label: '外观', icon: 'sun' },
+  { id: 'modes', label: '模式', icon: 'mode' },
   { id: 'models', label: '模型', icon: 'cpu' },
   { id: 'skills', label: '技能', icon: 'book' },
   { id: 'subagents', label: '子代理', icon: 'users' },
-  { id: 'plugins', label: '插件', icon: 'box' },
   { id: 'mcp', label: 'MCP', icon: 'plug' },
   { id: 'archive', label: '归档', icon: 'archive' },
   { id: 'about', label: '关于', icon: 'info' }
@@ -180,7 +183,7 @@ function FontPicker({
   )
 }
 
-/** 字号：10–28px，默认 14px，步进按钮比输入框好用 */
+/** 字号：10–28px，步进按钮比输入框好用 */
 function SizeStepper({ value, onChange }: { value: number; onChange: (size: number) => void }): ReactElement {
   const [draft, setDraft] = useState(String(value))
 
@@ -210,6 +213,7 @@ function SizeStepper({ value, onChange }: { value: number; onChange: (size: numb
           if (event.key === 'Enter') commit(Number(draft))
         }}
       />
+      <span className="size-unit">px</span>
       <button type="button" disabled={value >= 28} onClick={() => commit(value + 1)}>
         +
       </button>
@@ -218,19 +222,10 @@ function SizeStepper({ value, onChange }: { value: number; onChange: (size: numb
 }
 
 function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
-  const theme = useAppStore((state) => state.theme)
-  const setTheme = useAppStore((state) => state.setTheme)
   const locale = useAppStore((state) => state.locale)
   const setLocale = useAppStore((state) => state.setLocale)
   const fileOpener = useAppStore((state) => state.fileOpener)
   const setFileOpener = useAppStore((state) => state.setFileOpener)
-  const uiFontFamily = useAppStore((state) => state.uiFontFamily)
-  const uiFontSize = useAppStore((state) => state.uiFontSize)
-  const codeFontFamily = useAppStore((state) => state.codeFontFamily)
-  const codeFontSize = useAppStore((state) => state.codeFontSize)
-  const setUiFont = useAppStore((state) => state.setUiFont)
-  const setCodeFont = useAppStore((state) => state.setCodeFont)
-  const [fonts, setFonts] = useState<string[]>([])
   const [openers, setOpeners] = useState<Array<{ id: string; label: string; icon?: string }>>([])
   const [openerOpen, setOpenerOpen] = useState(false)
   const openerRef = useRef<HTMLDivElement | null>(null)
@@ -238,11 +233,6 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   // 编辑器列表由主进程按本机安装情况给出，只列真的能用的
   useEffect(() => {
     void window.pi.listOpeners().then(setOpeners).catch(() => setOpeners([]))
-  }, [])
-
-  // 系统字体列表：主进程跑一次 fontconfig 就缓存住，这里只在打开设置时取
-  useEffect(() => {
-    void window.pi.listSystemFonts().then(setFonts).catch(() => setFonts([]))
   }, [])
 
   // 点外面收起编辑器下拉
@@ -258,8 +248,7 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
 
   return (
     <>
-      <SectionHead title="常规" hint="外观与界面" />
-      <div className="settings-subhead">外观</div>
+      <SectionHead title="常规" hint="默认打开方式与界面语言" />
       <div className="settings-list">
         <div className="settings-row">
           <div className="settings-row-main">
@@ -318,24 +307,6 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
         </div>
         <div className="settings-row">
           <div className="settings-row-main">
-            <div className="settings-row-title">主题</div>
-            <div className="settings-row-sub">浅色 / 深色 / 跟随系统</div>
-          </div>
-          <div className="segmented">
-            {THEME_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                className={theme === option.id ? 'is-active' : ''}
-                type="button"
-                onClick={() => setTheme(option.id)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-main">
             <div className="settings-row-title">语言</div>
             <div className="settings-row-sub">界面语言，默认英文</div>
           </div>
@@ -356,10 +327,57 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
             </button>
           </div>
         </div>
+      </div>
+
+    </>
+  )
+}
+
+/** 外观：主题、字体与侧栏列表样式，改完立即生效 */
+function AppearanceTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+  const theme = useAppStore((state) => state.theme)
+  const setTheme = useAppStore((state) => state.setTheme)
+  const uiFontFamily = useAppStore((state) => state.uiFontFamily)
+  const uiFontSize = useAppStore((state) => state.uiFontSize)
+  const codeFontFamily = useAppStore((state) => state.codeFontFamily)
+  const codeFontSize = useAppStore((state) => state.codeFontSize)
+  const setUiFont = useAppStore((state) => state.setUiFont)
+  const setCodeFont = useAppStore((state) => state.setCodeFont)
+  const sidebarMode = useAppStore((state) => state.sidebarMode)
+  const setSidebarMode = useAppStore((state) => state.setSidebarMode)
+  const [fonts, setFonts] = useState<string[]>([])
+
+  // 系统字体列表：主进程跑一次 fontconfig 就缓存住，这里只在打开设置时取
+  useEffect(() => {
+    void window.pi.listSystemFonts().then(setFonts).catch(() => setFonts([]))
+  }, [])
+
+  return (
+    <>
+      <SectionHead title="外观" hint="主题、字体与侧栏显示" />
+      <div className="settings-list">
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">主题</div>
+            <div className="settings-row-sub">浅色 / 深色 / 跟随系统</div>
+          </div>
+          <div className="segmented">
+            {THEME_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                className={theme === option.id ? 'is-active' : ''}
+                type="button"
+                onClick={() => setTheme(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="settings-row">
           <div className="settings-row-main">
             <div className="settings-row-title">页面字体</div>
-            <div className="settings-row-sub">侧栏、设置等界面文字；默认系统字体 14px</div>
+            <div className="settings-row-sub">侧栏、设置等界面文字</div>
           </div>
           <div className="font-controls">
             <FontPicker
@@ -374,7 +392,7 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
         <div className="settings-row">
           <div className="settings-row-main">
             <div className="settings-row-title">代码字体</div>
-            <div className="settings-row-sub">代码块、行内代码等等宽文本；默认系统等宽字体 14px</div>
+            <div className="settings-row-sub">代码块、行内代码等等宽文本</div>
           </div>
           <div className="font-controls">
             <FontPicker
@@ -386,8 +404,29 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
             <SizeStepper value={codeFontSize} onChange={(size) => setCodeFont({ size })} />
           </div>
         </div>
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">侧栏会话列表</div>
+            <div className="settings-row-sub">按项目分组，或把所有会话合并成一个列表</div>
+          </div>
+          <div className="segmented">
+            <button
+              className={sidebarMode === 'grouped' ? 'is-active' : ''}
+              type="button"
+              onClick={() => setSidebarMode('grouped')}
+            >
+              按项目
+            </button>
+            <button
+              className={sidebarMode === 'flat' ? 'is-active' : ''}
+              type="button"
+              onClick={() => setSidebarMode('flat')}
+            >
+              合并
+            </button>
+          </div>
+        </div>
       </div>
-
     </>
   )
 }
@@ -1405,11 +1444,15 @@ function PackageRow({ source }: { source: string }): ReactElement {
   const busy = useAppStore((state) => state.settingsBusy)
   const removing = useAppStore((state) => state.removingSource === source)
   const [confirming, setConfirming] = useState(false)
+  const known = PACKAGE_MARKET.find((pkg) => pkg.source === source)
 
   return (
     <div className="settings-row">
       <div className="settings-row-main">
         <div className="settings-row-title mono">{source}</div>
+        <div className="settings-row-sub">
+          {known ? known.description : '来自外部源，未收录在精选插件市场'}
+        </div>
       </div>
       {confirming ? (
         <div className="settings-actions">
@@ -1522,7 +1565,8 @@ function MarketCard({ pkg }: { pkg: (typeof PACKAGE_MARKET)[number] }): ReactEle
   )
 }
 
-function PluginsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
+/** 插件管理：安装/移除 package、查看已加载扩展 */
+function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
   const reloadSession = useAppStore((state) => state.reloadSession)
   const installPackage = useAppStore((state) => state.installPackage)
   const busy = useAppStore((state) => state.settingsBusy)
@@ -1530,13 +1574,6 @@ function PluginsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   const settingsError = useAppStore((state) => state.settingsError)
   const [source, setSource] = useState('')
   const [submitted, setSubmitted] = useState('')
-  const [query, setQuery] = useState('')
-
-  const market = PACKAGE_MARKET.filter((pkg) => {
-    if (!query.trim()) return true
-    const haystack = `${pkg.name} ${pkg.description} ${pkg.tags.join(' ')}`.toLowerCase()
-    return haystack.includes(query.trim().toLowerCase())
-  })
 
   const submit = (): void => {
     const value = source.trim()
@@ -1593,22 +1630,6 @@ function PluginsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
         </div>
       ) : null}
 
-      <div className="market-head">
-        <span className="settings-subhead">插件市场 · 精选</span>
-        <input
-          className="settings-input is-search"
-          placeholder="搜索插件 / 标签"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-      <div className="market-grid">
-        {market.map((pkg) => (
-          <MarketCard key={pkg.source} pkg={pkg} />
-        ))}
-        {market.length === 0 ? <div className="settings-muted">没有匹配的插件</div> : null}
-      </div>
-
       <div className="settings-subhead">已声明 packages</div>
       <div className="settings-list">
         {snapshot.packages.map((pkg) => (
@@ -1623,6 +1644,9 @@ function PluginsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
           <div className="settings-row" key={extension.path}>
             <div className="settings-row-main">
               <div className="settings-row-title mono">{shortPath(extension.path)}</div>
+              <div className="settings-row-sub is-clamp">
+                {extension.description ?? '未注册工具，提供命令、快捷键或事件钩子'}
+              </div>
               <div className="settings-row-sub">
                 {extension.tools.length} 个工具
                 {extension.commands.length > 0 ? ` · ${extension.commands.length} 个命令` : ''}
@@ -1647,6 +1671,41 @@ function PluginsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
           ))}
         </div>
       ) : null}
+    </>
+  )
+}
+
+/** 插件市场：精选列表 + 搜索，只负责发现和安装 */
+function PluginMarketTab(): ReactElement {
+  const [query, setQuery] = useState('')
+
+  const market = PACKAGE_MARKET.filter((pkg) => {
+    if (!query.trim()) return true
+    const haystack = `${pkg.name} ${pkg.description} ${pkg.tags.join(' ')}`.toLowerCase()
+    return haystack.includes(query.trim().toLowerCase())
+  })
+
+  return (
+    <>
+      <SectionHead
+        title="插件市场"
+        hint="精选 pi package，一键安装；装好后到「插件管理」里查看和卸载"
+        action={
+          <input
+            className="settings-input is-search"
+            placeholder="搜索插件 / 标签"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        }
+      />
+
+      <div className="market-grid">
+        {market.map((pkg) => (
+          <MarketCard key={pkg.source} pkg={pkg} />
+        ))}
+        {market.length === 0 ? <div className="settings-muted">没有匹配的插件</div> : null}
+      </div>
     </>
   )
 }
@@ -2103,7 +2162,9 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
   return (
     <div className="about-page">
       <div className="about-hero about-hero-solo">
-        <div className="about-mark">π</div>
+        <div className="about-mark">
+          <PiLogo size={26} />
+        </div>
         <div className="about-meta">
           <div className="about-name">Pi Desktop</div>
           <div className="about-version">v{info?.version ?? '…'}</div>
@@ -2181,7 +2242,8 @@ export function SettingsPanel(): ReactElement | null {
   const refreshSettings = useAppStore((state) => state.refreshSettings)
   const active = useAppStore((state) => state.active)
   const archivedCount = useAppStore((state) => state.archived.length)
-  const [tab, setTab] = useState<Tab>('general')
+  const tab = useAppStore((state) => state.settingsTab) as Tab
+  const openSettings = useAppStore((state) => state.openSettings)
 
   useEffect(() => {
     if (!settingsOpen) return
@@ -2194,31 +2256,47 @@ export function SettingsPanel(): ReactElement | null {
 
   if (!settingsOpen) return null
 
+  /** 插件是独立页面：不显示设置导航和其它设置项 */
+  const pluginsOnly = tab === 'plugin-manage' || tab === 'plugin-market'
+  const pluginsTitle = tab === 'plugin-market' ? '插件市场' : '插件管理'
+
   const counts: Partial<Record<Tab, number>> = settings
     ? {
         models: settings.models.length,
         skills: settings.skills.length,
         subagents: settings.subagents.profiles.length,
-        plugins: settings.packages.length + settings.extensions.length,
         mcp: settings.mcpServers.length,
         archive: archivedCount
       }
     : {}
 
   return (
-    <div
-      className="settings-overlay"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) closeSettings()
-      }}
-    >
+    <div className="settings-overlay">
       <div className="settings-panel" role="dialog" aria-label="设置">
         <header className="settings-head">
           <div className="settings-head-title">
-            <Icon name="gear" size={15} />
-            <span>设置</span>
+            <Icon name={pluginsOnly ? 'box' : 'gear'} size={15} />
+            <span>{pluginsOnly ? pluginsTitle : '设置'}</span>
           </div>
           <div className="settings-head-actions">
+            {pluginsOnly ? (
+              <div className="settings-head-switch">
+                <button
+                  className={tab === 'plugin-manage' ? 'is-active' : ''}
+                  type="button"
+                  onClick={() => openSettings('plugin-manage')}
+                >
+                  管理
+                </button>
+                <button
+                  className={tab === 'plugin-market' ? 'is-active' : ''}
+                  type="button"
+                  onClick={() => openSettings('plugin-market')}
+                >
+                  市场
+                </button>
+              </div>
+            ) : null}
             <button className="icon-button" type="button" title="重新扫描" onClick={refreshSettings}>
               <Icon name="refresh" size={15} />
             </button>
@@ -2228,14 +2306,15 @@ export function SettingsPanel(): ReactElement | null {
           </div>
         </header>
 
-        <div className="settings-body">
+        <div className={`settings-body ${pluginsOnly ? 'is-single' : ''}`}>
+          {pluginsOnly ? null : (
           <nav className="settings-nav">
             {TABS.map((item) => (
               <button
                 key={item.id}
                 className={`settings-nav-item ${tab === item.id ? 'is-active' : ''}`}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => openSettings(item.id)}
               >
                 <Icon name={item.icon} size={15} />
                 <span>{item.label}</span>
@@ -2243,6 +2322,7 @@ export function SettingsPanel(): ReactElement | null {
               </button>
             ))}
           </nav>
+          )}
 
           <section className="settings-content">
             {loading && !settings ? <div className="settings-loading">正在读取配置…</div> : null}
@@ -2250,11 +2330,13 @@ export function SettingsPanel(): ReactElement | null {
             {settings ? (
               <>
                 {tab === 'general' ? <GeneralTab snapshot={settings} /> : null}
+                {tab === 'appearance' ? <AppearanceTab snapshot={settings} /> : null}
                 {tab === 'modes' ? <ModesTab snapshot={settings} /> : null}
                 {tab === 'models' ? <ModelsTab snapshot={settings} /> : null}
                 {tab === 'skills' ? <SkillsTab snapshot={settings} /> : null}
                 {tab === 'subagents' ? <SubagentsTab snapshot={settings} /> : null}
-                {tab === 'plugins' ? <PluginsTab snapshot={settings} /> : null}
+                {tab === 'plugin-manage' ? <PluginManageTab snapshot={settings} /> : null}
+                {tab === 'plugin-market' ? <PluginMarketTab /> : null}
                 {tab === 'mcp' ? <McpTab snapshot={settings} /> : null}
                 {tab === 'archive' ? <ArchiveTab /> : null}
                 {tab === 'about' ? <AboutTab snapshot={settings} /> : null}

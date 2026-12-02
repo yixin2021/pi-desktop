@@ -13,6 +13,7 @@ import type {
   ComposerRef,
   ModelInfo,
   PermissionMode,
+  SettingsSnapshot,
   SkillInfo,
   ThinkingLevel
 } from '../../../shared/protocol'
@@ -368,6 +369,8 @@ function PermissionMenu(): ReactElement {
 
 interface Suggestion {
   kind: 'file' | 'slash'
+  /** @ 弹层当前停在分组选择，还是已经进入文件/子代理列表 */
+  atGroup?: 'root' | 'files' | 'subagents'
   start: number
   end: number
   index: number
@@ -378,15 +381,25 @@ interface Suggestion {
 const EMPTY_SKILLS: SkillInfo[] = []
 const EMPTY_REFS: ComposerRef[] = []
 const EMPTY_QUEUE: QueuedPrompt[] = []
+const EMPTY_SUBAGENTS: SettingsSnapshot['subagents']['profiles'] = []
 
 /** 引用卡片：显示图标、名称与来源，可单独移除 */
 function RefChip({ refItem, onRemove }: { refItem: ComposerRef; onRemove: () => void }): ReactElement {
   const [preview, setPreview] = useState(false)
-  const icon = refItem.kind === 'image' ? 'file' : refItem.kind === 'quote' ? 'quote' : 'file'
+  const icon =
+    refItem.kind === 'image'
+      ? 'file'
+      : refItem.kind === 'quote'
+        ? 'quote'
+        : refItem.kind === 'subagent'
+          ? 'users'
+          : 'file'
   const title =
     refItem.kind === 'quote'
       ? refItem.quote
-      : refItem.path || refItem.relPath || refItem.label
+      : refItem.kind === 'subagent'
+        ? `子代理 ${refItem.subagent ?? refItem.label}`
+        : refItem.path || refItem.relPath || refItem.label
   return (
     <div
       className={`ref-chip ref-${refItem.kind} ${refItem.error ? 'is-error' : ''}`}
@@ -447,6 +460,7 @@ export function Composer(): ReactElement {
   const addRefFiles = useAppStore((state) => state.addRefFiles)
   const pickRefFiles = useAppStore((state) => state.pickRefFiles)
   const referenceFiles = useAppStore((state) => state.referenceFiles)
+  const referenceSubagent = useAppStore((state) => state.referenceSubagent)
   const focusToken = useAppStore((state) => state.composerFocusToken)
   const editing = useAppStore((state) => state.editingMessage)
   const cancelEdit = useAppStore((state) => state.cancelEdit)
@@ -547,16 +561,52 @@ export function Composer(): ReactElement {
         path: entry.path
       }))
 
+  const subagentProfiles = settings?.subagents.profiles ?? EMPTY_SUBAGENTS
+  const atGroup = suggestion?.atGroup ?? 'root'
+  const atQuery = suggestion?.query ?? ''
+
   const suggestionItems =
     suggestion?.kind === 'file'
-      ? browseEntries.map((entry) => ({
-          key: entry.key,
-          kind: 'file' as const,
-          label: entry.name,
-          desc: entry.path,
-          path: entry.path,
-          type: entry.type
-        }))
+      ? atGroup === 'root'
+        ? [
+            {
+              key: 'at-group-files',
+              kind: 'at-group' as const,
+              label: '文件',
+              desc: '引用项目里的文件或目录'
+            },
+            {
+              key: 'at-group-subagents',
+              kind: 'at-group' as const,
+              label: '子代理',
+              desc: '让指定的子代理接手这段任务'
+            }
+          ].filter((item) => !atQuery || `${item.label} ${item.desc}`.includes(atQuery))
+        : atGroup === 'subagents'
+          ? subagentProfiles
+              .filter((profile) => profile.enabled !== false)
+              .filter(
+                (profile) =>
+                  !atQuery ||
+                  `${profile.name} ${profile.displayName ?? ''} ${profile.description}`
+                    .toLowerCase()
+                    .includes(atQuery.toLowerCase())
+              )
+              .map((profile) => ({
+                key: `subagent-${profile.name}`,
+                kind: 'subagent' as const,
+                label: profile.displayName || profile.name,
+                desc: profile.description || profile.name,
+                name: profile.name
+              }))
+          : browseEntries.map((entry) => ({
+              key: entry.key,
+              kind: 'file' as const,
+              label: entry.name,
+              desc: entry.path,
+              path: entry.path,
+              type: entry.type
+            }))
       : slashItems
 
   const applySuggestion = (index: number): void => {
@@ -564,6 +614,19 @@ export function Composer(): ReactElement {
     const item = suggestionItems[index]
     if (!item) return
     if (suggestion.kind === 'file') {
+      if (atGroup === 'root') {
+        const group = item.key === 'at-group-subagents' ? 'subagents' : 'files'
+        if (group === 'files') listDir('')
+        setSuggestion({ ...suggestion, atGroup: group, dir: '', query: '', index: 0 })
+        return
+      }
+      if (atGroup === 'subagents') {
+        const profile = item as { name?: string }
+        if (profile.name) referenceSubagent(profile.name, item.label)
+        setText(`${text.slice(0, suggestion.start)}${text.slice(suggestion.end)}`.replace(/\s{2,}/g, ' ').trimStart())
+        setSuggestion(null)
+        return
+      }
       const entry = item as unknown as { path?: string; type?: 'dir' | 'file' }
       if (entry.type === 'dir' && entry.path) {
         listDir(entry.path)
@@ -601,9 +664,34 @@ export function Composer(): ReactElement {
     const token = `${match[2]}${match[3]}`
     const start = caret - token.length
     if (match[2] === '@') {
-      if (match[3]) listFiles(match[3])
-      else listDir('')
-      setSuggestion({ kind: 'file', start, end: caret, index: 0, dir: '', query: match[3] })
+      const queryText = match[3]
+      // 输入 @ 先给「文件 / 子代理」两个分组；输入关键字后直接进对应列表
+      if (queryText) {
+        if (subagentProfiles.some((profile) => profile.name.toLowerCase().startsWith(queryText.toLowerCase()))) {
+          setSuggestion({
+            kind: 'file',
+            atGroup: 'subagents',
+            start,
+            end: caret,
+            index: 0,
+            dir: '',
+            query: queryText
+          })
+          return
+        }
+        listFiles(queryText)
+        setSuggestion({
+          kind: 'file',
+          atGroup: 'files',
+          start,
+          end: caret,
+          index: 0,
+          dir: '',
+          query: queryText
+        })
+        return
+      }
+      setSuggestion({ kind: 'file', atGroup: 'root', start, end: caret, index: 0, dir: '', query: '' })
       return
     }
     if (!useAppStore.getState().settings) requestSettings()
@@ -644,9 +732,9 @@ export function Composer(): ReactElement {
 
   return (
     <div className="composer-dock">
-      {suggestion && suggestionItems.length > 0 ? (
+      {suggestion ? (
         <div className="suggest-popover">
-          {suggestion.kind === 'file' ? (
+          {suggestion.kind === 'file' && atGroup === 'files' ? (
             <div className="suggest-file-head">
               <div className="suggest-crumbs">
                 <button
@@ -691,6 +779,10 @@ export function Composer(): ReactElement {
                 }}
               />
             </div>
+          ) : suggestion.kind === 'file' && atGroup === 'subagents' ? (
+            <div className="suggest-head">子代理</div>
+          ) : suggestion.kind === 'file' ? (
+            <div className="suggest-head">引用文件或子代理</div>
           ) : (
             <div className="suggest-head">命令与技能</div>
           )}
@@ -702,17 +794,35 @@ export function Composer(): ReactElement {
                 type="button"
                 onMouseDown={(event) => {
                   event.preventDefault()
+                  // 阻止冒泡到 document 的「点外面关闭」，否则分组/子代理点击会被立刻关掉
+                  event.stopPropagation()
                   applySuggestion(index)
                 }}
               >
                 {'type' in item && item.type === 'dir' ? <Icon name="folder" size={13} /> : null}
+                {'kind' in item && item.kind === 'at-group' && item.key === 'at-group-files' ? (
+                  <Icon name="file" size={13} />
+                ) : null}
+                {('kind' in item && item.kind === 'at-group' && item.key === 'at-group-subagents') ||
+                ('kind' in item && item.kind === 'subagent') ? (
+                  <Icon name="users" size={13} />
+                ) : null}
                 <span className="suggest-label mono">{item.label}</span>
                 <span className="suggest-desc">{item.desc}</span>
                 {suggestion.kind === 'slash' ? (
                   <span className="tag">{'kind' in item && item.kind === 'skill' ? '技能' : '命令'}</span>
+                ) : 'kind' in item && item.kind === 'subagent' ? (
+                  <span className="tag">子代理</span>
                 ) : null}
               </button>
             ))}
+            {suggestionItems.length === 0 ? (
+              <div className="suggest-empty">
+                {suggestion.kind === 'file' && atGroup === 'subagents'
+                  ? '还没有启用的子代理，先去设置里添加'
+                  : '没有匹配的结果'}
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

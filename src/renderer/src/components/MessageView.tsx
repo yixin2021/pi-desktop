@@ -68,7 +68,7 @@ function ThinkingBlock({ text }: { text: string }): ReactElement {
   return (
     <div className={`thinking ${open ? 'is-open' : ''}`}>
       <button className="thinking-row" type="button" onClick={() => setOpen(!open)}>
-        <Icon name="sparkle" size={14} />
+        <Icon name="thought" size={14} />
         <span>思考过程</span>
         <span className="thinking-dot" />
         <span className="thinking-hint">{open ? '' : `${text.trim().length} 字`}</span>

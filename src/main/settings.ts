@@ -105,6 +105,12 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
     if (!Number.isFinite(size) || size < 10 || size > 28) delete next[key]
     else next[key] = Math.round(size)
   }
+  if (next.sidebarMode !== undefined && next.sidebarMode !== 'grouped' && next.sidebarMode !== 'flat') {
+    delete next.sidebarMode
+  }
+  if (next.sidebarCollapsed !== undefined && typeof next.sidebarCollapsed !== 'boolean') {
+    delete next.sidebarCollapsed
+  }
   cached = next
   try {
     writeFileSync(settingsPath(), JSON.stringify(withoutDevFields(next), null, 2), 'utf8')

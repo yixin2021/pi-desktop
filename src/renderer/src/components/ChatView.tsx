@@ -5,6 +5,8 @@ import { Composer } from './Composer'
 import { Icon } from './Icon'
 import { MessageView } from './MessageView'
 import { MessageRail } from './MessageRail'
+import { SubagentStrip } from './SubagentStrip'
+import { PiLogo } from './PiLogo'
 import { formatElapsed } from '../lib/duration'
 import { formatTokens } from '../lib/format'
 
@@ -17,7 +19,9 @@ function EmptyState(): ReactElement {
   ]
   return (
     <div className="empty-state">
-      <div className="empty-mark">π</div>
+      <div className="empty-mark">
+        <PiLogo size={22} />
+      </div>
       <h1>今天要写点什么？</h1>
       <p className="empty-sub">pi 会直接读写当前工作区，执行命令前会先征求你的同意。</p>
       <div className="empty-cards">
@@ -62,7 +66,7 @@ function LiveMessage(): ReactElement {
         {liveThinking.trim() ? (
           <div className="thinking is-open">
             <div className="thinking-row static">
-              <Icon name="sparkle" size={14} />
+              <Icon name="thought" size={14} />
               <span>正在思考</span>
               <span className="thinking-dot" />
               <span className="shimmer-text">推理中</span>
@@ -300,6 +304,7 @@ export function ChatView(): ReactElement {
       </div>
       <div className="composer-wrap">
         <div className="composer-mask" />
+        <SubagentStrip />
         <Composer />
         <StatusBar />
       </div>

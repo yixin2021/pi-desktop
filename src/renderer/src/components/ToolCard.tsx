@@ -3,6 +3,7 @@ import type { ToolItem, ToolTraceEvent } from '../../../shared/protocol'
 import { useAppStore } from '../store/app-store'
 import { DiffView } from './DiffView'
 import { Icon } from './Icon'
+import { SubagentRunSummary, useSubagentRun } from './SubagentSummary'
 import { formatDuration } from '../lib/duration'
 
 const PHASE_LABEL: Record<ToolTraceEvent['phase'], string> = {
@@ -86,6 +87,7 @@ function duration(item: ToolItem, now: number): string {
 
 export function ToolCard({ item }: { item: ToolItem }): ReactElement {
   const workspace = useAppStore((state) => state.active)
+  const openSubagentRun = useAppStore((state) => state.openSubagentRun)
   const [expanded, setExpanded] = useState(() => useAppStore.getState().devExpandTools || false)
   // 运行中的工具、以及展开查看轨迹时，每 500ms 刷新一次时间
   const [now, setNow] = useState(() => Date.now())
@@ -97,18 +99,37 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
   const summary = useMemo(() => summaryOf(item, workspace), [item.args, workspace])
   const output = (item.output ?? '').trim()
   const status = item.status === 'running' ? 'running' : item.isError ? 'error' : 'done'
-  const isBash = item.toolName === 'bash'
+  const isSubagent = !!item.subagentRunId || !!item.subagentAgent
+  const run = useSubagentRun(item.subagentRunId, item.subagentAgent)
+
+  const agentLabel = item.subagentAgent || run?.agent || item.toolName
+  // 只有「发起 → 结束」两个点的调用（find_tools、read 这类瞬时工具）画轨迹反而占地方，
+  // 有流式输出或审批环节的调用才值得展开成时间线
+  const trace = item.trace ?? []
+  const hasRichTrace = trace.some((event) => event.phase !== 'start' && event.phase !== 'end')
+  const subagentTask = useMemo(() => {
+    const args = item.args as Record<string, unknown> | undefined
+    if (args && typeof args.task === 'string' && args.task.trim()) {
+      return args.task.replace(/\s+/g, ' ').slice(0, 160)
+    }
+    return run?.task && run.task !== '[prompt redacted]' ? run.task : ''
+  }, [item.args, run?.task])
 
   return (
-    <div className={`tool-card is-${status}`}>
+    <div className={`tool-card is-${status} ${isSubagent ? 'is-subagent' : ''}`}>
       <button className="tool-row" type="button" onClick={() => setExpanded(!expanded)}>
         <span className="tool-icon">
-          <Icon name={iconFor(item.toolName)} size={15} />
+          <Icon name={isSubagent ? 'users' : iconFor(item.toolName)} size={15} />
         </span>
-        <span className="tool-name">{item.toolName}</span>
+        <span className="tool-name">{isSubagent ? agentLabel : item.toolName}</span>
         <span className="tool-dot" />
-        <span className="tool-summary">{summary}</span>
+        <span className="tool-summary">{isSubagent ? subagentTask || summary : summary}</span>
         <span className="tool-meta">
+          {isSubagent && run ? (
+            <span className={`tool-agent-status is-${run.status}`}>
+              {run.status === 'ok' ? '完成' : run.status === 'failed' ? '失败' : '未知'}
+            </span>
+          ) : null}
           {item.diff ? (
             <span className="tool-diffstat">
               <span className="diff-add">+{item.diff.additions}</span>
@@ -123,12 +144,20 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
       </button>
       {expanded ? (
         <div className="tool-details">
-          {/* bash 只有「发起 → 结束」两个点，没有流式输出，画轨迹反而占地方 */}
-          {item.trace && item.trace.length > 1 && !isBash ? (
+          {isSubagent ? (
+            <div className="tool-section">
+              <SubagentRunSummary
+                run={run}
+                agentLabel={agentLabel}
+                onOpen={() => item.subagentRunId && openSubagentRun(item.subagentRunId)}
+              />
+            </div>
+          ) : null}
+          {hasRichTrace ? (
             <div className="tool-section">
               <span className="tool-section-label">调用轨迹</span>
               <TraceTimeline
-                trace={item.trace}
+                trace={trace}
                 startedAt={item.startedAt}
                 running={status === 'running'}
                 now={now}

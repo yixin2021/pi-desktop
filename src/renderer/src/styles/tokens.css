@@ -24,21 +24,22 @@
   /* 背景 */
   --bg-base: #ffffff;
   --bg-layer-1: #ffffff;
-  --bg-overlay: #e9ecf2;
+  --bg-overlay: #ececee;
   /* 旧样式里的短名，指向语义变量；缺失会退回透明，必须保留 */
   --bg-1: var(--bg-base);
   --bg-2: var(--code-bg);
   --bg-elevated: var(--bg-layer-1);
   --sidebar-fill: #f9fafb;
   --input-major: #ffffff;
-  --bubble: #edf3fe;
+  --bubble: #f1f2f4;
   --chip: #f5f6f7;
   --code-bg: #f9fafb;
   --code-banner: #f9fafb;
   --inline-code-bg: #fafafa;
-  --hover: rgba(38, 49, 72, 0.06);
-  --active: rgba(38, 49, 72, 0.10);
-  --hover-solid: #f1f3f5;
+  /* 浅色主题统一中性灰，避免选中态和悬停态偏蓝 */
+  --hover: rgba(0, 0, 0, 0.05);
+  --active: rgba(0, 0, 0, 0.08);
+  --hover-solid: #f2f2f3;
 
   /* 边框 */
   --border-1: rgba(0, 0, 0, 0.04);
@@ -54,9 +55,10 @@
   --label-invert: #ffffff;
 
   /* 品牌与状态 */
-  --accent: #4176e6;
-  --accent-hover: #7aaaff;
-  --accent-soft: #e4edfd;
+  /* 浅色主题下选中与按钮统一用黑白，不再用蓝色 */
+  --accent: #0f1115;
+  --accent-hover: #43454a;
+  --accent-soft: #f1f2f4;
   --ink-button: #0f1115;
   --ink-button-hover: #43454a;
   --success: #22c55e;
@@ -118,9 +120,10 @@
   --label-4: #81858c;
   --label-invert: #0f1115;
 
-  --accent: #7aaaff;
-  --accent-hover: #4176e6;
-  --accent-soft: #34415b;
+  /* 深色主题同样只用黑白：选中、强调和按钮不再偏蓝 */
+  --accent: #ffffff;
+  --accent-hover: #d7d9dd;
+  --accent-soft: rgba(255, 255, 255, 0.12);
   --ink-button: #f9fafb;
   --ink-button-hover: #ebeef2;
   --warn-text: #f7ad31;
