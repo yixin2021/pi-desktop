@@ -10,6 +10,8 @@ import type {
   OpenerOption,
   PiBridge,
   RefFileData,
+  SubagentRun,
+  SubagentRunDetail,
   UpdateState,
   WorktreeResult
 } from '../shared/protocol'
@@ -107,6 +109,22 @@ const bridge: PiBridge = {
     const handler = (_event: Electron.IpcRendererEvent, state: UpdateState): void => listener(state)
     ipcRenderer.on('pi:update-state', handler)
     return () => ipcRenderer.removeListener('pi:update-state', handler)
+  },
+  listSubagentRuns(input: {
+    workspace: string
+    sessionFile: string | null
+    sessionId: string | null
+  }): Promise<SubagentRun[]> {
+    return ipcRenderer.invoke('pi:list-subagent-runs', input)
+  },
+  readSubagentRun(input: {
+    workspace: string
+    sessionFile: string | null
+    sessionId: string | null
+    runId: string
+    agent: string
+  }): Promise<SubagentRunDetail | null> {
+    return ipcRenderer.invoke('pi:read-subagent-run', input)
   }
 }
 

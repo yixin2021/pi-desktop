@@ -37,6 +37,8 @@ export interface SkillInfo {
 
 export interface ExtensionInfo {
   path: string
+  /** 扩展说明：优先取首个工具的描述 */
+  description?: string
   tools: string[]
   commands: string[]
   hidden?: boolean
@@ -238,12 +240,14 @@ export interface RefFileData {
   error?: string
 }
 
-/** 输入框里引用的一项：项目文件、本机文件、图片或对话片段 */
+/** 输入框里引用的一项：项目文件、本机文件、图片、对话片段或子代理 */
 export interface ComposerRef {
   id: string
-  kind: 'file' | 'image' | 'quote'
+  kind: 'file' | 'image' | 'quote' | 'subagent'
   /** 展示名，文件用文件名 */
   label: string
+  /** kind=subagent 时对应的子代理名 */
+  subagent?: string
   /** 本机绝对路径（图片与外部文件有值） */
   path?: string
   /** 工作区相对路径；有值时按 @ 引用交给模型自己读 */
@@ -307,6 +311,7 @@ export interface TraceEvent {
     | 'assistant' // 模型回复
     | 'thinking' // 思考过程
     | 'tool' // 工具调用
+    | 'subagent' // 子代理委派
     | 'context' // 上下文注入（系统提示变更、技能目录刷新等）
     | 'notice' // 系统提示
   /** 起始时间戳 */
@@ -323,10 +328,54 @@ export interface TraceEvent {
   isError?: boolean
   /** 关联的 toolCallId，用于跳转定位 */
   toolCallId?: string
+  /** 子代理委派对应的 runId，可跳转子代理面板 */
+  subagentRunId?: string
+  /** 子代理名称 */
+  subagentAgent?: string
   /** 关联的 UI 条目 id，点击轨迹可滚到对应消息 */
   itemId?: string
   /** token 用量（模型调用才有） */
   tokens?: number
+}
+
+/** 子代理产物列表项：来自 subagent-artifacts/<runId>_<agent>_meta.json */
+export interface SubagentRun {
+  runId: string
+  agent: string
+  task: string
+  status: 'ok' | 'failed' | 'unknown'
+  exitCode: number | null
+  model?: string
+  startedAt: number
+  endedAt: number
+  durationMs: number
+  usage?: {
+    input: number
+    output: number
+    cacheRead: number
+    cacheWrite: number
+    cost: number
+    turns: number
+  }
+  changedFiles: string[]
+  commandsRun: Array<{ command: string; result: string; summary?: string }>
+  residualRisks: string[]
+  reviewFindings: string[]
+  diffSummary?: string
+  manualNotes?: string
+  hasTranscript: boolean
+}
+
+/** 子代理详情：按需读取，避免列表阶段把大段 transcript 带进内存 */
+export interface SubagentRunDetail {
+  input: string
+  output: string
+  transcript: Array<{
+    role: string
+    at: number
+    text: string
+    toolCalls?: Array<{ name: string; args: string }>
+  }>
 }
 
 export interface ToolItem {
@@ -343,6 +392,9 @@ export interface ToolItem {
   diff?: ToolDiff
   /** 调用轨迹：展开时可看到完整执行过程 */
   trace?: ToolTraceEvent[]
+  /** 子代理委派：对应的运行 ID 与代理名，用于在会话里直接看子代理结果 */
+  subagentRunId?: string
+  subagentAgent?: string
 }
 
 export interface UserItem {
@@ -558,6 +610,9 @@ export type HostEvent =
       isError: boolean
       durationMs?: number
       diff?: ToolDiff
+      /** 子代理工具异步返回的运行 ID，用于直接对上子代理面板 */
+      subagentRunId?: string
+      subagentAgent?: string
       at: number
     }
   | ({ type: 'approval-required' } & Omit<ApprovalRequest, 'at'>)
@@ -646,6 +701,20 @@ export interface PiBridge {
   getUpdateState(): Promise<UpdateState>
   /** 订阅更新状态变化 */
   onUpdateState(listener: (state: UpdateState) => void): () => void
+  /** 列出某个会话派出的子代理运行记录 */
+  listSubagentRuns(input: {
+    workspace: string
+    sessionFile: string | null
+    sessionId: string | null
+  }): Promise<SubagentRun[]>
+  /** 读取一次子代理运行的输入、输出与对话记录 */
+  readSubagentRun(input: {
+    workspace: string
+    sessionFile: string | null
+    sessionId: string | null
+    runId: string
+    agent: string
+  }): Promise<SubagentRunDetail | null>
 }
 
 export interface NotifyInput {
@@ -740,4 +809,8 @@ export interface DesktopSettings {
   codeFontFamily?: string
   /** 代码字体大小（px），默认 14 */
   codeFontSize?: number
+  /** 侧栏会话列表：按项目分组，或全部会话合并显示 */
+  sidebarMode?: 'grouped' | 'flat'
+  /** 侧栏是否收起（只留最左侧主导航栏） */
+  sidebarCollapsed?: boolean
 }

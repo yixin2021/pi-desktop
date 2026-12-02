@@ -416,6 +416,16 @@ function plainTextForTrace(text, limit = 160) {
     .slice(0, limit)
 }
 
+/** 扩展说明：取首句，过长时截断，避免设置页出现整段提示词 */
+function summarizeExtensionDescription(text, limit = 90) {
+  const flat = String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const sentence = flat.match(/^[^。.!?;；]*[。.!?;；]/)?.[0] ?? flat
+  const summary = sentence.length > 0 ? sentence : flat
+  return summary.length > limit ? `${summary.slice(0, limit).trimEnd()}…` : summary
+}
+
 /** 轨迹里展示用的参数摘要：挑最能说明「这次在做什么」的那个字段 */
 function summarizeArgsForTrace(args, limit = 120) {
   if (args === null || args === undefined) return ''
@@ -571,6 +581,8 @@ function buildTranscript(agentSession) {
       }
       for (const call of toolCallsOf(message)) {
         const itemId = nextId()
+        const subagent = /subagent|delegate|crew/i.test(call.name)
+        const agent = subagent && typeof call.arguments?.agent === 'string' ? call.arguments.agent : ''
         const item = {
           kind: 'tool',
           id: itemId,
@@ -579,15 +591,17 @@ function buildTranscript(agentSession) {
           args: call.arguments,
           status: 'running',
           startedAt: at,
+          ...(subagent && agent ? { subagentAgent: agent } : {}),
           // 历史会话没有流式片段了，但「发起 → 结束」这两点足以还原耗时
           trace: [{ phase: 'start', at, offsetMs: 0 }]
         }
         addTrace({
           turn: transcriptTurnIndex + 1,
-          kind: 'tool',
+          kind: subagent ? 'subagent' : 'tool',
           at,
-          label: call.name,
+          label: subagent ? agent || call.name : call.name,
           detail: summarizeArgsForTrace(call.arguments),
+          ...(subagent && agent ? { subagentAgent: agent } : {}),
           toolCallId: call.id,
           itemId
         })
@@ -639,8 +653,24 @@ function buildTranscript(agentSession) {
         if (entry) {
           entry.durationMs = message.durationMs ?? Math.max(0, endedAt - entry.at)
           entry.isError = !!message.isError
-          entry.detail = summarizeResultForTrace(output, !!message.isError)
+          // 子代理保留任务描述，结果去子代理面板看
+          if (entry.kind !== 'subagent') entry.detail = summarizeResultForTrace(output, !!message.isError)
           delete entry.running
+          const run = output.match(/Async:\s*(\S+)\s*\[([0-9a-f]{8}-[0-9a-f-]{27})\]/i)
+          const detailsRunId =
+            typeof message.details?.runId === 'string'
+              ? message.details.runId
+              : typeof message.details?.asyncId === 'string'
+                ? message.details.asyncId
+                : ''
+          if (entry.kind === 'subagent' && (run || detailsRunId)) {
+            const agentName = run?.[1] || existing.subagentAgent || ''
+            const runId = detailsRunId || run?.[2] || ''
+            if (agentName) entry.subagentAgent = agentName
+            if (runId) entry.subagentRunId = runId
+            if (runId) existing.subagentRunId = runId
+            if (agentName) existing.subagentAgent = agentName
+          }
         }
       } else {
         const endedAt = typeof message.durationMs === 'number' ? at - message.durationMs : at
@@ -2426,6 +2456,12 @@ function composePromptWithRefs(text, command) {
     }
   }
   for (const ref of refs) {
+    if (!ref || ref.error || ref.kind !== 'subagent') continue
+    const name = String(ref.subagent ?? ref.label ?? '').trim()
+    if (!name) continue
+    blocks.push(`<subagent name="${name}" />`)
+  }
+  for (const ref of refs) {
     if (!ref || ref.error || ref.kind !== 'quote') continue
     const quote = String(ref.quote ?? '').trim()
     if (!quote) continue
@@ -2514,12 +2550,21 @@ async function buildSettingsSnapshot() {
       typeof item === 'string' ? item : (item?.message ?? JSON.stringify(item))
     ),
     packages,
-    extensions: (extensionResult?.extensions ?? []).map((extension) => ({
-      path: extension.path,
-      tools: [...(extension.tools?.keys?.() ?? [])],
-      commands: [...(extension.commands?.keys?.() ?? [])],
-      hidden: extension.hidden
-    })),
+    extensions: (extensionResult?.extensions ?? []).map((extension) => {
+      const tools = [...(extension.tools?.keys?.() ?? [])]
+      const commands = [...(extension.commands?.keys?.() ?? [])]
+      // 扩展本身没有 description 字段，退而使用第一个工具/命令的说明作为摘要
+      const firstTool = tools[0] ? extension.tools?.get?.(tools[0]) : undefined
+      const firstCommand = commands[0] ? extension.commands?.get?.(commands[0]) : undefined
+      const raw = firstTool?.definition?.description ?? firstCommand?.description
+      return {
+        path: extension.path,
+        description: typeof raw === 'string' ? summarizeExtensionDescription(raw) : undefined,
+        tools,
+        commands,
+        hidden: extension.hidden
+      }
+    }),
     extensionErrors: (extensionResult?.errors ?? []).map((item) => `${item.path}: ${item.error}`),
     extensionWarnings: (extensionResult?.warnings ?? []).map((item) => `${item.path}: ${item.warning}`),
     subagentTools,
@@ -2704,14 +2749,28 @@ function attachSession(agentSession) {
             if (diff.status === 'added') prev.status = 'added'
             runTurnFiles.set(diff.path, prev)
           }
+          const toolOutput = textOfContent(event.result?.content ?? event.result)
+          const asyncRun =
+            event.result?.details?.runId ??
+            event.result?.details?.asyncId ??
+            toolOutput.match(/Async:\s*(\S+)\s*\[([0-9a-f]{8}-[0-9a-f-]{27})\]/i)?.[2]
+          const asyncAgent =
+            event.result?.details?.agent ??
+            toolOutput.match(/Async:\s*(\S+)\s*\[([0-9a-f]{8}-[0-9a-f-]{27})\]/i)?.[1]
           send({
             type: 'tool-end',
             toolCallId: event.toolCallId,
             toolName: event.toolName,
-            output: textOfContent(event.result?.content ?? event.result),
+            output: toolOutput,
             isError: !!event.isError,
             durationMs: event.durationMs,
             ...(diff ? { diff } : {}),
+            ...(typeof asyncRun === 'string' && asyncRun
+              ? {
+                  subagentRunId: asyncRun,
+                  ...(typeof asyncAgent === 'string' && asyncAgent ? { subagentAgent: asyncAgent } : {})
+                }
+              : {}),
             at: now()
           })
         })()

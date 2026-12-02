@@ -15,6 +15,7 @@ import { createWorktree, checkoutBranch, readGitInfo } from './git'
 import { ensureScratchWorkspace } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
 import { listSystemFonts } from './fonts'
+import { listSubagentRuns, readSubagentRun } from './subagents'
 import { checkForUpdates, downloadUpdate, getUpdateState, initUpdater, quitAndInstall } from './updater'
 
 const isDev = !app.isPackaged
@@ -441,6 +442,42 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('pi:scratch-workspace', () => ensureScratchWorkspace())
+
+  ipcMain.handle(
+    'pi:list-subagent-runs',
+    (
+      _event,
+      input: { workspace?: unknown; sessionFile?: unknown; sessionId?: unknown }
+    ) => {
+      if (!input || typeof input !== 'object') return []
+      const sessionFile = typeof input.sessionFile === 'string' ? input.sessionFile : null
+      const sessionId = typeof input.sessionId === 'string' ? input.sessionId : null
+      if (!sessionFile || !sessionId) return []
+      return listSubagentRuns({ sessionFile, sessionId })
+    }
+  )
+
+  ipcMain.handle(
+    'pi:read-subagent-run',
+    (
+      _event,
+      input: {
+        workspace?: unknown
+        sessionFile?: unknown
+        sessionId?: unknown
+        runId?: unknown
+        agent?: unknown
+      }
+    ) => {
+      if (!input || typeof input !== 'object') return null
+      const sessionFile = typeof input.sessionFile === 'string' ? input.sessionFile : null
+      const sessionId = typeof input.sessionId === 'string' ? input.sessionId : null
+      const runId = typeof input.runId === 'string' ? input.runId : ''
+      const agent = typeof input.agent === 'string' ? input.agent : ''
+      if (!sessionFile || !sessionId || !runId || !agent) return null
+      return readSubagentRun({ sessionFile, sessionId, runId, agent })
+    }
+  )
 
   ipcMain.on('pi:notify', (_event, input: NotifyInput) => {
     showNotification(input)

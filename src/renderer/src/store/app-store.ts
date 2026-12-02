@@ -213,8 +213,14 @@ interface AppState {
   codeFontFamily: string
   /** 代码字体大小（px） */
   codeFontSize: number
+  /** 侧栏会话列表：按项目分组或全部合并 */
+  sidebarMode: 'grouped' | 'flat'
+  /** 侧栏是否收起：收起后只保留最左侧主导航栏 */
+  sidebarCollapsed: boolean
   initialized: boolean
   settingsOpen: boolean
+  /** 打开设置时定位到的页签 */
+  settingsTab: string
   settings: SettingsSnapshot | null
   settingsLoading: boolean
   settingsBusy: boolean
@@ -229,7 +235,9 @@ interface AppState {
   dirEntries: DirEntry[]
   filePanelOpen: boolean
   /** 主区域当前显示：对话 / 执行轨迹 / 本会话产物 */
-  mainView: 'chat' | 'trace' | 'artifacts'
+  mainView: 'chat' | 'trace' | 'subagents' | 'artifacts'
+  /** 从轨迹跳到子代理面板时要选中的那次运行 */
+  subagentFocusRunId: string | null
   openFiles: string[]
   activeFile: string | null
   filePreviews: Record<string, FilePreview>
@@ -294,7 +302,8 @@ interface AppState {
   setDefaultModel: (model: ModelInfo) => void
   setSubagentSettings: (patch: { enabled?: boolean; maxConcurrent?: number }) => void
   setSubagentEnabled: (path: string, enabled: boolean) => void
-  openSettings: () => void
+  /** 打开设置；可指定要定位的页签 */
+  openSettings: (tab?: string) => void
   closeSettings: () => void
   refreshSettings: () => void
   setMcpEnabled: (name: string, enabled: boolean, scope: 'global' | 'project') => void
@@ -360,8 +369,14 @@ interface AppState {
   setUiFont: (patch: { family?: string; size?: number }) => void
   /** 代码字体：家族与字号任一变更都立即生效并落盘 */
   setCodeFont: (patch: { family?: string; size?: number }) => void
+  /** 切换侧栏会话列表的分组方式 */
+  setSidebarMode: (mode: 'grouped' | 'flat') => void
+  /** 收起 / 展开侧栏 */
+  toggleSidebar: () => void
   /** 在对话、执行轨迹、本会话产物之间切换 */
-  setMainView: (view: 'chat' | 'trace' | 'artifacts') => void
+  setMainView: (view: 'chat' | 'trace' | 'subagents' | 'artifacts') => void
+  /** 打开子代理面板并选中指定运行 */
+  openSubagentRun: (runId: string) => void
   openFilePanel: (path?: string) => void
   closeFilePanel: () => void
   activateFile: (path: string) => void
@@ -370,6 +385,8 @@ interface AppState {
   showTree: () => void
   setComposerDraft: (text: string) => void
   referenceFiles: (paths: string[]) => void
+  /** 引用一个子代理：发送时展开成让 subagent 工具接手的指令 */
+  referenceSubagent: (name: string, label?: string) => void
   addRefFiles: (files: RefFileData[]) => void
   removeRef: (id: string) => void
   clearRefs: () => void
@@ -456,6 +473,28 @@ function summarizeResult(output: string | undefined, isError: boolean | undefine
   const text = (output ?? '').replace(/\s+/g, ' ').trim()
   if (!text) return isError ? '执行失败' : '执行完成'
   return text.slice(0, limit)
+}
+
+/** 子代理类工具：轨迹里单独成一类，不再混在普通工具里 */
+function isSubagentTool(name: string): boolean {
+  return /subagent|delegate|crew/i.test(name)
+}
+
+/** 从 subagent 工具参数里取出代理名与任务，作为轨迹标签 */
+function subagentTraceInfo(args: unknown): { agent: string; task: string } {
+  if (!args || typeof args !== 'object') return { agent: '', task: '' }
+  const record = args as Record<string, unknown>
+  return {
+    agent: typeof record.agent === 'string' ? record.agent : '',
+    task: typeof record.task === 'string' ? record.task.replace(/\s+/g, ' ').slice(0, 140) : ''
+  }
+}
+
+/** subagent 异步返回里带 runId，拿到后可以把轨迹和子代理面板对上 */
+function subagentRunOf(output: string | undefined): { runId: string; agent: string } | null {
+  const match = (output ?? '').match(/Async:\s*(\S+)\s*\[([0-9a-f]{8}-[0-9a-f-]{27})\]/i)
+  if (!match) return null
+  return { agent: match[1], runId: match[2] }
 }
 
 /** 流式更新可能每秒来好几次，轨迹里太密反而看不清，按时间间隔合并 */
@@ -664,6 +703,7 @@ export const useAppStore = create<AppState>((set, get) => {
     devExpandTools: false,
     initialized: false,
     settingsOpen: false,
+    settingsTab: 'general',
     settings: null,
     settingsLoading: false,
     settingsBusy: false,
@@ -683,7 +723,10 @@ export const useAppStore = create<AppState>((set, get) => {
     uiFontSize: DEFAULT_FONT_SIZE,
     codeFontFamily: '',
     codeFontSize: DEFAULT_FONT_SIZE,
+    sidebarMode: 'grouped' as const,
+    sidebarCollapsed: false,
     mainView: 'chat' as const,
+    subagentFocusRunId: null,
     openFiles: [],
     activeFile: null,
     filePreviews: {},
@@ -735,6 +778,8 @@ export const useAppStore = create<AppState>((set, get) => {
         uiFontSize: settings.uiFontSize ?? DEFAULT_FONT_SIZE,
         codeFontFamily: settings.codeFontFamily ?? '',
         codeFontSize: settings.codeFontSize ?? DEFAULT_FONT_SIZE,
+        sidebarMode: settings.sidebarMode ?? 'grouped',
+        sidebarCollapsed: settings.sidebarCollapsed ?? false,
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'auto',
         recentWorkspaces: settings.recentWorkspaces,
@@ -1046,6 +1091,8 @@ export const useAppStore = create<AppState>((set, get) => {
         case 'tool-start':
           updateSlice(workspace, (s) => {
             const itemId = nextId('t')
+            const subagent = isSubagentTool(event.toolName)
+            const info = subagent ? subagentTraceInfo(event.args) : { agent: '', task: '' }
             return {
               steps: s.steps + 1,
               messages: [
@@ -1058,17 +1105,19 @@ export const useAppStore = create<AppState>((set, get) => {
                   args: event.args,
                   status: 'running' as const,
                   startedAt: event.at,
+                  ...(subagent && info.agent ? { subagentAgent: info.agent } : {}),
                   trace: [{ phase: 'start' as const, at: event.at, offsetMs: 0 }]
                 }
               ],
               trace: pushTrace(s.trace, {
                 id: traceId(),
                 turn: s.traceTurn,
-                kind: 'tool',
+                kind: subagent ? 'subagent' : 'tool',
                 at: event.at,
                 running: true,
-                label: event.toolName,
-                detail: summarizeArgs(event.args),
+                label: subagent ? info.agent || event.toolName : event.toolName,
+                detail: subagent ? info.task || summarizeArgs(event.args) : summarizeArgs(event.args),
+                ...(subagent && info.agent ? { subagentAgent: info.agent } : {}),
                 toolCallId: event.toolCallId,
                 itemId
               })
@@ -1094,36 +1143,57 @@ export const useAppStore = create<AppState>((set, get) => {
           }))
           break
         case 'tool-end':
-          updateSlice(workspace, (s) => ({
-            messages: s.messages.map((item) =>
-              item.kind === 'tool' && item.toolCallId === event.toolCallId
-                ? {
-                    ...item,
-                    status: 'done' as const,
-                    output: event.output,
-                    isError: event.isError,
-                    durationMs: event.durationMs,
-                    diff: event.diff ?? item.diff,
-                    trace: appendTrace(item, {
-                      phase: 'end',
-                      at: event.at,
-                      offsetMs: Math.max(0, event.at - item.startedAt),
-                      detail: event.isError ? '执行失败' : '执行完成'
-                    })
-                  }
-                : item
-            ),
-            trace: settleTrace(
-              s.trace,
-              (item) => item.toolCallId === event.toolCallId && item.running === true,
-              {
-                at: event.at,
-                durationMs: event.durationMs,
-                isError: event.isError,
-                detail: summarizeResult(event.output, event.isError)
-              }
+          updateSlice(workspace, (s) => {
+            const run =
+              event.subagentRunId && event.subagentAgent
+                ? { runId: event.subagentRunId, agent: event.subagentAgent }
+                : subagentRunOf(event.output)
+            const prev = s.trace.find(
+              (item) => item.toolCallId === event.toolCallId && item.running === true
             )
-          }))
+            return {
+              messages: s.messages.map((item) =>
+                item.kind === 'tool' && item.toolCallId === event.toolCallId
+                  ? {
+                      ...item,
+                      status: 'done' as const,
+                      output: event.output,
+                      isError: event.isError,
+                      durationMs: event.durationMs,
+                      diff: event.diff ?? item.diff,
+                      ...(run ? { subagentRunId: run.runId, subagentAgent: run.agent } : {}),
+                      trace: appendTrace(item, {
+                        phase: 'end',
+                        at: event.at,
+                        offsetMs: Math.max(0, event.at - item.startedAt),
+                        detail: event.isError ? '执行失败' : '执行完成'
+                      })
+                    }
+                  : item
+              ),
+              trace: settleTrace(
+                s.trace,
+                (item) => item.toolCallId === event.toolCallId && item.running === true,
+                {
+                  at: event.at,
+                  durationMs: event.durationMs,
+                  isError: event.isError,
+                  detail:
+                    prev?.kind === 'subagent' && prev.detail
+                      ? prev.detail
+                      : summarizeResult(event.output, event.isError),
+                  ...(run
+                    ? {
+                        kind: 'subagent' as const,
+                        label: run.agent,
+                        subagentRunId: run.runId,
+                        subagentAgent: run.agent
+                      }
+                    : {})
+                }
+              )
+            }
+          })
           break
         case 'approval-required': {
           updateSlice(workspace, (s) => ({
@@ -1869,8 +1939,23 @@ export const useAppStore = create<AppState>((set, get) => {
       void window.pi.updateSettings({ codeFontFamily, codeFontSize })
     },
 
+    setSidebarMode(mode) {
+      set({ sidebarMode: mode })
+      void window.pi.updateSettings({ sidebarMode: mode })
+    },
+
+    toggleSidebar() {
+      const sidebarCollapsed = !get().sidebarCollapsed
+      set({ sidebarCollapsed })
+      void window.pi.updateSettings({ sidebarCollapsed })
+    },
+
     setMainView(view) {
-      set({ mainView: view })
+      set({ mainView: view, ...(view === 'subagents' ? {} : { subagentFocusRunId: null }) })
+    },
+
+    openSubagentRun(runId) {
+      set({ mainView: 'subagents', subagentFocusRunId: runId })
     },
 
     openFilePanel(path) {
@@ -1951,6 +2036,19 @@ export const useAppStore = create<AppState>((set, get) => {
       if (next.length === 0) return
       set({
         composerRefs: [...existing, ...next],
+        composerFocusToken: get().composerFocusToken + 1
+      })
+    },
+
+    referenceSubagent(name, label) {
+      const id = `subagent:${name}`
+      const existing = get().composerRefs
+      if (existing.some((ref) => ref.id === id)) return
+      set({
+        composerRefs: [
+          ...existing,
+          { id, kind: 'subagent', label: label || name, subagent: name }
+        ],
         composerFocusToken: get().composerFocusToken + 1
       })
     },
@@ -2338,8 +2436,14 @@ export const useAppStore = create<AppState>((set, get) => {
       window.pi.send(workspace, { type: 'set-subagent-enabled', path, enabled })
     },
 
-    openSettings() {
-      set({ settingsOpen: true, settingsLoading: true, settingsError: null, archivedLoading: true })
+    openSettings(tab) {
+      set({
+        settingsOpen: true,
+        settingsTab: tab ?? get().settingsTab,
+        settingsLoading: true,
+        settingsError: null,
+        archivedLoading: true
+      })
       const workspace = get().active
       if (workspace) {
         window.pi.send(workspace, { type: 'settings-snapshot' })
