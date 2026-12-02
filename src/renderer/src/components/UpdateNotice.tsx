@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { UpdateState } from '../../../shared/protocol'
+import { useAppStore } from '../store/app-store'
 import { Icon } from './Icon'
 
 /**
@@ -9,6 +10,7 @@ import { Icon } from './Icon'
  * 已经是最新、检查中和出错都不打扰，避免每次启动都弹一次。
  */
 export function UpdateNotice(): ReactElement | null {
+  const settingsOpen = useAppStore((state) => state.settingsOpen)
   const [state, setState] = useState<UpdateState | null>(null)
   const [hidden, setHidden] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -33,6 +35,7 @@ export function UpdateNotice(): ReactElement | null {
 
   const status = state?.status
   if (!state || !status) return null
+  if (settingsOpen) return null
   if (status === 'idle' || status === 'checking' || status === 'error' || status === 'latest') {
     return null
   }

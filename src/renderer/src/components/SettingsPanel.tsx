@@ -1445,6 +1445,12 @@ function PackageRow({ source }: { source: string }): ReactElement {
   const removing = useAppStore((state) => state.removingSource === source)
   const [confirming, setConfirming] = useState(false)
   const known = PACKAGE_MARKET.find((pkg) => pkg.source === source)
+  const installed = useAppStore((state) => state.settings?.packages.find((pkg) => pkg.source === source))
+  const update = useAppStore((state) => state.packageUpdates.find((item) => item.source === source))
+  const updating = useAppStore((state) => state.updatingPackage === source)
+  const setPackageEnabled = useAppStore((state) => state.setPackageEnabled)
+  const updatePackage = useAppStore((state) => state.updatePackage)
+  const enabled = installed?.enabled ?? true
 
   return (
     <div className="settings-row">
@@ -1453,36 +1459,66 @@ function PackageRow({ source }: { source: string }): ReactElement {
         <div className="settings-row-sub">
           {known ? known.description : '来自外部源，未收录在精选插件市场'}
         </div>
+        {update ? <div className="settings-row-sub is-warn">发现新版本，可手动更新</div> : null}
       </div>
-      {confirming ? (
-        <div className="settings-actions">
-          <button className="settings-ghost" type="button" onClick={() => setConfirming(false)}>
-            取消
-          </button>
+      <div className="settings-actions">
+        <button
+          className={`switch ${enabled ? 'is-on' : ''}`}
+          type="button"
+          title={enabled ? '禁用插件' : '启用插件'}
+          aria-label={enabled ? '禁用插件' : '启用插件'}
+          disabled={busy}
+          onClick={() => setPackageEnabled(source, !enabled)}
+        >
+          <span />
+        </button>
+        {update ? (
           <button
-            className="settings-button is-danger"
+            className="settings-button"
             type="button"
             disabled={busy}
-            onClick={() => {
-              removePackage(source)
-              setConfirming(false)
-            }}
+            onClick={() => updatePackage(source)}
           >
-            {removing ? (
+            {updating ? (
               <>
                 <span className="spinner" />
-                移除中…
+                更新中…
               </>
             ) : (
-              '确认移除'
+              '更新'
             )}
           </button>
-        </div>
-      ) : (
-        <button className="settings-ghost" type="button" disabled={busy} onClick={() => setConfirming(true)}>
-          移除
-        </button>
-      )}
+        ) : null}
+      </div>
+        {confirming ? (
+          <div className="settings-actions">
+            <button className="settings-ghost" type="button" onClick={() => setConfirming(false)}>
+              取消
+            </button>
+            <button
+              className="settings-button is-danger"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                removePackage(source)
+                setConfirming(false)
+              }}
+            >
+              {removing ? (
+                <>
+                  <span className="spinner" />
+                  移除中…
+                </>
+              ) : (
+                '确认移除'
+              )}
+            </button>
+          </div>
+        ) : (
+          <button className="settings-ghost" type="button" disabled={busy} onClick={() => setConfirming(true)}>
+            移除
+          </button>
+        )}
     </div>
   )
 }
@@ -1493,7 +1529,7 @@ function MarketCard({ pkg }: { pkg: (typeof PACKAGE_MARKET)[number] }): ReactEle
   const busy = useAppStore((state) => state.settingsBusy)
   const installingSource = useAppStore((state) => state.installingSource)
   const removingSource = useAppStore((state) => state.removingSource)
-  const installed = useAppStore((state) => state.settings?.packages.includes(pkg.source) ?? false)
+  const installed = useAppStore((state) => state.settings?.packages.some((item) => item.source === pkg.source) ?? false)
   const [confirming, setConfirming] = useState(false)
   const removing = removingSource === pkg.source
 
@@ -1571,6 +1607,10 @@ function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEle
   const installPackage = useAppStore((state) => state.installPackage)
   const busy = useAppStore((state) => state.settingsBusy)
   const installingSource = useAppStore((state) => state.installingSource)
+  const packageUpdates = useAppStore((state) => state.packageUpdates)
+  const packageUpdateError = useAppStore((state) => state.packageUpdateError)
+  const checkingPackageUpdates = useAppStore((state) => state.checkingPackageUpdates)
+  const checkPackageUpdates = useAppStore((state) => state.checkPackageUpdates)
   const settingsError = useAppStore((state) => state.settingsError)
   const [source, setSource] = useState('')
   const [submitted, setSubmitted] = useState('')
@@ -1630,10 +1670,33 @@ function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEle
         </div>
       ) : null}
 
+      <div className="settings-subhead">
+        插件更新
+        <button
+          className="settings-ghost"
+          type="button"
+          disabled={busy || checkingPackageUpdates}
+          onClick={checkPackageUpdates}
+        >
+          {checkingPackageUpdates ? (
+            <>
+              <span className="spinner" />
+              检查中…
+            </>
+          ) : (
+            '重新检查'
+          )}
+        </button>
+      </div>
+      {packageUpdateError ? <div className="settings-error">{packageUpdateError}</div> : null}
+      {!packageUpdateError && packageUpdates.length === 0 && !checkingPackageUpdates ? (
+        <div className="settings-muted">没有可用更新</div>
+      ) : null}
+
       <div className="settings-subhead">已声明 packages</div>
       <div className="settings-list">
         {snapshot.packages.map((pkg) => (
-          <PackageRow key={pkg} source={pkg} />
+          <PackageRow key={pkg.source} source={pkg.source} />
         ))}
         {snapshot.packages.length === 0 ? <div className="settings-muted">没有配置 packages</div> : null}
       </div>

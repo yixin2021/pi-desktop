@@ -6,7 +6,7 @@
 对话、工具审批、文件 Diff 与会话历史都在同一个窗口里。如果你在终端里用 pi，又想要桌面端，这就是那个应用。
 macOS · Electron · React · TypeScript。
 
-最新版本：**[v0.1.1](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.1)**（macOS arm64，未签名）。
+最新版本：**[v0.1.3](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3)**（macOS arm64，未签名）。
 
 ![Pi Desktop](docs/screenshots/en-default.png)
 
@@ -20,7 +20,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 下载安装
 
-从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.1) 下载 `.dmg`，打开后把
+从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3) 下载 `.dmg`，打开后把
 **Pi Desktop** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
@@ -70,6 +70,8 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - 侧栏每个项目悬停显示 `+`，直接在该项目里新建会话。
 - 侧栏按项目展示会话，支持跨项目搜索、重命名、加载态与失败重试。
 - 会话悬停显示归档与「⋯」菜单；右键菜单支持重命名、创建分支、归档、永久删除。
+- 新会话只在发送首条消息后进入侧栏，空草稿不占位。
+- 运行中的会话显示呼吸状态；发送消息后会话自动置顶。
 - 归档会话在「设置 › 归档」中恢复或批量删除。
 - 会话文件与终端 `pi` 兼容，可以在桌面端与终端之间接力。
 
@@ -114,8 +116,9 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - **子代理**：内置启停与并发上限；默认播种 `general-purpose` / `explore` / `plan`；
   新建时工具模式可选**自动**（内置工具全挂 + `find_tools` / `use_tools`，不用勾选）或手动勾选，
   并配置技能/扩展/MCP 资源、代码模式、模型、思考级别、最大轮次、继承父会话上下文与后台运行。
-- **插件**：安装/卸载 `npm:` / `git:` 包；内置精选插件市场；安装时只更新当前插件按钮状态；
-  安装/卸载不写入会话；从 Finder 启动时自动发现 npm，避免 `spawn npm ENOENT`。
+- **插件**：安装/卸载 `npm:` / `git:` 包；内置精选插件市场；每个插件可单独启用/禁用；
+  插件管理页自动检查更新，支持重新检查和单个插件手动更新；
+  安装/卸载/更新不写入会话；从 Finder 启动时自动发现 npm，避免 `spawn npm ENOENT`。
 - **MCP**：JSON 配置写入全局或当前项目 `.pi/mcp.json`；支持 `mcpServers`、VS Code `servers`、
   Zed `context_servers`、opencode `mcp`、单个服务器、名称映射、URL、命令行，以及
   `pi` / `claude` / `codex` / `gemini` / `code --add-mcp` 命令；面板内提供可点击的格式示例。
@@ -129,6 +132,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - 已签名构建由 `electron-updater` 直接下载并安装；未签名构建会把 `.dmg` 下载到 `~/Downloads` 后打开，
   因为 Squirrel 会拒绝签名不一致的更新包。
 - 没有新版本时提示「已经是最新版本」，几秒后自动收起；设置 › 关于 里也能手动触发同一套检查。
+- 打开设置时左下角更新提示会隐藏，避免被全屏设置页遮挡。
 
 ## 界面截图
 
@@ -149,7 +153,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - **划词引用**：选中回复里的文字，直接引用到下一次提问。
 - **模型设置**：按厂商分组展示模型、logo 与思考强度。
 - **MCP**：粘贴常见 MCP 配置格式，自动归一化写入。
-- **插件**：管理已安装插件，并浏览插件市场。
+- **插件**：管理已安装插件、开关插件、检查更新，并浏览插件市场。
 - **归档**：恢复、永久删除或批量删除会话。
 
 ## 快速开始
@@ -207,7 +211,8 @@ build/                         应用图标
 - 没有内置 PTY 终端。
 - 子代理的工具由 subagent 扩展提供；桌面端负责管理 profile，未安装扩展时模型侧不会有 agent 工具。
 - 模型 OAuth 登录仍走 pi 自身；桌面端只编辑 `models.json`。
-- 插件市场是内置精选清单，不是实时全量搜索；暂不支持插件禁用与版本更新。
+- 插件市场是内置精选清单，不是实时全量搜索。
+- 插件更新检查依赖 pi SDK 以及 npm/git 网络可用性。
 - 从 Finder 启动时 PATH 较窄：npm 已自动发现，但 `rg` / `fd` 是否可用仍取决于 PATH。
 
 ## 致谢

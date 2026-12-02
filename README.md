@@ -6,7 +6,7 @@
 tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
 terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
 
-Latest release: **[v0.1.1](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.1)** (macOS arm64, unsigned).
+Latest release: **[v0.1.3](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3)** (macOS arm64, unsigned).
 
 ![Pi Desktop](docs/screenshots/en-default.png)
 
@@ -22,7 +22,7 @@ used only for focus and send.
 
 ## Download
 
-Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.1),
+Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3),
 open it and drag **Pi Desktop** into `Applications`.
 
 The build is unsigned, so macOS will refuse the first launch. Either right-click the app and choose
@@ -80,6 +80,8 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - Hover a project in the sidebar for a `+` that starts a chat in that project.
 - Sessions grouped by project, cross-project search, rename, loading skeletons and retry.
 - Hover a session for archive and a “⋯” menu; rename, branch, archive, or delete permanently.
+- A new session appears in the sidebar only after its first message is sent; empty drafts do not take up a row.
+- Running sessions show a breathing indicator; sending a message moves the session to the top.
 - Archived sessions can be restored or batch-deleted in Settings › Archive.
 - Session files are compatible with the terminal `pi`, so you can continue a session in either place.
 
@@ -134,8 +136,9 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
   form offers an **Auto** tool mode (all built-in tools plus `find_tools` / `use_tools`, nothing to tick) or manual
   tool selection, and configures skills/extensions/MCP resources, code mode, model, thinking level, max turns,
   inherit parent context and background execution.
-- **Plugins**: install/uninstall `npm:` / `git:` packages; curated marketplace; per-plugin install state;
-  install/uninstall never writes into the conversation; npm is discovered automatically when launched from Finder.
+- **Plugins**: install/uninstall `npm:` / `git:` packages; curated marketplace; per-plugin enable/disable switch;
+  automatic update checks in Plugin manager with a manual recheck and per-plugin update button;
+  install/uninstall/update never writes into the conversation; npm is discovered automatically when launched from Finder.
 - **MCP**: write JSON to global or project `.pi/mcp.json`; accepts `mcpServers`, VS Code `servers`, Zed
   `context_servers`, opencode `mcp`, single servers, name maps, URLs, command lines and
   `pi` / `claude` / `codex` / `gemini` / `code --add-mcp` commands. Clickable format examples are built in.
@@ -150,6 +153,7 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
   Unsigned builds download the `.dmg` to `~/Downloads` and open it, since Squirrel rejects a mismatched signature.
 - If there is no new version the notice says so and dismisses itself after a few seconds; the same check is
   available manually in Settings › About.
+- The bottom-left notice is hidden while Settings is open so it cannot be clipped by the full-page settings view.
 
 ## Screenshots
 
@@ -171,7 +175,7 @@ Beyond the views above, the app also covers:
 - **Quote selection** — select text in a reply and quote it into the next message.
 - **Models** — per-vendor model list with logos and reasoning levels.
 - **MCP** — paste any common MCP config format and it is normalized for you.
-- **Plugins** — manage installed plugins and browse the marketplace.
+- **Plugins** — manage installed plugins, toggle them, check for updates and browse the marketplace.
 - **Archive** — restore, delete permanently or batch delete sessions.
 
 ## Quick start
@@ -228,6 +232,7 @@ and restores its session. The UI depends only on the app's own `HostEvent` proto
 ## Known limitations
 
 - macOS arm64 packaging only; builds are unsigned, so installation and updates need a manual confirmation.
+- Plugin update checks use the pi SDK and depend on npm/git network availability.
 - No embedded PTY terminal.
 - Subagent tools come from a subagent extension; the desktop manages profiles, but without the extension the
   model has no agent tools.

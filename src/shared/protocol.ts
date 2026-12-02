@@ -166,7 +166,7 @@ export interface SettingsSnapshot {
   enabledModels?: string[]
   skills: SkillInfo[]
   skillDiagnostics: string[]
-  packages: string[]
+  packages: PackageInfo[]
   extensions: ExtensionInfo[]
   extensionErrors: string[]
   extensionWarnings: string[]
@@ -177,6 +177,18 @@ export interface SettingsSnapshot {
   mcpServers: McpServerInfo[]
   mcpErrors: string[]
   paths: Record<string, string>
+}
+
+export interface PackageInfo {
+  source: string
+  enabled: boolean
+}
+
+export interface PackageUpdateInfo {
+  source: string
+  displayName: string
+  type: 'npm' | 'git'
+  scope: 'user' | 'project'
 }
 
 export interface UsageInfo {
@@ -582,6 +594,9 @@ export type HostCommand =
   | { type: 'set-subagent-enabled'; path: string; enabled: boolean }
   | { type: 'install-package'; source: string }
   | { type: 'remove-package'; source: string }
+  | { type: 'set-package-enabled'; source: string; enabled: boolean }
+  | { type: 'check-package-updates' }
+  | { type: 'update-package'; source: string }
   | { type: 'add-mcp-server'; scope: 'global' | 'project'; json: string; name?: string }
   | { type: 'remove-mcp-server'; name: string; scope: 'global' | 'project' }
   | { type: 'reload-session' }
@@ -645,6 +660,7 @@ export type HostEvent =
   | { type: 'approval-resolved'; requestId: string; decision: 'once' | 'always' | 'deny' }
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'settings'; snapshot: SettingsSnapshot }
+  | { type: 'package-updates'; updates: PackageUpdateInfo[]; error?: string }
   | { type: 'archived'; sessions: ArchivedSession[] }
   | { type: 'settings-error'; message: string }
   | { type: 'tools'; active: string[]; modeId?: string; modeName?: string }

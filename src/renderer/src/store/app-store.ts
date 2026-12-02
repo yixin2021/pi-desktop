@@ -15,6 +15,7 @@ import type {
   FilePreview,
   ModelInfo,
   NotifyInput,
+  PackageUpdateInfo,
   PermissionMode,
   RefFileData,
   SessionMeta,
@@ -224,6 +225,10 @@ interface AppState {
   settingsBusy: boolean
   installingSource: string | null
   removingSource: string | null
+  packageUpdates: PackageUpdateInfo[]
+  packageUpdateError: string | null
+  checkingPackageUpdates: boolean
+  updatingPackage: string | null
   settingsError: string | null
   modes: ChatMode[]
   currentModeId: string
@@ -338,6 +343,9 @@ interface AppState {
   }) => void
   installPackage: (source: string) => void
   removePackage: (source: string) => void
+  setPackageEnabled: (source: string, enabled: boolean) => void
+  checkPackageUpdates: () => void
+  updatePackage: (source: string) => void
   addMcpServer: (payload: { scope: 'global' | 'project'; json: string; name?: string }) => void
   removeMcpServer: (name: string, scope: 'global' | 'project') => void
   reloadSession: () => void
@@ -737,6 +745,10 @@ export const useAppStore = create<AppState>((set, get) => {
     settingsBusy: false,
     installingSource: null,
     removingSource: null,
+    packageUpdates: [],
+    packageUpdateError: null,
+    checkingPackageUpdates: false,
+    updatingPackage: null,
     settingsError: null,
     modes: DEFAULT_MODES,
     currentModeId: 'auto',
@@ -1038,6 +1050,14 @@ export const useAppStore = create<AppState>((set, get) => {
             settingsError: null
           })
           break
+        case 'package-updates':
+          set({
+            packageUpdates: event.updates,
+            packageUpdateError: event.error ?? null,
+            checkingPackageUpdates: false,
+            updatingPackage: null
+          })
+          break
         case 'archived':
           set({ archived: event.sessions, archivedLoading: false })
           break
@@ -1046,6 +1066,8 @@ export const useAppStore = create<AppState>((set, get) => {
             settingsBusy: false,
             installingSource: null,
             removingSource: null,
+            checkingPackageUpdates: false,
+            updatingPackage: null,
             settingsError: event.message
           })
           break
@@ -2558,6 +2580,7 @@ export const useAppStore = create<AppState>((set, get) => {
         settingsError: null,
         archivedLoading: true
       })
+      if (tab === 'plugin-manage') get().checkPackageUpdates()
       const workspace = get().active
       if (workspace) {
         window.pi.send(workspace, { type: 'settings-snapshot' })
@@ -2630,6 +2653,27 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!workspace) return
       set({ settingsBusy: true, removingSource: source, settingsError: null })
       window.pi.send(workspace, { type: 'remove-package', source })
+    },
+
+    setPackageEnabled(source, enabled) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true, settingsError: null })
+      window.pi.send(workspace, { type: 'set-package-enabled', source, enabled })
+    },
+
+    checkPackageUpdates() {
+      const workspace = get().active
+      if (!workspace) return
+      set({ checkingPackageUpdates: true, packageUpdateError: null })
+      window.pi.send(workspace, { type: 'check-package-updates' })
+    },
+
+    updatePackage(source) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true, updatingPackage: source, settingsError: null })
+      window.pi.send(workspace, { type: 'update-package', source })
     },
 
     addMcpServer(payload) {

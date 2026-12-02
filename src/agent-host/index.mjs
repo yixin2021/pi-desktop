@@ -1640,6 +1640,72 @@ async function removePackageSource(source) {
   if (!removed) throw new Error('没有找到这个包')
 }
 
+function normalizePackageEntry(entry) {
+  if (typeof entry === 'string') return { source: entry, enabled: true }
+  if (!entry || typeof entry !== 'object' || typeof entry.source !== 'string') return null
+  return {
+    ...entry,
+    enabled: entry.autoload !== false && !Array.isArray(entry.extensions)
+  }
+}
+
+function packageSettingsEntries() {
+  const settingsManager = session?.settingsManager
+  return settingsManager ? settingsManager.getPackages() : []
+}
+
+function findPackageEntry(source) {
+  const trimmed = String(source ?? '').trim()
+  return packageSettingsEntries().find((entry) => normalizePackageEntry(entry)?.source === trimmed)
+}
+
+async function setPackageEnabled(source, enabled) {
+  const trimmed = String(source ?? '').trim()
+  if (!trimmed) throw new Error('缺少包地址')
+  const settingsManager = session?.settingsManager
+  if (!settingsManager) throw new Error('没有活动会话')
+  const entries = packageSettingsEntries().map((entry) => {
+    const normalized = normalizePackageEntry(entry)
+    if (!normalized || normalized.source !== trimmed) return entry
+    return enabled
+      ? { source: trimmed }
+      : { source: trimmed, autoload: false, extensions: [], skills: [], prompts: [], themes: [] }
+  })
+  settingsManager.setPackages(entries)
+  await settingsManager.flush()
+}
+
+async function checkPackageUpdates() {
+  const manager = await createPackageManager()
+  try {
+    const updates = await manager.checkForAvailableUpdates()
+    send({
+      type: 'package-updates',
+      updates: updates.map((item) => ({
+        source: item.source,
+        displayName: item.displayName,
+        type: item.type,
+        scope: item.scope
+      }))
+    })
+  } catch (error) {
+    send({
+      type: 'package-updates',
+      updates: [],
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+}
+
+async function updatePackageSource(source) {
+  const trimmed = String(source ?? '').trim()
+  if (!trimmed) throw new Error('缺少包地址')
+  await ensureNpmPath()
+  const manager = await createPackageManager()
+  await manager.update(trimmed)
+  await checkPackageUpdates()
+}
+
 function readJsonFile(path) {
   try {
     return JSON.parse(readFileSync(path, 'utf8'))
@@ -2579,10 +2645,10 @@ async function buildSettingsSnapshot() {
   const loader = session?.resourceLoader
   const extensionResult = loader?.getExtensions?.()
   const skillResult = loader?.getSkills?.()
+  const packages = packageSettingsEntries()
+    .map(normalizePackageEntry)
+    .filter((item) => item !== null)
   const settingsJson = readJsonFile(join(agentDir, 'settings.json')) ?? {}
-  const packages = Array.isArray(settingsJson.packages)
-    ? settingsJson.packages.filter((item) => typeof item === 'string')
-    : []
 
   const authCache = new Map()
   const modelsWithAuth = models.map((model) => {
@@ -2631,7 +2697,10 @@ async function buildSettingsSnapshot() {
     skillDiagnostics: (skillResult?.diagnostics ?? []).map((item) =>
       typeof item === 'string' ? item : (item?.message ?? JSON.stringify(item))
     ),
-    packages,
+    packages: packages.map((item) => ({
+      source: item.source,
+      enabled: item.enabled
+    })),
     extensions: (extensionResult?.extensions ?? []).map((extension) => {
       const tools = [...(extension.tools?.keys?.() ?? [])]
       const commands = [...(extension.commands?.keys?.() ?? [])]
@@ -3312,6 +3381,22 @@ async function handlePi(command) {
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }
+    case 'set-package-enabled': {
+      await setPackageEnabled(command.source, command.enabled)
+      send({ type: 'notice', level: 'info', text: command.enabled ? '插件已启用，重载会话后生效' : '插件已禁用，重载会话后生效' })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'check-package-updates': {
+      await checkPackageUpdates()
+      break
+    }
+    case 'update-package': {
+      await updatePackageSource(command.source)
+      send({ type: 'notice', level: 'info', text: `已更新插件 ${command.source}，重载会话后生效` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
     case 'add-mcp-server': {
       const names = await addMcpServers(command.scope ?? 'global', command.json, command.name)
       send({ type: 'notice', level: 'info', text: `已添加 MCP 服务 ${names.join(', ')}，重载会话后连接` })
@@ -3375,7 +3460,13 @@ async function dispatchCommand(command) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     log('command failed', command.type, message)
-    if (command.type === 'install-package' || command.type === 'remove-package') {
+    if (
+      command.type === 'install-package' ||
+      command.type === 'remove-package' ||
+      command.type === 'set-package-enabled' ||
+      command.type === 'check-package-updates' ||
+      command.type === 'update-package'
+    ) {
       send({ type: 'settings-error', message })
     } else {
       send({ type: 'error', message })

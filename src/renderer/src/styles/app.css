@@ -2775,6 +2775,7 @@ button {
   gap: 6px;
 }
 
+
 .settings-row {
   display: flex;
   align-items: center;
@@ -2878,6 +2879,16 @@ button {
   margin: 16px 0 6px;
   font-size: calc(11px * var(--ui-scale));
   color: var(--label-4);
+}
+
+.settings-subhead:has(> button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-subhead > button {
+  margin-left: auto;
 }
 
 .settings-muted {
