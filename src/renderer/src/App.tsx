@@ -164,12 +164,24 @@ export default function App(): ReactElement {
   const locale = useAppStore((state) => state.locale)
   const mainView = useAppStore((state) => state.mainView)
   const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed)
+  // 未读 + 待审批的会话数（同一会话只算一次），同步到 macOS Dock 角标
+  const attentionCount = useAppStore(
+    (state) => new Set([...Object.keys(state.unreadSessions), ...Object.keys(state.pendingApprovalSessions)]).size
+  )
 
   useEffect(() => {
     void init()
   }, [init])
 
   useEffect(() => startI18n(locale), [locale])
+
+  useEffect(() => {
+    try {
+      window.pi.setBadgeCount(attentionCount)
+    } catch {
+      // 角标失败不影响主流程
+    }
+  }, [attentionCount])
 
   // 点系统通知：切到对应项目并打开那个会话
   useEffect(() => {

@@ -99,6 +99,13 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - Type `@` to browse project files (directories and paths, with search); type `/` for built-in commands
   (`/new`, `/compact`, `/tools`, `/settings`) or skills.
 
+### Notifications
+
+- The macOS Dock badge shows how many sessions still need you (unread results plus pending approvals,
+  counted once per session) and clears when everything is read.
+- A finished turn or a new approval request raises a native macOS notification, unless that session is
+  the one currently on screen in the focused window; clicking the notification jumps back to the session.
+
 ### Models & usage
 
 - **Real vendor logos** in the model list and picker (OpenAI / Claude / DeepSeek / Gemini / Kimi / Qwen / GLM / Grok,

@@ -687,10 +687,12 @@ export interface PiBridge {
   updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
   openExternal(url: string): Promise<void>
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }>
-  /** 弹系统通知；窗口在前台时主进程会直接忽略 */
+  /** 弹系统通知；是否打扰由渲染进程按「当前停在该会话」判断 */
   notify(input: NotifyInput): void
   /** 点通知后回到对应会话：主进程把目标回传给渲染进程 */
   onNotifyClick(listener: (target: NotifyTarget) => void): () => void
+  /** 同步 macOS Dock 角标数量（未读 + 待审批的会话数）；传 0 清除 */
+  setBadgeCount(count: number): void
   /** 手动检查更新 */
   checkForUpdates(): Promise<UpdateState>
   /** 下载已发现的更新 */

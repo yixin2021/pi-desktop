@@ -12,6 +12,7 @@
  * 刻意不按文件名匹配：pi SDK 的 dist/utils/changelog.js 是真实运行时模块，
  * 早期版本按 changelog 名字匹配把它删掉，直接让 agent 起不来。
  */
+const { execFileSync } = require('node:child_process')
 const { readdirSync, statSync, rmSync } = require('node:fs')
 const { join, extname } = require('node:path')
 
@@ -94,12 +95,8 @@ function walk(dir) {
 
 exports.default = async function afterPack(context) {
   const appOutDir = context.appOutDir
-  const resources = join(
-    appOutDir,
-    `${context.packager.appInfo.productFilename}.app`,
-    'Contents',
-    'Resources'
-  )
+  const appPath = join(appOutDir, `${context.packager.appInfo.productFilename}.app`)
+  const resources = join(appPath, 'Contents', 'Resources')
   const unpacked = join(resources, 'app.asar.unpacked', 'node_modules')
 
   const before = dirSize(unpacked)
@@ -109,4 +106,19 @@ exports.default = async function afterPack(context) {
   console.log(
     `[slim] 清理 ${removedFiles} 项，${(before / 1024 / 1024).toFixed(1)}M -> ${(after / 1024 / 1024).toFixed(1)}M`
   )
+
+  // electron-builder 的 ad-hoc 签名默认用 "Electron" 作为签名标识，
+  // 与 Info.plist 的 CFBundleIdentifier 不一致时 macOS 会拒绝系统通知
+  // （UNErrorDomain error 1）。这里统一按 bundle id 重新 ad-hoc 签名。
+  if (process.platform === 'darwin') {
+    try {
+      // 不用 --deep：嵌套的 framework/helper 保留各自标识，只重签主包
+      execFileSync('codesign', ['--force', '--sign', '-', '--identifier', context.packager.appInfo.id, appPath], {
+        stdio: 'pipe'
+      })
+      console.log(`[sign] 已按 ${context.packager.appInfo.id} 重新 ad-hoc 签名`)
+    } catch (error) {
+      console.warn(`[sign] 重新签名失败（通知可能不可用）: ${String(error)}`)
+    }
+  }
 }

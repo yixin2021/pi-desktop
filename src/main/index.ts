@@ -491,6 +491,16 @@ function registerIpc(): void {
     showNotification(input)
   })
 
+  // macOS Dock 角标：渲染进程按「未读 + 待审批」的会话数同步，传 0 清除
+  ipcMain.on('pi:set-badge-count', (_event, count: unknown) => {
+    const value = typeof count === 'number' && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+    try {
+      app.setBadgeCount(value)
+    } catch (error) {
+      log(`[badge] 设置失败: ${String(error)}`)
+    }
+  })
+
   ipcMain.handle('pi:check-updates', () => checkForUpdates())
   ipcMain.handle('pi:download-update', () => downloadUpdate())
   ipcMain.handle('pi:update-state', () => getUpdateState())
@@ -505,19 +515,14 @@ function registerIpc(): void {
 }
 
 /**
- * 系统通知：窗口在前台时直接跳过——人就在屏幕前，再弹一次只会打扰。
+ * 系统通知：是否打扰由渲染进程判断（它知道用户当前停在哪个会话），
+ * 这里不再按「窗口是否在前台」拦截，否则看着别的会话时收不到提醒。
  * 点击通知要能回到对应会话，所以把目标信息随通知带回去。
  */
 function showNotification(input: NotifyInput): void {
   if (!Notification.isSupported()) {
     log('[notify] 系统不支持通知')
     return
-  }
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isFocused() && !mainWindow.isMinimized()) {
-      log(`[notify] 跳过（窗口在前台）: ${input.title}`)
-      return
-    }
   }
   const notification = new Notification({
     title: input.title,

@@ -1230,13 +1230,19 @@ export const useAppStore = create<AppState>((set, get) => {
             set((state) => ({
               pendingApprovalSessions: { ...state.pendingApprovalSessions, [sessionKey(workspace, file)]: true }
             }))
-            notifyDesktop({
-              kind: 'approval',
-              title: '等待授权',
-              body: `${workspaceName(workspace)} · ${event.toolName} 需要你的确认`,
-              workspace,
-              sessionFile: file
-            })
+            // 正看着这个会话时审批卡片就在眼前，否则交给系统通知 + Dock 角标
+            if (!isLookingAt(workspace, file)) {
+              notifyDesktop({
+                kind: 'approval',
+                title: get().locale === 'en' ? 'Approval needed' : '等待授权',
+                body:
+                  get().locale === 'en'
+                    ? `${workspaceName(workspace)} · ${event.toolName} needs your confirmation`
+                    : `${workspaceName(workspace)} · ${event.toolName} 需要你的确认`,
+                workspace,
+                sessionFile: file
+              })
+            }
           }
           if (devAutoApprove) {
             const requestId = event.requestId
@@ -1374,15 +1380,15 @@ export const useAppStore = create<AppState>((set, get) => {
           {
             const slice = get().slices[workspace]
             const file = slice?.session?.file ?? null
-            // 只有「这个会话正显示在屏幕上、且窗口有焦点」才算看过。
-            // document.hidden 只在最小化/隐藏时为 true，失焦时为 false，所以要用 hasFocus()
-            const looking = get().active === workspace && !document.hidden && document.hasFocus()
-            if (file && !event.aborted && !looking && !continued) {
+            if (file && !event.aborted && !continued && !isLookingAt(workspace, file)) {
               get().markSessionUnread(workspace, file)
               notifyDesktop({
                 kind: 'run-end',
-                title: '会话已完成',
-                body: `${workspaceName(workspace)} · ${slice?.session?.name ?? '会话已跑完'}`,
+                title: get().locale === 'en' ? 'Session finished' : '会话已完成',
+                body:
+                  get().locale === 'en'
+                    ? `${workspaceName(workspace)} · ${slice?.session?.name ?? 'Session finished'}`
+                    : `${workspaceName(workspace)} · ${slice?.session?.name ?? '会话已跑完'}`,
                 workspace,
                 sessionFile: file
               })
@@ -2549,7 +2555,16 @@ export const workspaceName = (workspace: string | null): string => basename(work
 /** 会话级状态（未读/待审批）的键：工作区与会话文件组合，避免同名会话串号 */
 export const sessionKey = (workspace: string, file: string): string => `${workspace}\u0000${file}`
 
-/** 弹系统通知。窗口在前台时由主进程拦掉，这里不用重复判断 */
+/** 当前是否正盯着这个会话：窗口有焦点、没隐藏，且停在这个会话上 */
+export function isLookingAt(workspace: string, file: string | null): boolean {
+  if (!file) return false
+  const state = useAppStore.getState()
+  if (state.active !== workspace) return false
+  if (state.slices[workspace]?.session?.file !== file) return false
+  return !document.hidden && document.hasFocus()
+}
+
+/** 弹 macOS 原生系统通知；是否打扰由调用方按「当前是否停在这个会话」判断 */
 function notifyDesktop(input: NotifyInput): void {
   try {
     window.pi.notify(input)
