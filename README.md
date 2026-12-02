@@ -6,7 +6,7 @@
 tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
 terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
 
-Latest release: **[v0.1.3](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3)** (macOS arm64, unsigned).
+Latest release: **[v0.1.4](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.4)** (macOS arm64, unsigned).
 
 ![Pi Desktop](docs/screenshots/en-default.png)
 
@@ -22,12 +22,13 @@ used only for focus and send.
 
 ## Download
 
-Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3),
+Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.4),
 open it and drag **Pi Desktop** into `Applications`.
 
 The build is unsigned, so macOS will refuse the first launch. Either right-click the app and choose
 **Open**, or allow it under **System Settings › Privacy & Security**. Updates follow the same path:
-the app downloads the new `.dmg` into `~/Downloads` and opens it for you to drag over the old copy.
+the app downloads the new `.dmg` into `~/Downloads`, opens it, and quits so you can drag the new copy
+over the old one.
 
 ## What works today
 
@@ -150,7 +151,8 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - Packaged builds check GitHub Releases automatically about 3 seconds after launch
   (`PI_DESKTOP_NO_UPDATE_CHECK=1` disables it) and report the result in a bottom-left notice.
 - When the build is signed, the update is downloaded and installed through `electron-updater`.
-  Unsigned builds download the `.dmg` to `~/Downloads` and open it, since Squirrel rejects a mismatched signature.
+  Unsigned builds download the `.dmg` to `~/Downloads`, open it, and quit so the old copy can be replaced,
+  since Squirrel rejects a mismatched signature. If a conversation is still running, the app asks first.
 - If there is no new version the notice says so and dismisses itself after a few seconds; the same check is
   available manually in Settings › About.
 - The bottom-left notice is hidden while Settings is open so it cannot be clipped by the full-page settings view.

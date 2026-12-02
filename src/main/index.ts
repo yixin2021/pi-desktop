@@ -16,7 +16,14 @@ import { ensureScratchWorkspace } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
 import { listSystemFonts } from './fonts'
 import { listSubagentRuns, readSubagentRun } from './subagents'
-import { checkForUpdates, downloadUpdate, getUpdateState, initUpdater, quitAndInstall } from './updater'
+import {
+  checkForUpdates,
+  downloadUpdate,
+  getUpdateState,
+  initUpdater,
+  quitAndInstall,
+  setRunningConversationsProvider
+} from './updater'
 
 const isDev = !app.isPackaged
 
@@ -32,6 +39,8 @@ if (process.env.PI_DESKTOP_DEBUG_PORT) {
 
 let mainWindow: BrowserWindow | null = null
 let manager: WorkspaceManager | null = null
+/** 正在跑 turn 的工作区；退出安装前用来提示会中断哪些对话 */
+const activeRuns = new Set<string>()
 
 function log(line: string): void {
   console.log(line)
@@ -581,10 +590,16 @@ if (!app.requestSingleInstanceLock()) {
       }, 3000)
     }
 
+    setRunningConversationsProvider(() => activeRuns.size)
     manager = new WorkspaceManager({
-      onEvent: broadcast,
+      onEvent: (workspace, event) => {
+        if (event.type === 'run-start') activeRuns.add(workspace)
+        else if (event.type === 'run-end') activeRuns.delete(workspace)
+        broadcast(workspace, event)
+      },
       onLog: log,
       onExit: (workspace, { code, restarted }) => {
+        activeRuns.delete(workspace)
         log(`[workspace] host exited ws=${workspace} code=${code} restarted=${restarted}`)
         if (restarted) {
           broadcast(workspace, { type: 'notice', level: 'warn', text: 'agent 进程已退出，正在自动重连…' })

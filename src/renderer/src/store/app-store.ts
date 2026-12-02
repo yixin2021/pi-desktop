@@ -216,6 +216,8 @@ interface AppState {
   sidebarMode: 'grouped' | 'flat'
   /** 侧栏是否收起：收起后只保留最左侧主导航栏 */
   sidebarCollapsed: boolean
+  /** 左侧会话栏宽度（像素），可拖拽调整 */
+  sidebarWidth: number
   initialized: boolean
   settingsOpen: boolean
   /** 打开设置时定位到的页签 */
@@ -377,6 +379,8 @@ interface AppState {
   setCodeFont: (patch: { family?: string; size?: number }) => void
   /** 切换侧栏会话列表的分组方式 */
   setSidebarMode: (mode: 'grouped' | 'flat') => void
+  /** 调整左侧会话栏宽度；commit 为 true 时写入设置 */
+  setSidebarWidth: (width: number, commit?: boolean) => void
   /** 收起 / 展开侧栏 */
   toggleSidebar: () => void
   /** 在对话、执行轨迹、本会话产物之间切换 */
@@ -532,6 +536,9 @@ export const DEFAULT_FILE_PANEL_WIDTH = 560
 export const MIN_FILE_PANEL_WIDTH = 320
 /** 至少给对话区留这么多，避免拖到把输入框挤成只剩图标 */
 export const FILE_PANEL_MIN_CHAT = 620
+const DEFAULT_SIDEBAR_WIDTH = 280
+const MIN_SIDEBAR_WIDTH = 200
+const MAX_SIDEBAR_WIDTH = 520
 
 let initialized = false
 let devAutoprompt: string | null = null
@@ -765,6 +772,7 @@ export const useAppStore = create<AppState>((set, get) => {
     codeFontSize: DEFAULT_FONT_SIZE,
     sidebarMode: 'grouped' as const,
     sidebarCollapsed: false,
+    sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
     mainView: 'chat' as const,
     subagentFocusRunId: null,
     openFiles: [],
@@ -820,6 +828,9 @@ export const useAppStore = create<AppState>((set, get) => {
         codeFontSize: settings.codeFontSize ?? DEFAULT_FONT_SIZE,
         sidebarMode: settings.sidebarMode ?? 'grouped',
         sidebarCollapsed: settings.sidebarCollapsed ?? false,
+        sidebarWidth: Math.round(
+          Math.min(Math.max(settings.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH), MAX_SIDEBAR_WIDTH)
+        ),
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'auto',
         recentWorkspaces: settings.recentWorkspaces,
@@ -835,6 +846,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ? { [workspace]: emptySlice(settings.devFreshSession ? null : settings.lastSessionFile) }
           : {}
       })
+      document.documentElement.style.setProperty('--sidebar-width', `${get().sidebarWidth}px`)
 
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
         applyTheme(get().theme)
@@ -2078,6 +2090,13 @@ export const useAppStore = create<AppState>((set, get) => {
     setSidebarMode(mode) {
       set({ sidebarMode: mode })
       void window.pi.updateSettings({ sidebarMode: mode })
+    },
+
+    setSidebarWidth(width, commit) {
+      const next = Math.round(Math.min(Math.max(width, MIN_SIDEBAR_WIDTH), MAX_SIDEBAR_WIDTH))
+      document.documentElement.style.setProperty('--sidebar-width', `${next}px`)
+      set({ sidebarWidth: next })
+      if (commit) void window.pi.updateSettings({ sidebarWidth: next })
     },
 
     toggleSidebar() {

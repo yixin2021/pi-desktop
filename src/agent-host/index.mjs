@@ -510,9 +510,9 @@ function buildTranscript(agentSession) {
 
   for (const message of agentSession?.messages ?? []) {
     const at = message.timestamp ?? now()
-    if (entryIds.has(message.timestamp)) lastEntryId = entryIds.get(message.timestamp)
     if (message.role === 'user') {
       flushTurn()
+      if (entryIds.has(message.timestamp)) lastEntryId = entryIds.get(message.timestamp)
       transcriptTurnIndex += 1
       const text = textOfContent(message.content)
       const itemId = nextId()
@@ -532,6 +532,7 @@ function buildTranscript(agentSession) {
       })
       continue
     }
+    if (entryIds.has(message.timestamp)) lastEntryId = entryIds.get(message.timestamp)
     if (message.role === 'custom') {
       // 子代理完成后的唤醒通知是 custom 消息：不渲染的话，子代理结果在界面上就凭空消失了
       const text = cleanCustomNotice(textOfContent(message.content))
@@ -1461,7 +1462,11 @@ async function createSessionBranch({ source, entryId, keepOpen }) {
   let keep = entries
   if (entryId) {
     const index = entries.findIndex((entry) => entry.id === entryId)
-    if (index >= 0) keep = entries.slice(0, index + 1)
+    if (index >= 0) {
+      const branchEntry = entries[index]
+      const isUserEntry = branchEntry?.type === 'message' && branchEntry.message?.role === 'user'
+      keep = entries.slice(0, isUserEntry ? index : index + 1)
+    }
   }
   const id = randomUUID()
   const timestamp = new Date().toISOString()

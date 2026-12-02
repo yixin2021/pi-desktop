@@ -111,6 +111,11 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
   if (next.sidebarCollapsed !== undefined && typeof next.sidebarCollapsed !== 'boolean') {
     delete next.sidebarCollapsed
   }
+  if (next.sidebarWidth !== undefined) {
+    const width = Number(next.sidebarWidth)
+    if (!Number.isFinite(width) || width < 200 || width > 520) delete next.sidebarWidth
+    else next.sidebarWidth = Math.round(width)
+  }
   cached = next
   try {
     writeFileSync(settingsPath(), JSON.stringify(withoutDevFields(next), null, 2), 'utf8')

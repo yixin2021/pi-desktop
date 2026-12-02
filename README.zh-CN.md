@@ -6,7 +6,7 @@
 对话、工具审批、文件 Diff 与会话历史都在同一个窗口里。如果你在终端里用 pi，又想要桌面端，这就是那个应用。
 macOS · Electron · React · TypeScript。
 
-最新版本：**[v0.1.3](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3)**（macOS arm64，未签名）。
+最新版本：**[v0.1.4](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.4)**（macOS arm64，未签名）。
 
 ![Pi Desktop](docs/screenshots/en-default.png)
 
@@ -20,11 +20,11 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 下载安装
 
-从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.3) 下载 `.dmg`，打开后把
+从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.4) 下载 `.dmg`，打开后把
 **Pi Desktop** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
-更新走同一条路径：应用会把新的 `.dmg` 下载到 `~/Downloads` 并自动打开，由你拖拽覆盖旧版本。
+更新走同一条路径：应用会把新的 `.dmg` 下载到 `~/Downloads`，自动打开并退出当前应用，拖拽覆盖旧版本即可。
 
 ## 目前支持
 
@@ -130,7 +130,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - 打包版启动约 3 秒后自动检查 GitHub Releases（设置 `PI_DESKTOP_NO_UPDATE_CHECK=1` 可关闭），
   结果在左下角提醒里展示。
 - 已签名构建由 `electron-updater` 直接下载并安装；未签名构建会把 `.dmg` 下载到 `~/Downloads` 后打开，
-  因为 Squirrel 会拒绝签名不一致的更新包。
+  并退出当前应用以便覆盖旧版本，因为 Squirrel 会拒绝签名不一致的更新包；若有对话正在运行，退出前会先确认。
 - 没有新版本时提示「已经是最新版本」，几秒后自动收起；设置 › 关于 里也能手动触发同一套检查。
 - 打开设置时左下角更新提示会隐藏，避免被全屏设置页遮挡。
 

@@ -165,6 +165,35 @@ button {
   min-height: 0;
 }
 
+.sidebar-resizer {
+  position: absolute;
+  right: -3px;
+  top: 52px;
+  bottom: 0;
+  width: 6px;
+  z-index: 8;
+  cursor: col-resize;
+}
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+.sidebar-resizer:hover::after,
+.sidebar.is-resizing .sidebar-resizer::after {
+  background: var(--accent);
+}
+body.is-sidebar-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+
 /* 与主导航保持一致：分隔线不越过窗口顶部的红绿灯区域 */
 .sidebar::after {
   content: '';
@@ -1082,6 +1111,8 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
   height: 24px;
   padding: 0;
   border: 0;
@@ -1105,6 +1136,21 @@ button {
   font-size: calc(12px * var(--ui-scale));
 }
 
+.thinking-live-line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-3);
+  font-size: calc(12px * var(--ui-scale));
+  direction: rtl;
+  text-align: left;
+}
+.thinking.is-open .thinking-live-line {
+  display: none;
+}
+
 .thinking-body {
   margin-top: 6px;
   padding: 12px 14px;
@@ -1118,6 +1164,9 @@ button {
   word-break: break-word;
   max-height: 240px;
   overflow-y: auto;
+}
+.thinking-body[hidden] {
+  display: none;
 }
 .thinking-body.is-live {
   mask-image: linear-gradient(to bottom, #000 78%, transparent);
@@ -1267,6 +1316,82 @@ button {
 
 /* ------------------------------------------------------------------ 工具卡片 */
 
+.process-group {
+  margin: 0 0 8px;
+}
+.process-group-head {
+  width: 100%;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 1px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--label-3);
+  font-size: calc(13px * var(--ui-scale));
+  line-height: 24px;
+  text-align: left;
+  cursor: pointer;
+}
+.process-group-head:hover {
+  color: var(--label-1);
+}
+.process-group-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--label-3);
+}
+.process-label {
+  flex: none;
+  color: var(--label-3);
+  font-weight: 400;
+}
+.process-group-dot {
+  width: 2px;
+  height: 2px;
+  flex: none;
+  border-radius: 1px;
+  background: var(--label-4);
+}
+.process-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--label-3);
+}
+.process-meta {
+  flex: none;
+  color: var(--label-4);
+  font-size: calc(11.5px * var(--ui-scale));
+}
+.process-group-body {
+  padding: 4px 0 2px;
+}
+.process-group-body .msg.tool-msg {
+  margin: 0 0 6px;
+}
+.process-group-body .tool-card {
+  width: 100%;
+}
+.process-group-body .thinking {
+  width: 100%;
+  min-width: 0;
+}
+.process-group-body .thinking-row {
+  width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+}
+.process-group-body .tool-row {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
 .msg.tool-msg {
   margin-left: 38px;
   margin-bottom: 8px;
@@ -1275,11 +1400,15 @@ button {
 .tool-card {
   border-radius: var(--radius-md);
 }
-.tool-card:has(.tool-details) {
+/* 收起时只保留一行调用摘要，和思考过程行一样不铺底色；展开详情才需要卡片容器 */
+.tool-card:has(.tool-details:not([hidden])) {
   background: var(--code-bg);
   border: 0.5px solid var(--border-1);
   border-radius: var(--radius-lg);
   overflow: hidden;
+}
+.tool-card .tool-details[hidden] {
+  display: none;
 }
 
 .tool-row {
@@ -1297,6 +1426,7 @@ button {
   line-height: 24px;
   cursor: pointer;
   text-align: left;
+  min-width: 0;
 }
 .tool-card:not(:has(.tool-details)) .tool-row:hover {
   background: var(--hover);
@@ -1321,6 +1451,29 @@ button {
   flex: none;
 }
 
+.tool-inline-result {
+  flex: none;
+  margin-left: auto;
+  max-width: min(46%, 520px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-4);
+  font-size: calc(10.5px * var(--ui-scale));
+}
+.tool-card.is-error .tool-inline-result {
+  color: var(--danger);
+}
+.tool-card.is-running .tool-inline-result {
+  color: var(--label-2);
+}
+
+.tool-meta {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
 .tool-summary {
   flex: 1;
   min-width: 0;
@@ -1330,8 +1483,14 @@ button {
   color: var(--label-3);
   font-size: calc(13px * var(--ui-scale));
 }
+.tool-card.is-done .tool-summary {
+  color: var(--label-2);
+}
 
 .tool-meta {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
@@ -2578,10 +2737,6 @@ button {
 }
 
 @media (max-width: 980px) {
-  .sidebar {
-    width: 240px;
-    flex-basis: 240px;
-  }
   .chat-column,
   .composer {
     max-width: 100%;
@@ -2592,31 +2747,36 @@ button {
 
 .settings-overlay {
   position: fixed;
-  inset: 0 0 0 var(--rail-width);
+  inset: 0;
   z-index: 100;
   display: flex;
-  background: var(--bg-base);
+  align-items: center;
+  justify-content: center;
+  padding: 38px 28px;
+  background: rgba(0, 0, 0, 0.32);
+  -webkit-app-region: no-drag;
 }
 
 .settings-panel {
-  width: 100%;
-  height: 100%;
+  width: min(1080px, 100%);
+  height: min(760px, 100%);
   display: flex;
   flex-direction: column;
   background: var(--bg-base);
   overflow: hidden;
+  border: 0.5px solid var(--border-1);
+  border-radius: 14px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
 }
 
 .settings-head {
   flex: none;
-  height: 48px;
+  height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  /* 左侧留出 macOS 红绿灯的位置，避免标题被窗口按钮挡住 */
-  padding: 0 10px 0 60px;
+  padding: 0 12px;
   border-bottom: 0.5px solid var(--border-2);
-  -webkit-app-region: drag;
 }
 
 .settings-head-actions,
@@ -2743,6 +2903,9 @@ button {
   line-height: 18px;
   color: var(--label-3);
   max-width: 460px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-actions {
@@ -2797,6 +2960,7 @@ button {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  line-height: 20px;
   font-size: calc(13px * var(--ui-scale));
   font-weight: 500;
   color: var(--label-1);
@@ -2846,11 +3010,17 @@ button {
   padding: 0 5px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex: none;
+  align-self: center;
   border-radius: 5px;
   background: var(--chip);
   color: var(--label-3);
   font-size: calc(10.5px * var(--ui-scale));
   font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 .tag.is-warn {
   background: var(--warn-bg);
@@ -4529,6 +4699,7 @@ button {
   background: var(--hover);
   color: var(--label-2);
 }
+
 
 .settings-add-panel .settings-textarea {
   width: 100%;

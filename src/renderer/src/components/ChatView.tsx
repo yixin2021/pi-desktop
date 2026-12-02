@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import type { UiItem } from '../../../shared/protocol'
 import { sessionKey, useAppStore, useWorkspace } from '../store/app-store'
 import { ApprovalCard } from './ApprovalCard'
 import { Composer } from './Composer'
 import { Icon } from './Icon'
-import { MessageView } from './MessageView'
+import { MessageView, ProcessGroup } from './MessageView'
 import { MessageRail } from './MessageRail'
 import { SubagentStrip } from './SubagentStrip'
 import { PiLogo } from './PiLogo'
@@ -50,6 +51,7 @@ function SessionLoading(): ReactElement {
 
 function LiveMessage(): ReactElement {
   const { liveText, liveThinking, approvals, runStartedAt } = useWorkspace()
+  const liveThinkingRef = useRef<HTMLDivElement | null>(null)
   const waitingApproval = approvals.length > 0
   // 本轮实时耗时：每 500ms 刷新，等待模型响应时也能看到时间在走
   const [now, setNow] = useState(() => Date.now())
@@ -58,6 +60,10 @@ function LiveMessage(): ReactElement {
     return () => clearInterval(timer)
   }, [])
   const elapsed = runStartedAt ? formatElapsed(now - runStartedAt) : null
+  useEffect(() => {
+    const el = liveThinkingRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [liveThinking])
   // 仅当既没有文本也没有思考、且在等审批时，才让审批卡片完全接管
   if (!liveText.trim() && !liveThinking.trim() && waitingApproval) return <></>
   return (
@@ -72,7 +78,9 @@ function LiveMessage(): ReactElement {
               <span className="shimmer-text">推理中</span>
               {elapsed ? <span className="live-elapsed">{elapsed}</span> : null}
             </div>
-            <div className="thinking-body is-live">{liveThinking}</div>
+            <div className="thinking-body is-live" ref={liveThinkingRef}>
+              {liveThinking}
+            </div>
           </div>
         ) : null}
         {liveText.trim() ? (
@@ -259,6 +267,47 @@ export function ChatView(): ReactElement {
   // 空会话首屏不展示上下文清单，发出第一条消息后再出现
   const visibleMessages = empty ? messages.filter((item) => item.kind !== 'context') : messages
 
+  /** 连续的思考 + 工具调用合并成一个可整体展开的过程块；最终回答保持独立 */
+  const groupedMessages = (): Array<{ key: string; item?: UiItem; group?: UiItem[] }> => {
+    const groups: Array<{ key: string; item?: UiItem; group?: UiItem[] }> = []
+    let process: UiItem[] = []
+    const flush = (): void => {
+      if (process.length === 0) return
+      groups.push({ key: `process-${process[0].id}`, group: process })
+      process = []
+    }
+    for (const item of visibleMessages) {
+      if (item.kind === 'tool') {
+        process.push(item)
+        continue
+      }
+      if (item.kind === 'assistant') {
+        const hasThinking = !!item.thinking.trim()
+        const hasText = !!item.text.trim()
+        if (hasThinking) {
+          process.push(
+            hasText ? { ...item, id: `${item.id}-thinking`, text: '' } : item
+          )
+        }
+        if (hasText) {
+          flush()
+          groups.push({
+            key: item.id,
+            item: hasThinking ? { ...item, thinking: '' } : item
+          })
+        } else if (!hasThinking) {
+          flush()
+          groups.push({ key: item.id, item })
+        }
+        continue
+      }
+      flush()
+      groups.push({ key: item.id, item })
+    }
+    flush()
+    return groups
+  }
+
   /** 跳到最新：滚到底部并恢复自动跟随 */
   const jumpToLatest = (): void => {
     const el = scrollRef.current
@@ -279,14 +328,14 @@ export function ChatView(): ReactElement {
             ) : empty ? (
               <>
                 <EmptyState />
-                {visibleMessages.map((item) => (
-                  <MessageView key={item.id} item={item} />
+                {groupedMessages().map(({ key, item, group }) => (
+                  group ? <ProcessGroup key={key} items={group} /> : <MessageView key={key} item={item!} />
                 ))}
               </>
             ) : (
               <>
-                {visibleMessages.map((item) => (
-                  <MessageView key={item.id} item={item} />
+                {groupedMessages().map(({ key, item, group }) => (
+                  group ? <ProcessGroup key={key} items={group} /> : <MessageView key={key} item={item!} />
                 ))}
                 {streaming ? <LiveMessage /> : null}
                 {approvals.map((request) => (

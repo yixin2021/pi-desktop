@@ -1,9 +1,10 @@
-import { app, net, shell } from 'electron'
+import { app, dialog, net, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { spawnSync } from 'node:child_process'
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateState } from '../shared/protocol'
+import { getSettings } from './settings'
 
 /**
  * 自动更新。
@@ -32,6 +33,13 @@ let installerPath: string | null = null
 /** update-available 里拿到的版本与文件清单 */
 let pendingVersion: string | null = null
 let pendingFiles: Array<{ url: string; size?: number }> = []
+
+/** 正在运行的对话数量由主进程根据 agent 事件维护 */
+let runningConversations: () => number = () => 0
+
+export function setRunningConversationsProvider(provider: () => number): void {
+  runningConversations = provider
+}
 
 function publish(next: UpdateState): void {
   current = next
@@ -127,7 +135,52 @@ async function downloadInstaller(): Promise<void> {
     manual: true,
     percent: 100
   })
-  await shell.openPath(target)
+  await openInstallerAndQuit()
+}
+
+/**
+ * 未签名构建没有 Squirrel 安装器，只能打开 dmg 让用户覆盖安装。
+ * dmg 自身无法在挂载时执行脚本，所以由应用在打开安装包后主动退出，
+ * 避免用户还要手动 Cmd+Q 才能替换旧版本。
+ */
+async function openInstallerAndQuit(): Promise<void> {
+  if (!installerPath || !existsSync(installerPath)) {
+    publish({
+      status: 'error',
+      currentVersion: app.getVersion(),
+      error: '安装包不存在，请重新下载'
+    })
+    return
+  }
+  const running = runningConversations()
+  if (running > 0 && !confirmQuitWithRunningChats(running)) return
+  const error = await shell.openPath(installerPath)
+  if (error) {
+    publish({ status: 'error', currentVersion: app.getVersion(), error })
+    return
+  }
+  // 留一点时间让 Finder 完成 dmg 挂载，再退出并释放旧版本
+  setTimeout(() => app.quit(), 800)
+}
+
+/** 退出会中断正在跑的对话，先让用户确认 */
+function confirmQuitWithRunningChats(count: number): boolean {
+  const en = getSettings().locale === 'en'
+  const choice = dialog.showMessageBoxSync({
+    type: 'warning',
+    title: en ? 'Conversation in progress' : '有对话正在运行',
+    message: en
+      ? `${count} conversation${count > 1 ? 's' : ''} still running`
+      : `${count} 个对话正在运行`,
+    detail: en
+      ? 'Opening the installer quits Pi Desktop and interrupts running conversations. Continue?'
+      : '打开安装包会退出 Pi Desktop，正在运行的对话会被中断。是否继续？',
+    buttons: en ? ['Quit and open installer', 'Cancel'] : ['退出并打开安装包', '取消'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true
+  })
+  return choice === 0
 }
 
 export function initUpdater(onChange: Emit): void {
@@ -236,10 +289,10 @@ export async function downloadUpdate(): Promise<void> {
   }
 }
 
-/** 签名构建：退出并安装；未签名构建：重新打开已下载的 dmg */
+/** 签名构建：退出并安装；未签名构建：打开 dmg 后退出，方便直接覆盖安装 */
 export function quitAndInstall(): void {
   if (manualMode) {
-    if (installerPath && existsSync(installerPath)) void shell.openPath(installerPath)
+    void openInstallerAndQuit()
     return
   }
   // isSilent=false 会走正常的安装界面，isForceRunAfter=true 装完自动拉起

@@ -72,16 +72,25 @@ function UserMessage({ item }: { item: UserItem }): ReactElement {
 
 function ThinkingBlock({ text }: { text: string }): ReactElement {
   const [open, setOpen] = useState(false)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const el = bodyRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [text, open])
+
   return (
     <div className={`thinking ${open ? 'is-open' : ''}`}>
       <button className="thinking-row" type="button" onClick={() => setOpen(!open)}>
         <Icon name="thought" size={14} />
         <span>思考过程</span>
         <span className="thinking-dot" />
-        <span className="thinking-hint">{open ? '' : `${text.trim().length} 字`}</span>
+        <span className="thinking-live-line">{text.replace(/\s+/g, ' ').trim().slice(-120)}</span>
         <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
       </button>
-      {open ? <div className="thinking-body">{text}</div> : null}
+      <div className="thinking-body" ref={bodyRef} hidden={!open}>
+        {text}
+      </div>
     </div>
   )
 }
@@ -374,6 +383,61 @@ export function MessageView({ item }: { item: UiItem }): ReactElement {
   return (
     <div className="msg-anchor" data-item-id={item.id}>
       <MessageBody item={item} />
+    </div>
+  )
+}
+
+function processPreview(item: UiItem): string {
+  if (item.kind === 'assistant') return item.text.trim() || item.thinking.replace(/\s+/g, ' ').trim()
+  if (item.kind !== 'tool') return ''
+  const args = item.args as Record<string, unknown> | undefined
+  if (args && typeof args === 'object') {
+    const value = args.command ?? args.path ?? args.file_path ?? args.pattern ?? args.query ?? args.url ?? args.name
+    if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim()
+  }
+  return item.toolName
+}
+
+export function ProcessGroup({ items }: { items: UiItem[] }): ReactElement {
+  const [expanded, setExpanded] = useState(false)
+  const thinkingCount = items.filter((item) => item.kind === 'assistant').length
+  const toolCount = items.length - thinkingCount
+  const running = items.some(
+    (item) => item.kind === 'tool' && item.status === 'running'
+  )
+  const hasError = items.some((item) => item.kind === 'tool' && item.isError)
+  const last = items[items.length - 1]
+  const preview = processPreview(last)
+  const summary = running
+    ? '进行中'
+    : hasError
+      ? '有调用失败'
+      : `${thinkingCount} 次思考 + ${toolCount} 次调用`
+
+  return (
+    <div className={`process-group ${expanded ? 'is-open' : ''}`}>
+      <button
+        className="process-group-head"
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <span className="process-group-icon">
+          <Icon name="thought" size={14} />
+        </span>
+        <span className="process-label">处理过程</span>
+        <span className="process-group-dot" />
+        <span className="process-preview">{preview}</span>
+        <span className="process-meta">{summary}</span>
+        <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
+      </button>
+      {expanded ? (
+        <div className="process-group-body">
+          {items.map((item) => (
+            <MessageView key={item.id} item={item} />
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }

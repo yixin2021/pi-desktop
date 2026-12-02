@@ -857,4 +857,6 @@ export interface DesktopSettings {
   sidebarMode?: 'grouped' | 'flat'
   /** 侧栏是否收起（只留最左侧主导航栏） */
   sidebarCollapsed?: boolean
+  /** 左侧会话栏宽度（像素） */
+  sidebarWidth?: number
 }

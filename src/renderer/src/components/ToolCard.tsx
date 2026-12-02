@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { ToolItem, ToolTraceEvent } from '../../../shared/protocol'
 import { useAppStore } from '../store/app-store'
 import { DiffView } from './DiffView'
@@ -88,7 +88,7 @@ function duration(item: ToolItem, now: number): string {
 export function ToolCard({ item }: { item: ToolItem }): ReactElement {
   const workspace = useAppStore((state) => state.active)
   const openSubagentRun = useAppStore((state) => state.openSubagentRun)
-  const [expanded, setExpanded] = useState(() => useAppStore.getState().devExpandTools || false)
+  const [expanded, setExpanded] = useState(false)
   // 运行中的工具、以及展开查看轨迹时，每 500ms 刷新一次时间
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -101,6 +101,16 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
   const status = item.status === 'running' ? 'running' : item.isError ? 'error' : 'done'
   const isSubagent = !!item.subagentRunId || !!item.subagentAgent
   const run = useSubagentRun(item.subagentRunId, item.subagentAgent)
+  const liveOutputRef = useRef<HTMLPreElement | null>(null)
+  const lastLine = useMemo(() => {
+    const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+    return lines[lines.length - 1] ?? (status === 'running' ? '执行中…' : '执行完成')
+  }, [output, status])
+
+  useEffect(() => {
+    const el = liveOutputRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [item.output])
 
   const agentLabel = item.subagentAgent || run?.agent || item.toolName
   // 只有「发起 → 结束」两个点的调用（find_tools、read 这类瞬时工具）画轨迹反而占地方，
@@ -117,13 +127,15 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
 
   return (
     <div className={`tool-card is-${status} ${isSubagent ? 'is-subagent' : ''}`}>
-      <button className="tool-row" type="button" onClick={() => setExpanded(!expanded)}>
+      <button className="tool-row" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
         <span className="tool-icon">
           <Icon name={isSubagent ? 'users' : iconFor(item.toolName)} size={15} />
         </span>
         <span className="tool-name">{isSubagent ? agentLabel : item.toolName}</span>
         <span className="tool-dot" />
-        <span className="tool-summary">{isSubagent ? subagentTask || summary : summary}</span>
+        <span className="tool-summary">
+          {status === 'done' && !isSubagent ? lastLine : isSubagent ? subagentTask || summary : summary}
+        </span>
         <span className="tool-meta">
           {isSubagent && run ? (
             <span className={`tool-agent-status is-${run.status}`}>
@@ -142,8 +154,7 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
           <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
         </span>
       </button>
-      {expanded ? (
-        <div className="tool-details">
+      <div className="tool-details" hidden={!expanded}>
           {isSubagent ? (
             <div className="tool-section">
               <SubagentRunSummary
@@ -176,15 +187,14 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
           <div className="tool-section">
             <span className="tool-section-label">OUTPUT</span>
             {output ? (
-              <pre className="tool-pre">
+              <pre className="tool-pre" ref={liveOutputRef}>
                 <code>{output.length > 12_000 ? `${output.slice(0, 12_000)}\n…` : output}</code>
               </pre>
             ) : (
               <div className="tool-empty">{status === 'running' ? '执行中…' : '没有输出'}</div>
             )}
           </div>
-        </div>
-      ) : null}
+      </div>
     </div>
   )
 }

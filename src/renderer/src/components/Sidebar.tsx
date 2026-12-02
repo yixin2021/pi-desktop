@@ -26,7 +26,7 @@ function sessionTitle(item: SessionMeta): string {
   if (item.name) return item.name
   const first = (item.firstMessage ?? '').replace(/\s+/g, ' ').trim()
   if (!first) return '空会话'
-  return first.length > 26 ? `${first.slice(0, 26)}…` : first
+  return first
 }
 
 export function Sidebar(): ReactElement {
@@ -51,6 +51,7 @@ export function Sidebar(): ReactElement {
   const sessionsLoaded = useAppStore((state) => state.sessionsLoaded)
   const sidebarMode = useAppStore((state) => state.sidebarMode)
   const setSidebarMode = useAppStore((state) => state.setSidebarMode)
+  const setSidebarWidth = useAppStore((state) => state.setSidebarWidth)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
 
   const status = useAppStore(
@@ -167,10 +168,12 @@ export function Sidebar(): ReactElement {
     title: string
   } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ file: string; title: string } | null>(null)
+  const [resizing, setResizing] = useState(false)
   /** 拖动排序：正在拖的项目，以及当前插入位置（下标，可等于列表长度） */
   const [drag, setDrag] = useState<{ path: string; index: number } | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const sidebarRef = useRef<HTMLElement | null>(null)
 
   const openMenu = (event: ReactMouseEvent, item: SessionMeta): void => {
     if (!item.file) return
@@ -208,6 +211,28 @@ export function Sidebar(): ReactElement {
     if (!active) return
     setExpanded((prev) => (prev.has(active) ? prev : new Set(prev).add(active)))
   }, [active])
+
+  useEffect(() => {
+    if (!resizing) return
+    const onMove = (event: MouseEvent): void => {
+      const rect = sidebarRef.current?.getBoundingClientRect()
+      if (!rect) return
+      setSidebarWidth(event.clientX - rect.left, false)
+    }
+    const stop = (): void => {
+      setSidebarWidth(useAppStore.getState().sidebarWidth, true)
+      setResizing(false)
+      document.body.classList.remove('is-sidebar-resizing')
+    }
+    document.body.classList.add('is-sidebar-resizing')
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', stop)
+    return () => {
+      document.body.classList.remove('is-sidebar-resizing')
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', stop)
+    }
+  }, [resizing, setSidebarWidth])
 
   const toggleExpanded = (path: string): void => {
     setExpanded((prev) => {
@@ -508,7 +533,18 @@ export function Sidebar(): ReactElement {
   }
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${resizing ? 'is-resizing' : ''}`} ref={sidebarRef}>
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整侧栏宽度"
+        onMouseDown={(event) => {
+          event.preventDefault()
+          setResizing(true)
+        }}
+        onDoubleClick={() => setSidebarWidth(280, true)}
+      />
       <div className="sidebar-top">
         <div className="sidebar-brand" title="Pi">
           <PiLogo size={40} />
@@ -727,7 +763,7 @@ export function Sidebar(): ReactElement {
             type="button"
             role="menuitem"
             onClick={() => {
-              setEditing({ file: menu.file, value: menu.name })
+              setEditing({ file: menu.file, value: menu.title })
               setMenu(null)
             }}
           >

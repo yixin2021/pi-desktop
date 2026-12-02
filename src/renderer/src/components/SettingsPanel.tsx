@@ -2334,8 +2334,10 @@ export function SettingsPanel(): ReactElement | null {
     : {}
 
   return (
-    <div className="settings-overlay">
-      <div className="settings-panel" role="dialog" aria-label="设置">
+    <div className="settings-overlay" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) closeSettings()
+    }}>
+      <div className="settings-panel" role="dialog" aria-label={pluginsOnly ? pluginsTitle : '设置'}>
         <header className="settings-head">
           <div className="settings-head-title">
             <Icon name={pluginsOnly ? 'box' : 'gear'} size={15} />
