@@ -146,13 +146,26 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 
 ## Screenshots
 
-| | |
-| --- | --- |
-| ![Main UI](docs/screenshots/en-default.png)<br>Main UI | ![Turn files](docs/screenshots/turn-files.png)<br>Turn files & reference |
-| ![File panel](docs/screenshots/file-panel.png)<br>File panel & tabs | ![Session actions](docs/screenshots/session-hover.png)<br>Session hover actions |
-| ![Quote selection](docs/screenshots/selection-quote.png)<br>Quote selection | ![Models](docs/screenshots/settings-models.png)<br>Models & vendor logos |
-| ![Subagents](docs/screenshots/settings-subagents.png)<br>Subagent form | ![MCP](docs/screenshots/settings-mcp.png)<br>MCP formats |
-| ![Plugins](docs/screenshots/settings-plugins.png)<br>Plugin marketplace | ![Archive](docs/screenshots/settings-archive.png)<br>Archive management |
+**Execution trace** — every turn with its goal, result, tool calls, failures and timing, filterable by
+errors, files, subagents and approvals.
+
+![Execution trace](docs/screenshots/en-trace.png)
+
+**Subagents** — each subagent's task, commands, changed files, review findings and full run log,
+plus a per-session view of everything launched in this conversation.
+
+![Subagents](docs/screenshots/en-subagents.png)
+
+Beyond the views above, the app also covers:
+
+- **Turn files** — every file touched in a turn, plus `@` references.
+- **File panel** — right-side tabs for diffs, files and previews.
+- **Session actions** — rename, branch, archive and delete from the sidebar.
+- **Quote selection** — select text in a reply and quote it into the next message.
+- **Models** — per-vendor model list with logos and reasoning levels.
+- **MCP** — paste any common MCP config format and it is normalized for you.
+- **Plugins** — manage installed plugins and browse the marketplace.
+- **Archive** — restore, delete permanently or batch delete sessions.
 
 ## Quick start
 

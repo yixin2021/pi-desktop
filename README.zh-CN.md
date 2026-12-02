@@ -132,13 +132,25 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 界面截图
 
-| | |
-| --- | --- |
-| ![主界面](docs/screenshots/en-default.png)<br>主界面 / Main UI | ![本轮文件](docs/screenshots/turn-files.png)<br>本轮变更文件与引用 / Turn files & reference |
-| ![文件面板](docs/screenshots/file-panel.png)<br>右侧文件面板与多标签 / File panel & tabs | ![会话操作](docs/screenshots/session-hover.png)<br>会话悬停操作 / Session actions |
-| ![划词引用](docs/screenshots/selection-quote.png)<br>选中文字引用 / Quote selection | ![模型设置](docs/screenshots/settings-models.png)<br>模型与厂商 logo / Models |
-| ![子代理](docs/screenshots/settings-subagents.png)<br>新建子代理 / Subagent form | ![MCP](docs/screenshots/settings-mcp.png)<br>MCP 多格式 / MCP formats |
-| ![插件](docs/screenshots/settings-plugins.png)<br>插件市场 / Plugin marketplace | ![归档](docs/screenshots/settings-archive.png)<br>归档管理 / Archive |
+**执行轨迹**：按轮展示目标、结果、工具调用、失败与耗时，可按错误、文件、子代理、审批过滤。
+
+![执行轨迹](docs/screenshots/en-trace.png)
+
+**子代理**：每个子代理的任务、执行的命令、改动文件、评审结论与完整运行记录，
+也能在当前会话里看到所有已启动的子代理。
+
+![子代理](docs/screenshots/en-subagents.png)
+
+除上面的亮点页面外，还包含这些功能：
+
+- **本轮文件**：查看本轮改动的全部文件，并支持 `@` 引用。
+- **文件面板**：右侧多标签展示 Diff、文件内容与预览。
+- **会话操作**：在侧栏里重命名、分支、归档、删除会话。
+- **划词引用**：选中回复里的文字，直接引用到下一次提问。
+- **模型设置**：按厂商分组展示模型、logo 与思考强度。
+- **MCP**：粘贴常见 MCP 配置格式，自动归一化写入。
+- **插件**：管理已安装插件，并浏览插件市场。
+- **归档**：恢复、永久删除或批量删除会话。
 
 ## 快速开始
 
