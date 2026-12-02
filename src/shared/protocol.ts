@@ -691,8 +691,6 @@ export interface PiBridge {
   notify(input: NotifyInput): void
   /** 点通知后回到对应会话：主进程把目标回传给渲染进程 */
   onNotifyClick(listener: (target: NotifyTarget) => void): () => void
-  /** 同步 macOS Dock 角标数量；传 0 清除 */
-  setBadgeCount(count: number): void
   /** 手动检查更新 */
   checkForUpdates(): Promise<UpdateState>
   /** 下载已发现的更新 */

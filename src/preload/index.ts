@@ -93,9 +93,6 @@ const bridge: PiBridge = {
     ipcRenderer.on('pi:notify-click', handler)
     return () => ipcRenderer.removeListener('pi:notify-click', handler)
   },
-  setBadgeCount(count: number): void {
-    ipcRenderer.send('pi:set-badge-count', count)
-  },
   checkForUpdates(): Promise<UpdateState> {
     return ipcRenderer.invoke('pi:check-updates')
   },

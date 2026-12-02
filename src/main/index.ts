@@ -491,16 +491,6 @@ function registerIpc(): void {
     showNotification(input)
   })
 
-  // macOS Dock 角标：与渲染进程里的未读/待审批总数保持一致
-  ipcMain.on('pi:set-badge-count', (_event, count: unknown) => {
-    const value = typeof count === 'number' && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
-    try {
-      app.setBadgeCount(value)
-    } catch (error) {
-      log(`[badge] 设置失败: ${String(error)}`)
-    }
-  })
-
   ipcMain.handle('pi:check-updates', () => checkForUpdates())
   ipcMain.handle('pi:download-update', () => downloadUpdate())
   ipcMain.handle('pi:update-state', () => getUpdateState())
@@ -523,8 +513,12 @@ function showNotification(input: NotifyInput): void {
     log('[notify] 系统不支持通知')
     return
   }
-  // 是否打扰由渲染进程判断（它知道用户当前停在哪个会话）；
-  // 这里不再按「窗口是否在前台」拦截，否则看着别的会话时收不到提醒。
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isFocused() && !mainWindow.isMinimized()) {
+      log(`[notify] 跳过（窗口在前台）: ${input.title}`)
+      return
+    }
+  }
   const notification = new Notification({
     title: input.title,
     body: input.body,

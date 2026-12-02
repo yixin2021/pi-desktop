@@ -1230,16 +1230,13 @@ export const useAppStore = create<AppState>((set, get) => {
             set((state) => ({
               pendingApprovalSessions: { ...state.pendingApprovalSessions, [sessionKey(workspace, file)]: true }
             }))
-            // 正看着这个会话时审批卡片就在眼前，否则交给系统通知 + Dock 角标
-            if (!isLookingAt(workspace, file)) {
-              notifyDesktop({
-                kind: 'approval',
-                title: '等待授权',
-                body: `${workspaceName(workspace)} · ${event.toolName} 需要你的确认`,
-                workspace,
-                sessionFile: file
-              })
-            }
+            notifyDesktop({
+              kind: 'approval',
+              title: '等待授权',
+              body: `${workspaceName(workspace)} · ${event.toolName} 需要你的确认`,
+              workspace,
+              sessionFile: file
+            })
           }
           if (devAutoApprove) {
             const requestId = event.requestId
@@ -2552,14 +2549,7 @@ export const workspaceName = (workspace: string | null): string => basename(work
 /** 会话级状态（未读/待审批）的键：工作区与会话文件组合，避免同名会话串号 */
 export const sessionKey = (workspace: string, file: string): string => `${workspace}\u0000${file}`
 
-/** 当前是否正盯着这个会话：窗口有焦点、没隐藏、且停在这个会话上 */
-export function isLookingAt(workspace: string, file: string | null): boolean {
-  if (!file) return false
-  const state = useAppStore.getState()
-  return state.active === workspace && !document.hidden && document.hasFocus()
-}
-
-/** 弹 macOS 原生系统通知；是否打扰由调用方按「当前是否停在这个会话」判断 */
+/** 弹系统通知。窗口在前台时由主进程拦掉，这里不用重复判断 */
 function notifyDesktop(input: NotifyInput): void {
   try {
     window.pi.notify(input)
