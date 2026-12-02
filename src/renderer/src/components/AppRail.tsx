@@ -15,7 +15,6 @@ export function AppRail(): ReactElement {
   const hasWorkspace = useAppStore((state) => state.active !== null)
   const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
-
   return (
     <nav className="app-rail" aria-label="主导航">
       <div className="rail-drag" />
