@@ -1302,16 +1302,28 @@ async function listSessions() {
   const { SessionManager } = await ensureSdk()
   const all = await SessionManager.listAll()
   return all
-    .map((info) => ({
-      file: info.path,
-      id: info.id,
-      cwd: info.cwd,
-      name: info.name,
-      firstMessage: info.firstMessage,
-      created: new Date(info.created).getTime(),
-      modified: new Date(info.modified).getTime(),
-      messageCount: info.messageCount
-    }))
+    .map((info) => {
+      // 分支会话复制了原会话的消息，最后活动时间仍停在原会话；
+      // 分支文件的写入时间更晚，用它兜底让新分支立刻排到最前面。
+      let touched = 0
+      if (info.parentSessionPath) {
+        try {
+          touched = statSync(info.path).mtimeMs
+        } catch {
+          touched = 0
+        }
+      }
+      return {
+        file: info.path,
+        id: info.id,
+        cwd: info.cwd,
+        name: info.name,
+        firstMessage: info.firstMessage,
+        created: new Date(info.created).getTime(),
+        modified: Math.max(new Date(info.modified).getTime(), touched),
+        messageCount: info.messageCount
+      }
+    })
     .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
 }
 
