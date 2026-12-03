@@ -99,18 +99,19 @@ export function Sidebar(): ReactElement {
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const query = search.trim().toLowerCase()
-  /** 合并模式：所有会话按最近修改时间平铺 */
+  /** 合并模式：只平铺当前项目的会话，按最近修改时间排序 */
   const flatSessions = useMemo(() => {
     const seen = new Set<string>()
     return allSessions
       .filter((item) => {
+        if (item.cwd !== active) return false
         const key = item.file ?? item.id
         if (seen.has(key)) return false
         seen.add(key)
         return true
       })
       .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
-  }, [allSessions])
+  }, [allSessions, active])
   const results = useMemo(() => {
     if (!query) return []
     const seen = new Set<string>()
@@ -168,6 +169,7 @@ export function Sidebar(): ReactElement {
     title: string
   } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ file: string; title: string } | null>(null)
+  const [pendingArchive, setPendingArchive] = useState<{ file: string; title: string } | null>(null)
   const [resizing, setResizing] = useState(false)
   /** 拖动排序：正在拖的项目，以及当前插入位置（下标，可等于列表长度） */
   const [drag, setDrag] = useState<{ path: string; index: number } | null>(null)
@@ -186,6 +188,15 @@ export function Sidebar(): ReactElement {
       name: item.name ?? '',
       title: sessionTitle(item)
     })
+  }
+
+  /** 运行中的会话归档会中断当前工作，先确认；空闲会话直接归档 */
+  const requestArchive = (file: string, title: string, running: boolean): void => {
+    if (running) {
+      setPendingArchive({ file, title })
+      return
+    }
+    archiveSession(file)
   }
 
   useEffect(() => {
@@ -343,7 +354,7 @@ export function Sidebar(): ReactElement {
               title="归档"
               onClick={(event) => {
                 event.stopPropagation()
-                archiveSession(item.file!)
+                requestArchive(item.file!, sessionTitle(item), running)
               }}
             >
               <Icon name="archive" size={13} />
@@ -572,7 +583,7 @@ export function Sidebar(): ReactElement {
           className={`workspace-add-row ${sidebarMode === 'flat' ? 'is-flat' : ''}`}
           role="button"
           tabIndex={0}
-          title={sidebarMode === 'flat' ? '全部会话按最近修改排序' : '打开项目目录'}
+          title={sidebarMode === 'flat' ? '当前项目的会话，按最近修改排序' : '打开项目目录'}
           onClick={() => {
             if (sidebarMode !== 'flat') void chooseWorkspace()
           }}
@@ -584,7 +595,7 @@ export function Sidebar(): ReactElement {
           }}
         >
           <Icon name={sidebarMode === 'flat' ? 'list' : 'folder'} size={14} />
-          <span>{sidebarMode === 'flat' ? '全部会话' : '项目'}</span>
+          <span>{sidebarMode === 'flat' ? '当前项目' : '项目'}</span>
           <button
             className={`ws-action ${searchOpen ? 'is-active' : ''}`}
             type="button"
@@ -695,7 +706,7 @@ export function Sidebar(): ReactElement {
                       {runningSessions[sessionKey(item.cwd, item.file ?? item.id)] ? (
                         <span className="flat-running-dot" title="正在运行" />
                       ) : null}
-                      {workspaceLabel(item.cwd, scratchWorkspace)} · {relativeTime(item.modified)}
+                      {relativeTime(item.modified)}
                     </span>
                   </button>
                   {item.file ? (
@@ -785,7 +796,12 @@ export function Sidebar(): ReactElement {
             type="button"
             role="menuitem"
             onClick={() => {
-              archiveSession(menu.file)
+              const session = allSessions.find((item) => item.file === menu.file)
+              requestArchive(
+                menu.file,
+                menu.title,
+                runningSessions[sessionKey(session?.cwd ?? active ?? '', menu.file)] === true
+              )
               setMenu(null)
             }}
           >
@@ -833,6 +849,37 @@ export function Sidebar(): ReactElement {
                 }}
               >
                 永久删除
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {pendingArchive ? (
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPendingArchive(null)
+          }}
+        >
+          <div className="modal confirm-modal" role="dialog" aria-label="停止并归档此聊天">
+            <div className="confirm-head">停止并归档此聊天？</div>
+            <p className="confirm-body">
+              归档会停止所有正在进行的工作。你可以稍后在设置中恢复该聊天。
+            </p>
+            <div className="modal-foot">
+              <button className="settings-ghost" type="button" onClick={() => setPendingArchive(null)}>
+                取消
+              </button>
+              <button
+                className="settings-button is-danger"
+                type="button"
+                onClick={() => {
+                  archiveSession(pendingArchive.file)
+                  setPendingArchive(null)
+                }}
+              >
+                停止并归档
               </button>
             </div>
           </div>

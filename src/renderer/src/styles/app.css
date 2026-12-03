@@ -15,8 +15,8 @@ body {
   background: var(--bg-base);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(14px * var(--ui-scale));
-  line-height: calc(22px * var(--ui-scale));
+  font-size: var(--ui-size);
+  line-height: 1.55;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -247,20 +247,20 @@ body.is-sidebar-resizing {
 
 .brand-mark {
   width: 22px;
-  height: 22px;
+  min-height: 22px;
   display: grid;
   place-items: center;
   border-radius: 7px;
   background: var(--ink-button);
   color: var(--bg-base);
   font-weight: 600;
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
   font-family: var(--font-sans);
 }
 
 .brand-name {
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--label-1);
@@ -275,7 +275,7 @@ body.is-sidebar-resizing {
 }
 
 .new-chat {
-  height: 38px;
+  min-height: 38px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -283,7 +283,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
   border: 0.5px solid var(--border-3);
   background: var(--bg-layer-1);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
   cursor: pointer;
@@ -295,7 +295,7 @@ body.is-sidebar-resizing {
 .new-chat kbd {
   margin-left: auto;
   font-weight: 400;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
   font-family: var(--font-mono);
   color: var(--label-4);
@@ -313,7 +313,7 @@ body.is-sidebar-resizing {
 }
 
 .session-group-label {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   padding: 6px 10px 4px;
   letter-spacing: 0.02em;
@@ -321,7 +321,7 @@ body.is-sidebar-resizing {
 
 .session-item {
   width: 100%;
-  height: 32px;
+  min-height: 32px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -330,7 +330,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   text-align: left;
 }
@@ -348,9 +348,11 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-1);
+  /* 会话标题跟随设置里的页面字号，其余侧栏文字保持原有密度 */
+  font-size: var(--ui-size);
 }
 .session-time {
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   flex: none;
 }
@@ -367,7 +369,7 @@ body.is-sidebar-resizing {
   align-items: center;
   justify-content: space-between;
   padding: 4px 10px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
@@ -396,7 +398,7 @@ body.is-sidebar-resizing {
 .workspace-item {
   position: relative;
   width: 100%;
-  height: 30px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -405,7 +407,7 @@ body.is-sidebar-resizing {
   border-radius: 10px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   text-align: left;
   user-select: none;
@@ -481,7 +483,7 @@ body.is-sidebar-resizing {
 }
 
 .workspace-empty {
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   padding: 4px 10px 8px;
 }
@@ -492,22 +494,22 @@ body.is-sidebar-resizing {
   align-items: center;
   justify-content: space-between;
   padding: 6px 14px 2px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .session-count {
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
 .workspace-badge {
   min-width: 16px;
-  height: 16px;
+  min-height: 20px;
   padding: 0 4px;
   border-radius: 8px;
   background: var(--warn-bg);
   color: var(--warn-text);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   display: grid;
   place-items: center;
 }
@@ -573,14 +575,14 @@ body.is-sidebar-resizing {
 }
 
 .session-empty {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   padding: 12px 10px;
 }
 
 .session-rename {
   width: 100%;
-  height: 30px;
+  min-height: 30px;
   margin: 1px 0;
   padding: 0 8px;
   border: 0.5px solid var(--accent);
@@ -588,7 +590,7 @@ body.is-sidebar-resizing {
   background: var(--bg-base);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   outline: none;
   user-select: text;
@@ -608,7 +610,7 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
   flex: 1;
   min-width: 0;
@@ -629,7 +631,7 @@ body.is-sidebar-resizing {
 .connection-node {
   color: var(--label-4);
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -681,7 +683,7 @@ body.is-sidebar-resizing {
   min-width: 0;
 }
 .header-name {
-  font-size: calc(14px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
   overflow: hidden;
@@ -689,7 +691,7 @@ body.is-sidebar-resizing {
   white-space: nowrap;
 }
 .header-path {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-family: var(--font-mono);
 }
@@ -704,12 +706,12 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  min-height: 24px;
   padding: 0 9px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   margin-right: 4px;
 }
 
@@ -739,14 +741,14 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  min-height: 28px;
   padding: 0 12px;
   border: 0.5px solid var(--border-2);
   border-radius: 999px;
   background: var(--bg-elevated, var(--bg-base));
   box-shadow: var(--shadow-soft);
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   z-index: 5;
   animation: chat-jump-in 0.14s var(--ease, ease);
@@ -810,10 +812,10 @@ body.is-sidebar-resizing {
   display: none;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  min-height: 24px;
   padding: 0 6px;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .msg-rail.is-open .msg-rail-head {
   display: flex;
@@ -905,7 +907,7 @@ body.is-sidebar-resizing {
   width: 16px;
   margin-top: 1px;
   color: inherit;
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-variant-numeric: tabular-nums;
   text-align: center;
   opacity: 0.7;
@@ -921,7 +923,7 @@ body.is-sidebar-resizing {
   display: -webkit-box;
   min-width: 0;
   overflow: hidden;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.35;
   white-space: normal;
   -webkit-box-orient: vertical;
@@ -933,7 +935,7 @@ body.is-sidebar-resizing {
   min-width: 0;
   overflow: hidden;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.35;
   white-space: normal;
   -webkit-box-orient: vertical;
@@ -973,7 +975,7 @@ body.is-sidebar-resizing {
   opacity: 1;
 }
 .user-actions button {
-  height: 20px;
+  min-height: 20px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -982,7 +984,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: transparent;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .user-actions button:hover {
@@ -995,8 +997,8 @@ body.is-sidebar-resizing {
   background: var(--bubble);
   border-radius: var(--radius-xl);
   padding: 10px 16px;
-  font-size: calc(14px * var(--ui-scale));
-  line-height: 22px;
+  font-size: var(--ui-size);
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1017,7 +1019,7 @@ body.is-sidebar-resizing {
   display: grid;
   place-items: center;
   font-weight: 600;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
   font-family: var(--font-sans);
   margin-top: 1px;
@@ -1032,8 +1034,8 @@ body.is-sidebar-resizing {
 .live-text {
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: calc(14px * var(--ui-scale));
-  line-height: 24px;
+  font-size: var(--ui-size);
+  line-height: 1.7;
 }
 
 .caret {
@@ -1057,15 +1059,15 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 24px;
+  min-height: 24px;
   color: var(--label-3);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 /* 本轮实时耗时：等宽数字，避免每秒刷新时宽度跳动 */
 .live-elapsed {
   font-variant-numeric: tabular-nums;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   margin-left: 2px;
 }
@@ -1113,12 +1115,12 @@ body.is-sidebar-resizing {
   gap: 6px;
   width: 100%;
   min-width: 0;
-  height: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .thinking-row.static {
@@ -1133,7 +1135,7 @@ body.is-sidebar-resizing {
 }
 .thinking-hint {
   color: var(--label-4);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 .thinking-live-line {
@@ -1143,7 +1145,7 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-3);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   direction: rtl;
   text-align: left;
 }
@@ -1158,8 +1160,8 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-lg);
   background: var(--code-bg);
   color: var(--label-2);
-  font-size: calc(13px * var(--ui-scale));
-  line-height: 22px;
+  font-size: var(--ui-size);
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 240px;
@@ -1175,8 +1177,8 @@ body.is-sidebar-resizing {
 /* ------------------------------------------------------------------ markdown */
 
 .markdown {
-  font-size: calc(14px * var(--ui-scale));
-  line-height: 24px;
+  font-size: var(--ui-size);
+  line-height: 1.7;
   color: var(--label-1);
 }
 .markdown > *:first-child {
@@ -1197,16 +1199,16 @@ body.is-sidebar-resizing {
   font-weight: 600;
 }
 .markdown h1 {
-  font-size: calc(21px * var(--ui-scale));
+  font-size: 1.5em;
 }
 .markdown h2 {
-  font-size: calc(19px * var(--ui-scale));
+  font-size: 1.35em;
 }
 .markdown h3 {
-  font-size: calc(17px * var(--ui-scale));
+  font-size: 1.2em;
 }
 .markdown h4 {
-  font-size: calc(14px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .markdown ul,
 .markdown ol {
@@ -1230,8 +1232,8 @@ body.is-sidebar-resizing {
 .markdown table {
   border-collapse: collapse;
   margin: 0 0 12px;
-  font-size: calc(13px * var(--ui-scale));
-  line-height: 22px;
+  font-size: var(--ui-size);
+  line-height: 1.55;
   display: block;
   overflow-x: auto;
 }
@@ -1254,7 +1256,7 @@ body.is-sidebar-resizing {
 }
 .inline-code {
   font-family: var(--font-mono);
-  font-size: calc(12px * var(--code-scale));
+  font-size: var(--code-size);
   background: var(--inline-code-bg);
   border: 0.5px solid var(--border-1);
   border-radius: var(--radius-sm);
@@ -1304,8 +1306,8 @@ body.is-sidebar-resizing {
   padding: 14px 16px;
   overflow-x: auto;
   font-weight: 400;
-  font-size: calc(11.5px * var(--code-scale));
-  line-height: calc(19px * var(--code-scale));
+  font-size: var(--code-size);
+  line-height: 1.65;
   font-family: var(--font-mono);
   color: var(--label-1);
   tab-size: 2;
@@ -1329,8 +1331,8 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(13px * var(--ui-scale));
-  line-height: 24px;
+  font-size: var(--ui-size);
+  line-height: 1.7;
   text-align: left;
   cursor: pointer;
 }
@@ -1367,7 +1369,7 @@ body.is-sidebar-resizing {
 .process-meta {
   flex: none;
   color: var(--label-4);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .process-group-body {
   padding: 4px 0 2px;
@@ -1422,8 +1424,8 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--label-1);
-  font-size: calc(13px * var(--ui-scale));
-  line-height: 24px;
+  font-size: var(--ui-size);
+  line-height: 1.7;
   cursor: pointer;
   text-align: left;
   min-width: 0;
@@ -1459,7 +1461,7 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .tool-card.is-error .tool-inline-result {
   color: var(--danger);
@@ -1481,7 +1483,7 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-3);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .tool-card.is-done .tool-summary {
   color: var(--label-2);
@@ -1500,7 +1502,7 @@ body.is-sidebar-resizing {
 }
 .tool-duration {
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .tool-card.is-error .tool-icon,
 .tool-card.is-error .tool-duration {
@@ -1509,10 +1511,10 @@ body.is-sidebar-resizing {
 
 .tool-agent-status {
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   padding: 0 5px;
   border-radius: 4px;
-  line-height: 16px;
+  line-height: 1.4;
   background: var(--fill-1, rgba(0, 0, 0, 0.05));
   color: var(--label-3);
 }
@@ -1547,7 +1549,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   padding: 0;
 }
@@ -1557,7 +1559,7 @@ body.is-sidebar-resizing {
 .tool-agent-label {
   display: block;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   letter-spacing: 0.06em;
   color: var(--label-4);
   margin-bottom: 5px;
@@ -1607,14 +1609,14 @@ body.is-sidebar-resizing {
 .tool-agent-note {
   margin: 0;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.55;
 }
 .tool-agent-notes {
   margin: 0;
   padding-left: 16px;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.55;
 }
 
@@ -1629,7 +1631,7 @@ body.is-sidebar-resizing {
 }
 .tool-section-label {
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   letter-spacing: 0.06em;
   color: var(--label-4);
 }
@@ -1638,8 +1640,8 @@ body.is-sidebar-resizing {
   max-height: 260px;
   overflow: auto;
   font-weight: 400;
-  font-size: calc(11px * var(--code-scale));
-  line-height: calc(18px * var(--code-scale));
+  font-size: var(--code-size);
+  line-height: 1.6;
   font-family: var(--font-mono);
   white-space: pre-wrap;
   word-break: break-all;
@@ -1647,7 +1649,7 @@ body.is-sidebar-resizing {
 }
 .tool-empty {
   margin-top: 6px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
@@ -1664,7 +1666,7 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 8px;
   padding: 4px 0 4px 16px;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 /* 竖线把各阶段串起来，最后一个节点不画 */
@@ -1718,13 +1720,13 @@ body.is-sidebar-resizing {
 .tool-trace-bytes {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .tool-trace-time {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-variant-numeric: tabular-nums;
   flex: 0 0 auto;
@@ -1808,8 +1810,8 @@ body.is-sidebar-resizing {
   display: grid;
   grid-template-columns: 34px 34px 16px minmax(0, 1fr);
   font-weight: 400;
-  font-size: calc(11px * var(--code-scale));
-  line-height: calc(18px * var(--code-scale));
+  font-size: var(--code-size);
+  line-height: 1.6;
   font-family: var(--font-mono);
 }
 .diff-row.is-add {
@@ -1887,7 +1889,7 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .approval-badge {
   display: inline-flex;
@@ -1898,7 +1900,7 @@ body.is-sidebar-resizing {
 }
 .approval-tool {
   font-family: var(--font-mono);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-1);
   background: color-mix(in srgb, var(--bg-base) 55%, transparent);
   border-radius: 6px;
@@ -1909,7 +1911,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 5px;
@@ -1922,7 +1924,7 @@ body.is-sidebar-resizing {
 .approval-summary {
   margin-top: 8px;
   font-family: var(--font-mono);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
   background: color-mix(in srgb, var(--bg-base) 60%, transparent);
   border-radius: var(--radius-sm);
@@ -1938,8 +1940,8 @@ body.is-sidebar-resizing {
   background: color-mix(in srgb, var(--bg-base) 60%, transparent);
   border-radius: var(--radius-sm);
   font-weight: 400;
-  font-size: calc(11px * var(--ui-scale));
-  line-height: calc(18px * var(--ui-scale));
+  font-size: var(--ui-size);
+  line-height: 1.45;
   font-family: var(--font-mono);
   max-height: 220px;
   overflow: auto;
@@ -1957,13 +1959,13 @@ body.is-sidebar-resizing {
 }
 
 .btn {
-  height: 28px;
+  min-height: 28px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   border: 0.5px solid var(--border-2);
   background: var(--bg-base);
   color: var(--label-1);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   transition: background 0.1s var(--ease);
 }
@@ -2036,7 +2038,7 @@ body.is-sidebar-resizing {
   gap: 5px;
   padding: 1px 5px 3px;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .queue-head svg {
   flex: none;
@@ -2057,7 +2059,7 @@ body.is-sidebar-resizing {
   flex: none;
   width: 15px;
   color: var(--label-4);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -2068,7 +2070,7 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-1);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .queue-refs {
   flex: none;
@@ -2079,7 +2081,7 @@ body.is-sidebar-resizing {
   border-radius: 999px;
   background: var(--hover-solid);
   color: var(--label-3);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .queue-actions {
   flex: none;
@@ -2094,7 +2096,7 @@ body.is-sidebar-resizing {
   opacity: 1;
 }
 .queue-actions button {
-  height: 22px;
+  min-height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2103,7 +2105,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .queue-actions button:hover {
@@ -2152,8 +2154,8 @@ body.is-sidebar-resizing {
   background: transparent;
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(14px * var(--ui-scale));
-  line-height: calc(22px * var(--ui-scale));
+  font-size: var(--ui-size);
+  line-height: 1.55;
   font-family: var(--font-sans);
   padding: 8px 4px 4px;
   max-height: 264px;
@@ -2210,7 +2212,7 @@ body.is-sidebar-resizing {
 }
 
 .chip {
-  height: 28px;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2219,7 +2221,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-sm);
   background: var(--chip);
   color: var(--label-2);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   /* 对话区被压窄时跟着容器缩，不要硬撑 220px 溢出 */
   max-width: min(220px, 100%);
@@ -2261,7 +2263,7 @@ body.is-sidebar-resizing {
 }
 
 .popover-search {
-  height: 30px;
+  min-height: 30px;
   margin: 2px 2px 4px;
   padding: 0 9px;
   border: 0.5px solid var(--border-2);
@@ -2269,7 +2271,7 @@ body.is-sidebar-resizing {
   background: var(--chip);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   outline: none;
 }
@@ -2279,7 +2281,7 @@ body.is-sidebar-resizing {
 }
 
 .popover-group {
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   padding: 6px 8px 2px;
   letter-spacing: 0.04em;
@@ -2298,7 +2300,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--label-1);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   text-align: left;
 }
@@ -2315,14 +2317,14 @@ body.is-sidebar-resizing {
 }
 .popover-item-meta {
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   flex: none;
 }
 
 .popover-empty,
 .popover-note {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   padding: 8px;
 }
@@ -2376,7 +2378,7 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
@@ -2418,7 +2420,7 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 6px;
   margin: 8px 0 12px 38px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
 }
 .notice.is-warn {
@@ -2448,8 +2450,8 @@ body.is-sidebar-resizing {
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  font-size: calc(12.5px * var(--ui-scale));
-  line-height: 22px;
+  font-size: var(--ui-size);
+  line-height: 1.55;
   text-align: left;
   color: var(--label-1);
   cursor: pointer;
@@ -2467,7 +2469,7 @@ body.is-sidebar-resizing {
   flex: none;
   min-width: 48px;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .context-sep {
   width: 2px;
@@ -2483,7 +2485,7 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-3);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .context-meta {
   margin-left: auto;
@@ -2501,7 +2503,7 @@ body.is-sidebar-resizing {
   gap: 4px 10px;
   margin: 1px 0 4px 29px;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .context-chip {
   max-width: 260px;
@@ -2512,7 +2514,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-sm);
   background: var(--fill-1);
   color: var(--label-2);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 /* 提示词正文：按来源折起，展开后直接读注入的内容 */
@@ -2528,7 +2530,7 @@ body.is-sidebar-resizing {
   padding: 2px 4px;
   border-radius: var(--radius-sm);
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .context-block pre {
   margin: 1px 0 3px;
@@ -2539,8 +2541,8 @@ body.is-sidebar-resizing {
   background: var(--code-bg);
   color: var(--label-2);
   font-family: var(--font-mono);
-  font-size: calc(11px * var(--code-scale));
-  line-height: calc(18px * var(--code-scale));
+  font-size: var(--code-size);
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2564,8 +2566,8 @@ body.is-sidebar-resizing {
 
 .empty-state h1 {
   margin: 18px 0 6px;
-  font-size: calc(24px * var(--ui-scale));
-  line-height: 32px;
+  font-size: 1.7em;
+  line-height: 1.3;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -2573,8 +2575,8 @@ body.is-sidebar-resizing {
 .empty-sub {
   margin: 0 auto;
   max-width: 420px;
-  font-size: calc(13px * var(--ui-scale));
-  line-height: 20px;
+  font-size: var(--ui-size);
+  line-height: 1.45;
   color: var(--label-3);
 }
 
@@ -2602,14 +2604,14 @@ body.is-sidebar-resizing {
   background: var(--hover);
 }
 .empty-card-title {
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
   margin-bottom: 2px;
 }
 .empty-card-text {
-  font-size: calc(12px * var(--ui-scale));
-  line-height: 18px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
   color: var(--label-3);
 }
 
@@ -2655,20 +2657,20 @@ body.is-sidebar-resizing {
 
 .welcome h1 {
   margin: 0 0 8px;
-  font-size: calc(26px * var(--ui-scale));
+  font-size: 1.85em;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .welcome p {
   margin: 0 0 22px;
-  font-size: calc(13px * var(--ui-scale));
-  line-height: 21px;
+  font-size: var(--ui-size);
+  line-height: 1.55;
   color: var(--label-3);
 }
 
 .welcome-button {
-  height: 38px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2677,7 +2679,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
   background: var(--ink-button);
   color: var(--bg-base);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   cursor: pointer;
 }
@@ -2696,7 +2698,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--label-3);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .welcome-scratch:hover {
@@ -2713,18 +2715,18 @@ body.is-sidebar-resizing {
   gap: 6px;
 }
 .welcome-recents-label {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   margin-right: 2px;
 }
 .welcome-recent {
-  height: 26px;
+  min-height: 26px;
   padding: 0 10px;
   border: 0.5px solid var(--border-2);
   border-radius: 999px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   max-width: 180px;
   overflow: hidden;
@@ -2747,23 +2749,48 @@ body.is-sidebar-resizing {
 
 .settings-overlay {
   position: fixed;
-  inset: 0;
+  /* 整页设置避开最左侧主导航栏，rail 保持可见可点 */
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--rail-width);
   z-index: 100;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 38px 28px;
-  background: rgba(0, 0, 0, 0.32);
+  align-items: stretch;
+  justify-content: stretch;
+  /* 顶部留出 macOS 交通灯区域；设置是整页视图，不再用弹窗遮罩 */
+  padding: 30px 0 0;
+  background: var(--bg-base);
   -webkit-app-region: no-drag;
 }
 
+/* 欢迎页没有 rail，设置仍铺满整窗 */
+.settings-overlay.is-no-rail {
+  left: 0;
+}
+
 .settings-panel {
-  width: min(1080px, 100%);
-  height: min(760px, 100%);
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--bg-base);
   overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 插件页保留弹窗形态：它从左侧导航独立进入，不跟常规设置共用整页布局 */
+.settings-overlay.is-plugin-modal {
+  align-items: center;
+  justify-content: center;
+  padding: 38px 28px;
+  background: rgba(0, 0, 0, 0.32);
+}
+.settings-overlay.is-plugin-modal .settings-panel {
+  width: min(1080px, 100%);
+  height: min(760px, 100%);
   border: 0.5px solid var(--border-1);
   border-radius: 14px;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
@@ -2777,6 +2804,7 @@ body.is-sidebar-resizing {
   justify-content: space-between;
   padding: 0 12px;
   border-bottom: 0.5px solid var(--border-2);
+  -webkit-app-region: drag;
 }
 
 .settings-head-actions,
@@ -2794,13 +2822,13 @@ body.is-sidebar-resizing {
   gap: 2px;
 }
 .settings-head-switch button {
-  height: 22px;
+  min-height: 22px;
   padding: 0 10px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .settings-head-switch button:hover {
@@ -2817,11 +2845,11 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 600;
 }
 .settings-head-workspace {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-mono);
   color: var(--label-4);
   font-weight: 400;
@@ -2838,9 +2866,9 @@ body.is-sidebar-resizing {
 }
 
 .settings-nav {
-  width: 176px;
+  width: clamp(248px, 21vw, 320px);
   flex: none;
-  padding: 8px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2849,16 +2877,16 @@ body.is-sidebar-resizing {
 }
 
 .settings-nav-item {
-  height: 32px;
+  min-height: 34px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 9px;
+  padding: 0 11px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   text-align: left;
 }
@@ -2872,7 +2900,7 @@ body.is-sidebar-resizing {
 }
 .settings-nav-count {
   margin-left: auto;
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-family: var(--font-mono);
 }
@@ -2884,6 +2912,14 @@ body.is-sidebar-resizing {
   padding: 18px 22px 28px;
   user-select: text;
 }
+/* 常规设置的内容列居中；插件页仍铺满弹窗 */
+.settings-content-inner {
+  width: min(760px, 100%);
+  margin: 0 auto;
+}
+.settings-body.is-single .settings-content-inner {
+  width: 100%;
+}
 
 .settings-section-head {
   display: flex;
@@ -2894,13 +2930,13 @@ body.is-sidebar-resizing {
 }
 .settings-section-head h2 {
   margin: 0 0 2px;
-  font-size: calc(16px * var(--ui-scale));
+  font-size: 1.15em;
   font-weight: 600;
 }
 .settings-section-head p {
   margin: 0;
-  font-size: calc(12px * var(--ui-scale));
-  line-height: 18px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
   color: var(--label-3);
   max-width: 460px;
   white-space: nowrap;
@@ -2917,13 +2953,13 @@ body.is-sidebar-resizing {
 }
 
 .settings-ghost {
-  height: 26px;
+  min-height: 26px;
   padding: 0 9px;
   border: 0.5px solid var(--border-2);
   border-radius: 7px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -2960,15 +2996,15 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  line-height: 20px;
-  font-size: calc(13px * var(--ui-scale));
+  line-height: 1.45;
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
 }
 .settings-row-sub {
   margin-top: 2px;
-  font-size: calc(11.5px * var(--ui-scale));
-  line-height: 18px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
   color: var(--label-3);
 }
 .settings-row-sub.is-clamp {
@@ -2979,7 +3015,7 @@ body.is-sidebar-resizing {
 }
 .settings-row-path {
   margin-top: 2px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2988,13 +3024,13 @@ body.is-sidebar-resizing {
 
 .settings-button {
   flex: none;
-  height: 26px;
+  min-height: 26px;
   padding: 0 10px;
   border: 0.5px solid var(--border-2);
   border-radius: 7px;
   background: var(--bg-base);
   color: var(--label-1);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .settings-button:hover {
@@ -3006,7 +3042,7 @@ body.is-sidebar-resizing {
 }
 
 .tag {
-  height: 16px;
+  min-height: 20px;
   padding: 0 5px;
   display: inline-flex;
   align-items: center;
@@ -3016,7 +3052,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: var(--chip);
   color: var(--label-3);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
@@ -3047,7 +3083,7 @@ body.is-sidebar-resizing {
 
 .settings-subhead {
   margin: 16px 0 6px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
@@ -3062,7 +3098,7 @@ body.is-sidebar-resizing {
 }
 
 .settings-muted {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   padding: 6px 2px;
 }
@@ -3073,8 +3109,8 @@ body.is-sidebar-resizing {
   border-radius: 10px;
   background: var(--warn-bg);
   color: var(--warn-text);
-  font-size: calc(11.5px * var(--ui-scale));
-  line-height: 18px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
 }
 
 .settings-empty {
@@ -3086,19 +3122,19 @@ body.is-sidebar-resizing {
   color: var(--label-4);
 }
 .settings-empty-title {
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
 }
 .settings-empty-text {
   margin-top: 2px;
-  font-size: calc(11.5px * var(--ui-scale));
-  line-height: 18px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
   color: var(--label-3);
 }
 
 .settings-loading {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
   padding: 8px 2px;
 }
@@ -3141,13 +3177,13 @@ body.is-sidebar-resizing {
   flex: none;
 }
 .segmented button {
-  height: 24px;
+  min-height: 24px;
   padding: 0 10px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .segmented button:hover {
@@ -3168,7 +3204,7 @@ body.is-sidebar-resizing {
 }
 
 .settings-input {
-  height: 30px;
+  min-height: 30px;
   min-width: 160px;
   flex: 1;
   padding: 0 9px;
@@ -3177,7 +3213,7 @@ body.is-sidebar-resizing {
   background: var(--bg-base);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   outline: none;
   user-select: text;
@@ -3194,7 +3230,7 @@ body.is-sidebar-resizing {
 
 /* 设置里的下拉选择（默认打开方式等） */
 .settings-select {
-  height: 30px;
+  min-height: 30px;
   min-width: 150px;
   padding: 0 8px;
   border: 0.5px solid var(--border-2);
@@ -3202,7 +3238,7 @@ body.is-sidebar-resizing {
   background: var(--bg-base);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   outline: none;
   cursor: pointer;
@@ -3217,7 +3253,7 @@ body.is-sidebar-resizing {
   flex: none;
 }
 .opener-trigger {
-  height: 30px;
+  min-height: 30px;
   min-width: 168px;
   display: inline-flex;
   align-items: center;
@@ -3227,7 +3263,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-sm);
   background: var(--bg-base);
   color: var(--label-1);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .opener-trigger:hover,
@@ -3268,7 +3304,7 @@ body.is-sidebar-resizing {
 }
 .opener-item {
   width: 100%;
-  height: 30px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3277,7 +3313,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .opener-item:hover {
@@ -3315,12 +3351,12 @@ body.is-sidebar-resizing {
   background: transparent;
 }
 .settings-add summary {
-  height: 34px;
+  min-height: 34px;
   display: flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
   list-style: none;
@@ -3337,7 +3373,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: var(--chip);
   color: var(--label-2);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
 }
 .settings-add[open] summary::before {
@@ -3360,8 +3396,8 @@ body.is-sidebar-resizing {
   background: var(--bg-base);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(12px * var(--ui-scale));
-  line-height: calc(18px * var(--ui-scale));
+  font-size: var(--ui-size);
+  line-height: 1.45;
   font-family: var(--font-sans);
   outline: none;
   resize: vertical;
@@ -3374,7 +3410,7 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
   user-select: none;
 }
@@ -3384,8 +3420,8 @@ body.is-sidebar-resizing {
 }
 .settings-form-hint {
   margin: 8px 0 0;
-  font-size: calc(11px * var(--ui-scale));
-  line-height: 17px;
+  font-size: var(--ui-size);
+  line-height: 1.45;
   color: var(--label-4);
 }
 
@@ -3427,7 +3463,7 @@ body.is-sidebar-resizing {
   gap: 6px;
 }
 .market-name {
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 600;
   color: var(--label-1);
   overflow: hidden;
@@ -3436,8 +3472,8 @@ body.is-sidebar-resizing {
 }
 .market-desc {
   margin: 0;
-  font-size: calc(11.5px * var(--ui-scale));
-  line-height: 17px;
+  font-size: var(--ui-size);
+  line-height: 1.45;
   color: var(--label-3);
   flex: 1;
 }
@@ -3448,7 +3484,7 @@ body.is-sidebar-resizing {
   gap: 6px;
 }
 .market-tags {
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
@@ -3474,18 +3510,18 @@ body.is-sidebar-resizing {
   color: var(--label-1);
 }
 .about-name {
-  font-size: calc(18px * var(--ui-scale));
+  font-size: 1.3em;
   font-weight: 600;
   color: var(--label-1);
 }
 .about-version {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-family: var(--font-mono);
   margin-top: 1px;
 }
 .about-tagline {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
   margin-top: 3px;
 }
@@ -3502,7 +3538,7 @@ body.is-sidebar-resizing {
 }
 .about-card h3 {
   margin: 0 0 8px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-4);
   letter-spacing: 0.04em;
@@ -3512,7 +3548,7 @@ body.is-sidebar-resizing {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
   padding: 3px 0;
 }
@@ -3521,7 +3557,7 @@ body.is-sidebar-resizing {
 }
 .about-link {
   width: 100%;
-  height: 28px;
+  min-height: 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3531,7 +3567,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--accent);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   text-align: left;
 }
@@ -3550,7 +3586,7 @@ body.is-sidebar-resizing {
 }
 
 .workspace-add-row {
-  height: 30px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3559,7 +3595,7 @@ body.is-sidebar-resizing {
   border-radius: 8px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .workspace-add-row:hover {
@@ -3652,7 +3688,7 @@ body.is-sidebar-resizing {
 }
 
 .session-subitem {
-  height: 28px;
+  min-height: 28px;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -3661,7 +3697,7 @@ body.is-sidebar-resizing {
   border-radius: 8px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   text-align: left;
 }
@@ -3695,14 +3731,15 @@ body.is-sidebar-resizing {
   box-shadow: 0 0 0 3px var(--warn-bg);
 }
 .session-subitem .session-title {
-  font-size: calc(12px * var(--ui-scale));
+  /* 与展开后的会话标题一致，跟随设置里的页面字号 */
+  font-size: var(--ui-size);
 }
 .session-subitem .session-time {
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 .session-sublist-empty {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   padding: 4px 8px;
 }
@@ -3726,7 +3763,7 @@ body.is-sidebar-resizing {
   flex: 1;
 }
 .settings-toolbar-count {
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-family: var(--font-mono);
   flex: none;
@@ -3740,7 +3777,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-4);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -3780,9 +3817,10 @@ body.is-sidebar-resizing {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 5px 8px 6px 10px;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px 0 10px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -3790,20 +3828,22 @@ body.is-sidebar-resizing {
   cursor: pointer;
 }
 .flat-session-title {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-1);
-  font-size: calc(12.5px * var(--ui-scale));
+  /* 合并视图同样跟随页面字号 */
+  font-size: var(--ui-size);
 }
 .flat-session-meta {
-  width: 100%;
+  flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 /* 合并视图里的运行指示点：跟分组视图一样呼吸，不额外占一行 */
 .flat-running-dot {
@@ -3850,16 +3890,16 @@ body.is-sidebar-resizing {
   margin-bottom: 10px;
 }
 .settings-add-panel .settings-input {
-  height: 28px;
-  font-size: calc(11.5px * var(--ui-scale));
+  min-height: 28px;
+  font-size: var(--ui-size);
 }
 .settings-add-panel .settings-textarea {
-  font-size: calc(11.5px * var(--ui-scale));
-  line-height: 18px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
 }
 .settings-add-panel .settings-button {
-  height: 26px;
-  font-size: calc(11.5px * var(--ui-scale));
+  min-height: 26px;
+  font-size: var(--ui-size);
 }
 .settings-add-panel .settings-form-hint {
   margin-top: 6px;
@@ -3900,7 +3940,7 @@ body.is-sidebar-resizing {
   background: transparent;
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   user-select: text;
 }
@@ -3952,14 +3992,14 @@ body.is-sidebar-resizing {
   flex-direction: column;
 }
 .search-result-title {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .search-result-meta {
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
@@ -3980,7 +4020,7 @@ body.is-sidebar-resizing {
 .new-chat kbd {
   text-transform: uppercase;
   letter-spacing: 0.12em;
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 /* 思考强度：列表选择，点选后收起 */
@@ -3990,7 +4030,7 @@ body.is-sidebar-resizing {
 }
 .thinking-item {
   width: 100%;
-  height: 30px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3999,7 +4039,7 @@ body.is-sidebar-resizing {
   border-radius: 7px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -4037,7 +4077,7 @@ body.is-sidebar-resizing {
   border-radius: 7px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -4063,8 +4103,8 @@ body.is-sidebar-resizing {
 }
 .permission-item-hint {
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
-  line-height: 15px;
+  font-size: var(--ui-size);
+  line-height: 1.45;
 }
 .permission-item svg {
   margin-top: 2px;
@@ -4121,7 +4161,7 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   letter-spacing: 0.04em;
   margin-bottom: 2px;
@@ -4142,12 +4182,12 @@ body.is-sidebar-resizing {
   background: var(--hover);
 }
 .tool-item-name {
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-1);
   flex: none;
 }
 .tool-item-desc {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4191,12 +4231,12 @@ body.is-sidebar-resizing {
   border-bottom: 0.5px solid var(--border-2);
 }
 .modal-title {
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 600;
 }
 .modal-sub {
   margin: 10px 16px 12px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
 }
 .modal-foot {
@@ -4206,6 +4246,22 @@ body.is-sidebar-resizing {
   gap: 8px;
   padding: 10px 16px 14px;
   border-top: 0.5px solid var(--border-2);
+}
+/* 技能 / 子代理 / MCP 的添加表单：设置页里只留按钮，表单用弹窗承载 */
+.add-modal {
+  width: min(720px, 100%);
+  max-height: min(760px, 100%);
+}
+.add-modal-body {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px 14px;
+  overflow-y: auto;
+}
+.add-modal .settings-add-panel {
+  border: 0;
+  padding: 0;
+  margin: 0;
 }
 .mode-grid {
   display: grid;
@@ -4232,17 +4288,17 @@ body.is-sidebar-resizing {
   background: var(--accent-soft);
 }
 .mode-name {
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 600;
   color: var(--label-1);
 }
 .mode-desc {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
-  line-height: 16px;
+  line-height: 1.4;
 }
 .mode-tools-count {
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-family: var(--font-mono);
 }
@@ -4257,7 +4313,7 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   margin-bottom: 4px;
 }
@@ -4269,7 +4325,7 @@ body.is-sidebar-resizing {
 }
 
 .mode-chip {
-  height: 28px;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -4278,7 +4334,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -4309,13 +4365,13 @@ body.is-sidebar-resizing {
   background: var(--hover);
 }
 .mode-menu-name {
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-1);
   flex: none;
 }
 .mode-menu-desc {
   flex: 1;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4349,7 +4405,7 @@ body.is-sidebar-resizing {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .status-group {
@@ -4414,7 +4470,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-4);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 6px;
@@ -4444,11 +4500,11 @@ body.is-sidebar-resizing {
   gap: 10px;
   padding-bottom: 8px;
   border-bottom: 0.5px solid var(--border-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 .status-panel-head strong {
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-1);
 }
 .status-panel-title {
@@ -4461,7 +4517,7 @@ body.is-sidebar-resizing {
   grid-template-columns: 1fr auto;
   gap: 6px 12px;
   margin-top: 8px;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
 }
 .status-panel-rows span:nth-child(even) {
@@ -4514,7 +4570,7 @@ body.is-sidebar-resizing {
 }
 .suggest-head {
   padding: 4px 8px 6px;
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   letter-spacing: 0.04em;
 }
@@ -4541,7 +4597,7 @@ body.is-sidebar-resizing {
   background: var(--hover);
 }
 .suggest-label {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-1);
   flex: none;
   max-width: 260px;
@@ -4552,7 +4608,7 @@ body.is-sidebar-resizing {
 .suggest-desc {
   flex: 1;
   min-width: 0;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4560,7 +4616,7 @@ body.is-sidebar-resizing {
 }
 .suggest-empty {
   padding: 10px 9px;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .composer-dock {
@@ -4574,7 +4630,7 @@ body.is-sidebar-resizing {
   gap: 2px;
 }
 .new-chat kbd .cmd {
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
 }
 
@@ -4588,8 +4644,8 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
   background: var(--bg-layer-1);
   box-shadow: var(--shadow-pop);
-  font-size: calc(11px * var(--ui-scale));
-  line-height: 17px;
+  font-size: var(--ui-size);
+  line-height: 1.45;
   color: var(--label-3);
   opacity: 0;
   pointer-events: none;
@@ -4603,7 +4659,7 @@ body.is-sidebar-resizing {
 }
 .mode-tools-line {
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   margin-top: 3px;
 }
@@ -4624,13 +4680,13 @@ body.is-sidebar-resizing {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .suggest-crumbs button {
   border: 0;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   padding: 2px 3px;
   border-radius: 5px;
@@ -4647,14 +4703,14 @@ body.is-sidebar-resizing {
 }
 .suggest-search {
   flex: 0 0 180px;
-  height: 26px;
+  min-height: 26px;
   padding: 0 8px;
   border: 0.5px solid var(--border-2);
   border-radius: 7px;
   background: var(--bg-base);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   outline: none;
 }
@@ -4667,7 +4723,7 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 6px;
   margin: 2px 0 16px;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .turn-dot {
@@ -4685,14 +4741,14 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
+  min-height: 20px;
   padding: 0 6px;
   margin-left: 2px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--label-4);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .turn-branch:hover {
@@ -4724,13 +4780,13 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  min-height: 24px;
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   text-align: left;
   width: 100%;
@@ -4748,7 +4804,7 @@ body.is-sidebar-resizing {
 }
 .turn-file-toggle {
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .turn-file .diff {
   margin: 4px 0 6px 18px;
@@ -4807,12 +4863,12 @@ body.is-sidebar-resizing {
   text-align: left;
 }
 .header-name {
-  line-height: 20px;
-  font-size: calc(13.5px * var(--ui-scale));
+  line-height: 1.45;
+  font-size: var(--ui-size);
 }
 .header-path {
-  font-size: calc(11px * var(--ui-scale));
-  line-height: 14px;
+  font-size: var(--ui-size);
+  line-height: 1.35;
   color: var(--label-4);
   max-width: 240px;
   overflow: hidden;
@@ -4829,13 +4885,13 @@ body.is-sidebar-resizing {
 }
 .header-tab {
   position: relative;
-  height: 24px;
+  min-height: 24px;
   padding: 0 9px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -4904,19 +4960,19 @@ body.is-sidebar-resizing {
   gap: 8px;
   padding: 140px 0;
   color: var(--label-3);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .settings-error {
   margin: 2px 0 10px;
-  font-size: calc(12px * var(--ui-scale));
-  line-height: 18px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
   color: var(--danger);
 }
 .settings-busy {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
 }
 .settings-busy .spinner {
@@ -4942,7 +4998,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -4959,18 +5015,18 @@ body.is-sidebar-resizing {
   gap: 6px;
   color: var(--label-4);
   font-weight: 400;
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
   font-family: var(--font-mono);
   letter-spacing: 0;
   text-transform: none;
 }
 .new-chat kbd .cmd {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
 }
 .new-chat kbd .key {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
   text-transform: uppercase;
   letter-spacing: 0;
@@ -4989,7 +5045,7 @@ body.is-sidebar-resizing {
 }
 .session-menu button {
   width: 100%;
-  height: 30px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4998,7 +5054,7 @@ body.is-sidebar-resizing {
   border-radius: 7px;
   background: transparent;
   color: var(--label-1);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -5024,14 +5080,14 @@ body.is-sidebar-resizing {
 }
 .confirm-head {
   padding: 16px 18px 0;
-  font-size: calc(14px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 600;
   color: var(--label-1);
 }
 .confirm-body {
   margin: 8px 18px 0;
-  font-size: calc(12.5px * var(--ui-scale));
-  line-height: 19px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
   color: var(--label-3);
   word-break: break-word;
 }
@@ -5099,7 +5155,7 @@ body.is-sidebar-resizing {
 }
 .archive-toolbar .settings-toolbar-count {
   color: var(--label-4);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .archive-batch {
   margin-left: auto;
@@ -5109,7 +5165,7 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
   cursor: pointer;
   user-select: none;
@@ -5148,7 +5204,7 @@ body.is-sidebar-resizing {
   align-items: baseline;
   gap: 6px;
   margin-top: 4px;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .about-pi-version {
@@ -5163,7 +5219,7 @@ body.is-sidebar-resizing {
 .subagent-label {
   display: block;
   margin: 8px 0 5px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 .subagent-options {
@@ -5176,7 +5232,7 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
   cursor: pointer;
   user-select: none;
@@ -5214,7 +5270,7 @@ body.is-sidebar-resizing {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 3px;
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 
@@ -5226,7 +5282,7 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
 }
 .mcp-formats summary {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
   cursor: pointer;
   user-select: none;
@@ -5248,7 +5304,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -5379,7 +5435,7 @@ body.is-sidebar-resizing {
   min-width: 0;
 }
 .file-panel-tabs button {
-  height: 28px;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -5388,7 +5444,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .file-panel-tabs button:hover {
@@ -5434,7 +5490,7 @@ body.is-sidebar-resizing {
   background: var(--bg-layer-1);
 }
 .file-panel-name {
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
   flex: none;
@@ -5443,20 +5499,22 @@ body.is-sidebar-resizing {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .file-panel-size {
   flex: none;
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .file-panel-code {
   margin: 0;
   padding: 10px 14px 18px;
-  font: 11.5px/1.6 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: var(--code-size);
+  line-height: 1.65;
   color: var(--label-1);
   white-space: pre;
   tab-size: 2;
@@ -5468,7 +5526,7 @@ body.is-sidebar-resizing {
   padding: 6px 14px;
   border-top: 0.5px solid var(--border-3);
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .file-panel-empty {
   flex: 1;
@@ -5478,7 +5536,7 @@ body.is-sidebar-resizing {
   gap: 8px;
   padding: 24px;
   color: var(--label-3);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: center;
 }
 .file-panel-empty.is-error {
@@ -5489,7 +5547,7 @@ body.is-sidebar-resizing {
 }
 .tree-row {
   width: 100%;
-  height: 26px;
+  min-height: 26px;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -5498,7 +5556,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -5522,7 +5580,7 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .turn-file-row {
   cursor: pointer;
@@ -5533,7 +5591,7 @@ body.is-sidebar-resizing {
   border-radius: 4px;
   background: transparent;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .turn-file-row .turn-file-toggle:hover {
@@ -5563,14 +5621,14 @@ body.is-sidebar-resizing {
   background: var(--active);
 }
 .file-tab-label {
-  height: 28px;
+  min-height: 28px;
   max-width: 160px;
   padding: 0 4px 0 8px;
   overflow: hidden;
   border: 0;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -5607,7 +5665,7 @@ body.is-sidebar-resizing {
   border-radius: 7px;
   background: var(--bg-layer-1);
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .composer-edit button {
   margin-left: auto;
@@ -5616,7 +5674,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .composer-edit button:hover {
@@ -5639,18 +5697,18 @@ body.is-sidebar-resizing {
   gap: 8px;
   padding: 1px 4px 3px;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .turn-file-row {
-  height: 28px;
+  min-height: 28px;
   gap: 7px;
 }
 .turn-file-path {
   color: var(--label-1);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .turn-file-row .tag {
-  font-size: calc(9.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 /* 选中对话文字后引用 */
@@ -5665,7 +5723,7 @@ body.is-sidebar-resizing {
   box-shadow: var(--shadow-pop);
 }
 .selection-quote button {
-  height: 26px;
+  min-height: 26px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -5674,7 +5732,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-1);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -5696,13 +5754,13 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 5px;
   max-width: 260px;
-  height: 24px;
+  min-height: 24px;
   padding: 0 4px 0 7px;
   border: 0.5px solid var(--border-2);
   border-radius: 7px;
   background: var(--bg-layer-1);
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .ref-chip.ref-image {
   padding-left: 4px;
@@ -5722,7 +5780,7 @@ body.is-sidebar-resizing {
 }
 .ref-chip .ref-error {
   color: var(--danger);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   white-space: nowrap;
 }
 .ref-thumb {
@@ -5778,7 +5836,7 @@ body.is-sidebar-resizing {
   border: 0.5px dashed color-mix(in srgb, var(--accent) 45%, var(--border-2));
   border-radius: 7px;
   color: var(--accent);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: center;
 }
 .chip.chip-icon {
@@ -5804,13 +5862,13 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 4px;
   max-width: 240px;
-  height: 22px;
+  min-height: 22px;
   padding: 0 7px;
   border: 0.5px solid var(--border-2);
   border-radius: 6px;
   background: var(--bg-layer-1);
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: default;
 }
 .user-ref span {
@@ -5913,7 +5971,7 @@ body.is-sidebar-resizing {
 }
 .target-item {
   max-width: 220px;
-  height: 24px;
+  min-height: 24px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5923,7 +5981,7 @@ body.is-sidebar-resizing {
   background: transparent;
   color: var(--label-2);
   font-weight: 400;
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-mono);
   cursor: pointer;
 }
@@ -5945,7 +6003,7 @@ body.is-sidebar-resizing {
 /* 分支列表里的「新建分支」输入框，与其他条目同高 */
 .target-branch-input {
   width: calc(100% - 6px);
-  height: 26px;
+  min-height: 26px;
   margin: 2px 3px;
   padding: 0 6px;
   border: 0.5px solid var(--accent);
@@ -5953,7 +6011,7 @@ body.is-sidebar-resizing {
   background: var(--bg-base);
   color: var(--label-1);
   font-weight: 400;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   outline: none;
   user-select: text;
@@ -5965,7 +6023,7 @@ body.is-sidebar-resizing {
   gap: 6px;
   padding-right: 2px;
   font-weight: 400;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-family: var(--font-sans);
   color: var(--label-3);
   cursor: pointer;
@@ -5997,7 +6055,7 @@ body.is-sidebar-resizing {
 }
 .target-option {
   width: 100%;
-  height: 28px;
+  min-height: 28px;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -6006,7 +6064,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -6043,14 +6101,14 @@ body.is-sidebar-resizing {
 .file-lang {
   flex: none;
   padding: 0 5px;
-  height: 16px;
+  min-height: 20px;
   display: inline-flex;
   align-items: center;
   border-radius: 4px;
   background: var(--chip);
   color: var(--label-3);
   font-weight: 500;
-  font-size: calc(9.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1;
   font-family: var(--font-mono);
   letter-spacing: 0.02em;
@@ -6064,13 +6122,13 @@ body.is-sidebar-resizing {
   background: var(--chip);
 }
 .file-mode-switch button {
-  height: 18px;
+  min-height: 20px;
   padding: 0 7px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .file-mode-switch button:hover {
@@ -6087,7 +6145,9 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: flex-start;
   overflow: auto;
-  font: 11.5px/1.6 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: var(--code-size);
+  line-height: 1.6;
 }
 .code-view-rail {
   position: sticky;
@@ -6099,7 +6159,7 @@ body.is-sidebar-resizing {
   user-select: none;
 }
 .code-gutter {
-  height: 18.4px;
+  min-height: 1.6em;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -6147,7 +6207,7 @@ body.is-sidebar-resizing {
   cursor: text;
 }
 .code-line {
-  min-height: 18.4px;
+  min-height: 1.6em;
   white-space: pre;
 }
 .code-fold-hint {
@@ -6298,12 +6358,12 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
 }
 .trace-sub {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 400;
   color: var(--label-4);
 }
@@ -6311,13 +6371,13 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  min-height: 24px;
   padding: 0 10px;
   border: 0.5px solid var(--border-2);
   border-radius: 6px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .trace-back:hover {
@@ -6337,13 +6397,13 @@ body.is-sidebar-resizing {
   background: var(--bg-2);
 }
 .trace-view-switch button {
-  height: 22px;
+  min-height: 22px;
   padding: 0 9px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .trace-view-switch button.is-active {
@@ -6374,13 +6434,13 @@ body.is-sidebar-resizing {
 }
 .trace-stat-value {
   font-family: var(--font-mono);
-  font-size: calc(14px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
   font-variant-numeric: tabular-nums;
 }
 .trace-stat-label {
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .trace-stat.is-bad .trace-stat-value {
@@ -6395,13 +6455,13 @@ body.is-sidebar-resizing {
   padding: 0 20px 8px;
 }
 .trace-filter {
-  height: 22px;
+  min-height: 22px;
   padding: 0 9px;
   border: 0.5px solid transparent;
   border-radius: 11px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .trace-filter:hover {
@@ -6434,7 +6494,7 @@ body.is-sidebar-resizing {
 .trace-lane-label {
   flex: 0 0 52px;
   font-family: var(--font-mono);
-  font-size: calc(9.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   text-align: right;
   overflow: hidden;
@@ -6511,7 +6571,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -6530,14 +6590,14 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 18px;
+  min-height: 20px;
   margin-right: 4px;
   padding: 0 6px;
   border: 0.5px solid var(--border-2);
   border-radius: 4px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .trace-row-jump:hover {
@@ -6558,12 +6618,12 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 18px;
+  min-height: 20px;
   padding: 0 6px;
   border-radius: 4px;
   background: var(--bg-2);
   color: var(--label-2);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6585,14 +6645,14 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 .trace-row-time,
 .trace-row-offset {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-variant-numeric: tabular-nums;
 }
@@ -6617,14 +6677,14 @@ body.is-sidebar-resizing {
   margin-bottom: 10px;
 }
 .trace-detail-status {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .trace-detail-rows {
   display: grid;
   grid-template-columns: 72px 1fr;
   gap: 5px 10px;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 .trace-detail-rows > span:nth-child(odd) {
@@ -6637,7 +6697,7 @@ body.is-sidebar-resizing {
   display: block;
   margin-bottom: 5px;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   letter-spacing: 0.06em;
   color: var(--label-4);
 }
@@ -6649,8 +6709,8 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: var(--bg-2);
   font-weight: 400;
-  font-size: calc(11px * var(--ui-scale));
-  line-height: calc(17px * var(--ui-scale));
+  font-size: var(--ui-size);
+  line-height: 1.45;
   font-family: var(--font-mono);
   white-space: pre-wrap;
   word-break: break-all;
@@ -6665,7 +6725,7 @@ body.is-sidebar-resizing {
   justify-content: center;
   gap: 10px;
   color: var(--label-4);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .trace-empty p {
   margin: 0;
@@ -6680,7 +6740,7 @@ body.is-sidebar-resizing {
   background: var(--bg-1);
   border-bottom: 0.5px solid var(--border-3);
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   letter-spacing: 0.06em;
   color: var(--label-4);
 }
@@ -6730,7 +6790,7 @@ body.is-sidebar-resizing {
 .trace-turn-index {
   flex: none;
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .trace-turn-goal {
@@ -6739,7 +6799,7 @@ body.is-sidebar-resizing {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-1);
 }
 .trace-turn-meta {
@@ -6748,7 +6808,7 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 8px;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-variant-numeric: tabular-nums;
 }
@@ -6775,7 +6835,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -6813,7 +6873,7 @@ body.is-sidebar-resizing {
   border-radius: 4px;
   background: var(--bg-2);
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
 }
 .trace-turn-file.is-more {
@@ -6834,7 +6894,7 @@ body.is-sidebar-resizing {
   background: var(--bg-2);
   color: var(--label-2);
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .trace-turn-tool em {
   font-style: normal;
@@ -6853,7 +6913,7 @@ body.is-sidebar-resizing {
 .trace-turn-empty {
   margin: 2px 6px 4px;
   color: var(--label-4);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .trace-turn-more {
   margin: 2px 0 0 4px;
@@ -6862,7 +6922,7 @@ body.is-sidebar-resizing {
   border-radius: 4px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .trace-turn-more:hover {
@@ -6929,7 +6989,7 @@ body.is-sidebar-resizing {
   flex: 0 0 64px;
   padding-top: 4px;
   font-family: var(--font-mono);
-  font-size: calc(9.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   letter-spacing: 0.04em;
   color: var(--label-4);
   white-space: nowrap;
@@ -6963,8 +7023,8 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: var(--bg-2);
   color: var(--label-1);
-  font-size: calc(11.5px * var(--ui-scale));
-  line-height: calc(17px * var(--ui-scale));
+  font-size: var(--ui-size);
+  line-height: 1.45;
   text-align: left;
   cursor: pointer;
 }
@@ -7000,7 +7060,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: var(--bg-1);
   color: var(--label-2);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -7040,7 +7100,7 @@ body.is-sidebar-resizing {
 .trace-agent-meta {
   flex: none;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   white-space: nowrap;
 }
@@ -7058,7 +7118,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -7080,7 +7140,7 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 .trace-step-detail {
@@ -7090,13 +7150,13 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .trace-step-time {
   flex: none;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   font-variant-numeric: tabular-nums;
 }
@@ -7109,7 +7169,7 @@ body.is-sidebar-resizing {
 }
 .trace-step-bad {
   flex: none;
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--danger);
 }
 .trace-turn-process-toggle {
@@ -7121,7 +7181,7 @@ body.is-sidebar-resizing {
   border-radius: 4px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .trace-turn-process-toggle:hover {
@@ -7144,8 +7204,8 @@ body.is-sidebar-resizing {
   border-radius: 4px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
-  line-height: calc(16px * var(--ui-scale));
+  font-size: var(--ui-size);
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
 }
@@ -7157,7 +7217,7 @@ body.is-sidebar-resizing {
   flex: none;
   padding-top: 1px;
   font-family: var(--font-mono);
-  font-size: calc(9.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .trace-process-kind.is-thinking {
@@ -7185,7 +7245,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -7197,7 +7257,7 @@ body.is-sidebar-resizing {
 }
 .subagent-strip-count {
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .subagent-strip-live {
@@ -7213,7 +7273,7 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   text-align: right;
 }
@@ -7233,7 +7293,7 @@ body.is-sidebar-resizing {
   border-radius: 5px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   cursor: pointer;
 }
@@ -7272,7 +7332,7 @@ body.is-sidebar-resizing {
 .subagent-strip-meta {
   flex: none;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
   white-space: nowrap;
 }
@@ -7281,7 +7341,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 
@@ -7345,7 +7405,7 @@ body.is-sidebar-resizing {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
 }
@@ -7354,7 +7414,7 @@ body.is-sidebar-resizing {
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg-2);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
 }
 .subagent-status.is-ok {
@@ -7366,7 +7426,7 @@ body.is-sidebar-resizing {
 .subagent-card-time {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .subagent-task {
@@ -7376,7 +7436,7 @@ body.is-sidebar-resizing {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.45;
   color: var(--label-2);
 }
@@ -7385,7 +7445,7 @@ body.is-sidebar-resizing {
   flex-wrap: wrap;
   gap: 8px;
   font-family: var(--font-mono);
-  font-size: calc(9.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .subagent-model {
@@ -7411,14 +7471,14 @@ body.is-sidebar-resizing {
   gap: 8px;
 }
 .subagent-summary-agent {
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
 }
 .subagent-summary-code,
 .subagent-summary-time {
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .subagent-summary-time {
@@ -7430,7 +7490,7 @@ body.is-sidebar-resizing {
 .subagent-facts-label {
   display: block;
   margin-bottom: 4px;
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .subagent-files {
@@ -7447,7 +7507,7 @@ body.is-sidebar-resizing {
   border-radius: 4px;
   background: var(--bg-1);
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 .subagent-commands {
@@ -7462,7 +7522,7 @@ body.is-sidebar-resizing {
   padding: 5px 7px;
   border-radius: 5px;
   background: var(--bg-1);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-3);
 }
 .subagent-command code {
@@ -7473,13 +7533,13 @@ body.is-sidebar-resizing {
 .subagent-notes {
   margin: 0;
   padding-left: 16px;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.55;
   color: var(--label-2);
 }
 .subagent-note {
   margin: 0;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.55;
   color: var(--label-2);
 }
@@ -7489,13 +7549,13 @@ body.is-sidebar-resizing {
   margin: 12px 0 8px;
 }
 .subagent-tabs button {
-  height: 24px;
+  min-height: 24px;
   padding: 0 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .subagent-tabs button:hover {
@@ -7512,7 +7572,7 @@ body.is-sidebar-resizing {
   border-radius: 6px;
   background: var(--bg-2);
   font-family: var(--font-mono);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
@@ -7545,12 +7605,12 @@ body.is-sidebar-resizing {
 }
 .subagent-line-role {
   font-family: var(--font-mono);
-  font-size: calc(10px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .subagent-line-time {
   font-family: var(--font-mono);
-  font-size: calc(9.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-4);
 }
 .subagent-toolcall {
@@ -7558,7 +7618,7 @@ body.is-sidebar-resizing {
 }
 .subagent-toolcall-name {
   font-family: var(--font-mono);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--warn-text);
 }
 .subagent-detail-empty {
@@ -7568,7 +7628,7 @@ body.is-sidebar-resizing {
   gap: 8px;
   min-height: 120px;
   color: var(--label-4);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 /* 轨迹「在对话中定位」：滚动后短暂高亮目标消息 */
@@ -7590,14 +7650,14 @@ body.is-sidebar-resizing {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
+  min-height: 22px;
   margin-bottom: 10px;
   padding: 0 9px;
   border: 0.5px solid var(--border-2);
   border-radius: 5px;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .trace-locate:hover {
@@ -7622,24 +7682,24 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
   margin-bottom: 8px;
 }
 .about-update-badge {
-  height: 18px;
+  min-height: 20px;
   padding: 0 7px;
   border-radius: 9px;
   background: var(--accent-soft, var(--active));
   color: var(--accent);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   display: inline-flex;
   align-items: center;
 }
 .about-update-text {
-  font-size: calc(12px * var(--ui-scale));
-  line-height: 19px;
+  font-size: var(--ui-size);
+  line-height: 1.5;
   color: var(--label-2);
 }
 .about-update-text.is-error {
@@ -7689,17 +7749,17 @@ body.is-sidebar-resizing {
   gap: 6px;
 }
 .update-notice-title {
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 600;
   color: var(--label-1);
 }
 .update-notice-badge {
-  height: 18px;
+  min-height: 20px;
   padding: 0 7px;
   border-radius: 9px;
   background: var(--accent-soft, var(--active));
   color: var(--accent);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   display: inline-flex;
   align-items: center;
 }
@@ -7722,7 +7782,7 @@ body.is-sidebar-resizing {
 }
 .update-notice-body {
   margin-top: 6px;
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   color: var(--label-2);
 }
 .update-notice-bar {
@@ -7746,13 +7806,13 @@ body.is-sidebar-resizing {
 /* 顶部标签上的计数（产物文件数） */
 .header-tab-count {
   min-width: 16px;
-  height: 16px;
+  min-height: 20px;
   padding: 0 4px;
   border-radius: 8px;
   background: var(--border-2);
   color: var(--label-2);
-  font-size: calc(10px * var(--ui-scale));
-  line-height: 16px;
+  font-size: var(--ui-size);
+  line-height: 1.4;
   text-align: center;
 }
 
@@ -7774,12 +7834,12 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: calc(13px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 500;
   color: var(--label-1);
 }
 .artifacts-sub {
-  font-size: calc(11px * var(--ui-scale));
+  font-size: var(--ui-size);
   font-weight: 400;
   color: var(--label-4);
 }
@@ -7799,10 +7859,10 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  min-height: 30px;
   padding: 0 8px;
   color: var(--label-3);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .artifact-row:hover {
   background: var(--hover);
@@ -7814,7 +7874,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-1);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7827,7 +7887,7 @@ body.is-sidebar-resizing {
 .artifact-turn {
   flex: none;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .artifact-ref,
 .artifact-toggle {
@@ -7837,7 +7897,7 @@ body.is-sidebar-resizing {
   border-radius: 4px;
   background: transparent;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .artifact-ref:hover,
@@ -7859,7 +7919,7 @@ body.is-sidebar-resizing {
   justify-content: center;
   gap: 10px;
   color: var(--label-4);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 .artifacts-empty p {
   margin: 0;
@@ -7882,13 +7942,13 @@ body.is-sidebar-resizing {
   align-items: center;
   gap: 8px;
   max-width: 200px;
-  height: 28px;
+  min-height: 28px;
   padding: 0 10px;
   border: 0.5px solid var(--border-2);
   border-radius: var(--radius-sm);
   background: var(--bg-layer-1);
   color: var(--label-1);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .font-trigger:hover,
@@ -7921,13 +7981,13 @@ body.is-sidebar-resizing {
   gap: 6px;
 }
 .font-search {
-  height: 28px;
+  min-height: 28px;
   padding: 0 10px;
   border: 0.5px solid var(--border-2);
   border-radius: var(--radius-sm);
   background: var(--input-major);
   color: var(--label-1);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   outline: none;
 }
 .font-search:focus {
@@ -7943,13 +8003,13 @@ body.is-sidebar-resizing {
 .font-item {
   /* 列表很长，flex 收缩会把每行压成 0 高，这里固定行高 */
   flex: none;
-  height: 28px;
+  min-height: 28px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--label-1);
-  font-size: calc(12.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -7966,13 +8026,13 @@ body.is-sidebar-resizing {
 .font-empty {
   padding: 8px;
   color: var(--label-3);
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: var(--ui-size);
 }
 
 .size-stepper {
   display: inline-flex;
   align-items: center;
-  height: 28px;
+  min-height: 28px;
   border: 0.5px solid var(--border-2);
   border-radius: var(--radius-sm);
   background: var(--bg-layer-1);
@@ -7984,7 +8044,7 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-2);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   cursor: pointer;
 }
 .size-stepper button:hover:not(:disabled) {
@@ -8001,14 +8061,14 @@ body.is-sidebar-resizing {
   border: 0;
   background: transparent;
   color: var(--label-1);
-  font-size: calc(12px * var(--ui-scale));
+  font-size: var(--ui-size);
   text-align: center;
   outline: none;
 }
 .size-unit {
   flex: none;
   color: var(--label-4);
-  font-size: calc(10.5px * var(--ui-scale));
+  font-size: var(--ui-size);
   padding-right: 2px;
 }
 .font-empty {

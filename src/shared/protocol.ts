@@ -821,6 +821,8 @@ export interface DesktopSettings {
   theme: 'light' | 'dark' | 'system'
   /** 界面语言，默认英文 */
   locale?: 'en' | 'zh'
+  /** 是否发送会话结束 / 等待审批的系统通知，默认开启 */
+  notificationsEnabled?: boolean
   lastSessionFile: string | null
   modes?: ChatMode[]
   defaultModeId?: string

@@ -199,6 +199,8 @@ interface AppState {
   scratchWorkspace: string | null
   theme: ThemeMode
   locale: Locale
+  /** 会话结束 / 等待审批时是否发送系统通知 */
+  notificationsEnabled: boolean
   devExpandTools: boolean
   /** 右侧文件面板宽度（像素），可拖拽调整 */
   filePanelWidth: number
@@ -304,6 +306,7 @@ interface AppState {
   deleteArchivedBatch: (files: string[]) => void
   setTheme: (theme: ThemeMode) => void
   setLocale: (locale: Locale) => void
+  setNotificationsEnabled: (enabled: boolean) => void
   setDefaultModel: (model: ModelInfo) => void
   setSubagentSettings: (patch: { enabled?: boolean; maxConcurrent?: number }) => void
   setSubagentEnabled: (path: string, enabled: boolean) => void
@@ -592,8 +595,13 @@ function applyFonts(input: {
   const codeName = (input.codeFontFamily ?? '').replace(/"/g, '').trim()
   if (codeName) root.style.setProperty('--font-mono', `"${codeName}", ${DEFAULT_MONO_STACK}`)
   else root.style.removeProperty('--font-mono')
-  root.style.setProperty('--ui-scale', String(normalizeSize(input.uiFontSize) / DEFAULT_FONT_SIZE))
-  root.style.setProperty('--code-scale', String(normalizeSize(input.codeFontSize) / DEFAULT_FONT_SIZE))
+  const uiSize = normalizeSize(input.uiFontSize)
+  // 界面统一用这个字号，所有文字都跟随它，不再按倍率缩小
+  root.style.setProperty('--ui-size', `${uiSize}px`)
+  const codeSize = normalizeSize(input.codeFontSize)
+  // 代码正文直接用设定值；倍率只给行号、语言标签等元信息用
+  root.style.setProperty('--code-size', `${codeSize}px`)
+  root.style.setProperty('--code-scale', String(codeSize / DEFAULT_FONT_SIZE))
 }
 
 function basename(path: string | null): string {
@@ -743,6 +751,7 @@ export const useAppStore = create<AppState>((set, get) => {
     scratchWorkspace: null,
     theme: 'system',
     locale: 'en',
+    notificationsEnabled: true,
     devExpandTools: false,
     initialized: false,
     settingsOpen: false,
@@ -819,6 +828,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         theme: settings.theme,
         locale: settings.locale ?? 'en',
+        notificationsEnabled: settings.notificationsEnabled ?? true,
         devExpandTools: settings.devExpandTools ?? false,
         filePanelWidth: Math.round(Math.min(Math.max(savedWidth, MIN_FILE_PANEL_WIDTH), maxWidth)),
         fileOpener: settings.fileOpener ?? 'system',
@@ -2566,6 +2576,11 @@ export const useAppStore = create<AppState>((set, get) => {
       void window.pi.updateSettings({ locale })
     },
 
+    setNotificationsEnabled(enabled) {
+      set({ notificationsEnabled: enabled })
+      void window.pi.updateSettings({ notificationsEnabled: enabled })
+    },
+
     setDefaultModel(model) {
       const workspace = get().active
       if (!workspace) return
@@ -2753,6 +2768,7 @@ export function isLookingAt(workspace: string, file: string | null): boolean {
 /** 弹 macOS 原生系统通知；是否打扰由调用方按「当前是否停在这个会话」判断 */
 function notifyDesktop(input: NotifyInput): void {
   try {
+    if (!useAppStore.getState().notificationsEnabled) return
     window.pi.notify(input)
   } catch {
     // 通知失败不该影响主流程

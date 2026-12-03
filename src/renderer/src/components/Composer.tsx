@@ -470,6 +470,7 @@ export function Composer(): ReactElement {
   const removeQueuedPrompt = useAppStore((state) => state.removeQueuedPrompt)
   const editQueuedPrompt = useAppStore((state) => state.editQueuedPrompt)
   const sendQueuedPromptNow = useAppStore((state) => state.sendQueuedPromptNow)
+  const uiFontSize = useAppStore((state) => state.uiFontSize)
   const ref = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
@@ -477,7 +478,7 @@ export function Composer(): ReactElement {
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 264)}px`
-  }, [text])
+  }, [text, uiFontSize])
 
   useEffect(() => {
     ref.current?.focus()

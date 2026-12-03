@@ -12,10 +12,13 @@
   --font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, Menlo, 'PingFang SC',
     'Microsoft YaHei', monospace;
   /*
-   * 字号缩放：设置里选的 px 值统一换算成倍率。
-   * --ui-scale 管界面与对话正文，--code-scale 管代码块等宽文本，默认 14px → 1
+   * 字号：设置里选的 px 值直接落成变量。
+   * --ui-size 是界面与对话正文的统一字号（设置 14px，界面就是 14px）；
+   * --code-size 是代码块、diff、文件预览等等宽正文的字号（设置 14px 就是 14px）；
+   * --code-scale 只留给元信息（行号、语言标签、耗时等）按比例缩放。
    */
-  --ui-scale: 1;
+  --ui-size: 14px;
+  --code-size: 14px;
   --code-scale: 1;
 
   /* 对话区最大宽度（消息列、输入框、状态条共用） */

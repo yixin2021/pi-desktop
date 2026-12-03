@@ -224,6 +224,8 @@ function SizeStepper({ value, onChange }: { value: number; onChange: (size: numb
 function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
   const locale = useAppStore((state) => state.locale)
   const setLocale = useAppStore((state) => state.setLocale)
+  const notificationsEnabled = useAppStore((state) => state.notificationsEnabled)
+  const setNotificationsEnabled = useAppStore((state) => state.setNotificationsEnabled)
   const fileOpener = useAppStore((state) => state.fileOpener)
   const setFileOpener = useAppStore((state) => state.setFileOpener)
   const [openers, setOpeners] = useState<Array<{ id: string; label: string; icon?: string }>>([])
@@ -327,6 +329,20 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
             </button>
           </div>
         </div>
+        <div className="settings-row">
+          <div className="settings-row-main">
+            <div className="settings-row-title">消息通知</div>
+            <div className="settings-row-sub">会话结束或等待审批时发送系统通知</div>
+          </div>
+          <button
+            className={`switch ${notificationsEnabled ? 'is-on' : ''}`}
+            type="button"
+            aria-pressed={notificationsEnabled}
+            onClick={() => setNotificationsEnabled(!notificationsEnabled)}
+          >
+            <span />
+          </button>
+        </div>
       </div>
 
     </>
@@ -377,7 +393,7 @@ function AppearanceTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEleme
         <div className="settings-row">
           <div className="settings-row-main">
             <div className="settings-row-title">页面字体</div>
-            <div className="settings-row-sub">侧栏、设置等界面文字</div>
+            <div className="settings-row-sub">侧栏、对话、设置等全部界面文字</div>
           </div>
           <div className="font-controls">
             <FontPicker
@@ -892,6 +908,7 @@ function SkillsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
     if (!form.name.trim()) return
     addSkill({ name: form.name.trim(), description: form.description.trim(), body: form.body })
     setForm({ name: '', description: '', body: '' })
+    setShowAdd(false)
   }
 
   return (
@@ -901,8 +918,8 @@ function SkillsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
         hint="开关 = 仅手动调用（不给模型自动调用）；改动重载会话后生效"
         action={
           <div className="settings-actions">
-            <button className="settings-ghost" type="button" onClick={() => setShowAdd(!showAdd)}>
-              {showAdd ? '收起' : '添加技能'}
+            <button className="settings-ghost" type="button" onClick={() => setShowAdd(true)}>
+              添加技能
             </button>
             <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.agentDir)}>
               打开 agent 目录
@@ -912,64 +929,88 @@ function SkillsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
       />
 
       {showAdd ? (
-        <div className="settings-add-panel">
-          <div className="settings-form-grid">
-            <input
-              className="settings-input"
-              placeholder="技能名称，如 deploy-check"
-              value={form.name}
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-            />
-            <input
-              className="settings-input is-wide"
-              placeholder="一句话描述（模型据此判断何时使用）"
-              value={form.description}
-              onChange={(event) => setForm({ ...form, description: event.target.value })}
-            />
-            <textarea
-              className="settings-textarea is-wide"
-              rows={5}
-              placeholder="技能正文（Markdown），例如步骤、命令与注意事项"
-              value={form.body}
-              onChange={(event) => setForm({ ...form, body: event.target.value })}
-            />
-          </div>
-          <div className="settings-form-footer">
-            <p className="settings-form-hint">写入 ~/.pi/agent/skills/&lt;slug&gt;/SKILL.md；创建后自动重载会话。</p>
-            <button className="settings-button" type="button" disabled={busy || !form.name.trim()} onClick={submit}>
-              {busy ? '创建中…' : '创建技能'}
-            </button>
-          </div>
-          <div className="settings-source-row">
-            <input
-              className="settings-input"
-              placeholder="或从本地路径 / GitHub 安装（含 SKILL.md）"
-              value={source}
-              onChange={(event) => setSource(event.target.value)}
-            />
-            <button
-              className="settings-ghost"
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                void window.pi.pickDirectory().then((dir) => {
-                  if (dir) setSource(dir)
-                })
-              }}
-            >
-              选择目录…
-            </button>
-            <button
-              className="settings-button"
-              type="button"
-              disabled={busy || !source.trim()}
-              onClick={() => {
-                installSkill(source.trim())
-                setSource('')
-              }}
-            >
-              {busy ? '安装中…' : '安装'}
-            </button>
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowAdd(false)
+          }}
+        >
+          <div className="modal add-modal" role="dialog" aria-label="添加技能">
+            <div className="modal-head">
+              <span className="modal-title">添加技能</span>
+              <button className="icon-button" type="button" title="关闭" onClick={() => setShowAdd(false)}>
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+            <div className="add-modal-body">
+              <div className="settings-add-panel">
+                <div className="settings-form-grid">
+                  <input
+                    className="settings-input"
+                    placeholder="技能名称，如 deploy-check"
+                    value={form.name}
+                    onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  />
+                  <input
+                    className="settings-input is-wide"
+                    placeholder="一句话描述（模型据此判断何时使用）"
+                    value={form.description}
+                    onChange={(event) => setForm({ ...form, description: event.target.value })}
+                  />
+                  <textarea
+                    className="settings-textarea is-wide"
+                    rows={5}
+                    placeholder="技能正文（Markdown），例如步骤、命令与注意事项"
+                    value={form.body}
+                    onChange={(event) => setForm({ ...form, body: event.target.value })}
+                  />
+                </div>
+                <div className="settings-form-footer">
+                  <p className="settings-form-hint">
+                    写入 ~/.pi/agent/skills/&lt;slug&gt;/SKILL.md；创建后自动重载会话。
+                  </p>
+                  <button
+                    className="settings-button"
+                    type="button"
+                    disabled={busy || !form.name.trim()}
+                    onClick={submit}
+                  >
+                    {busy ? '创建中…' : '创建技能'}
+                  </button>
+                </div>
+                <div className="settings-source-row">
+                  <input
+                    className="settings-input"
+                    placeholder="或从本地路径 / GitHub 安装（含 SKILL.md）"
+                    value={source}
+                    onChange={(event) => setSource(event.target.value)}
+                  />
+                  <button
+                    className="settings-ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      void window.pi.pickDirectory().then((dir) => {
+                        if (dir) setSource(dir)
+                      })
+                    }}
+                  >
+                    选择目录…
+                  </button>
+                  <button
+                    className="settings-button"
+                    type="button"
+                    disabled={busy || !source.trim()}
+                    onClick={() => {
+                      installSkill(source.trim())
+                      setSource('')
+                    }}
+                  >
+                    {busy ? '安装中…' : '安装'}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       ) : null}
@@ -1088,6 +1129,7 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
       prompt: form.prompt.trim() || undefined
     })
     setForm(emptyForm)
+    setShowAdd(false)
   }
 
   return (
@@ -1097,8 +1139,8 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
         hint="子代理的运行设置与配置；具体工具由内置运行时或扩展提供"
         action={
           <div className="settings-actions">
-            <button className="settings-ghost" type="button" onClick={() => setShowAdd(!showAdd)}>
-              {showAdd ? '收起' : '添加子代理'}
+            <button className="settings-ghost" type="button" onClick={() => setShowAdd(true)}>
+              添加子代理
             </button>
             <button className="settings-ghost" type="button" onClick={reloadSession}>
               重载会话
@@ -1108,7 +1150,21 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
       />
 
       {showAdd ? (
-        <div className="settings-add-panel subagent-form">
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowAdd(false)
+          }}
+        >
+          <div className="modal add-modal" role="dialog" aria-label="添加子代理">
+            <div className="modal-head">
+              <span className="modal-title">添加子代理</span>
+              <button className="icon-button" type="button" title="关闭" onClick={() => setShowAdd(false)}>
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+            <div className="add-modal-body">
+              <div className="settings-add-panel subagent-form">
           <div className="settings-form-grid">
             <input
               className="settings-input"
@@ -1307,6 +1363,9 @@ function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElemen
             <button className="settings-button" type="button" disabled={busy || !form.name.trim()} onClick={submit}>
               {busy ? '创建中…' : '创建子代理'}
             </button>
+          </div>
+        </div>
+            </div>
           </div>
         </div>
       ) : null}
@@ -1884,6 +1943,7 @@ function McpTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
   const [scope, setScope] = useState<'global' | 'project'>('global')
   const [json, setJson] = useState(MCP_JSON_SAMPLE)
   const [name, setName] = useState('')
+  const [showAdd, setShowAdd] = useState(false)
   const target = scope === 'project' ? snapshot.paths.mcpProject : snapshot.paths.mcp
 
   return (
@@ -1893,6 +1953,9 @@ function McpTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
         hint="支持 mcpServers / VS Code / Zed / opencode、单个服务器与 URL / 命令 / 各 CLI 命令；可选择全局或当前项目，重载会话后连接生效"
         action={
           <div className="settings-actions">
+            <button className="settings-ghost" type="button" onClick={() => setShowAdd(true)}>
+              添加服务
+            </button>
             <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.mcp)}>
               全局配置
             </button>
@@ -1912,70 +1975,91 @@ function McpTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
         }
       />
 
-      <div className="settings-subhead market-head">
-        <span>添加服务</span>
-        <div className="segmented">
-          <button
-            className={scope === 'global' ? 'is-active' : ''}
-            type="button"
-            onClick={() => setScope('global')}
-          >
-            全局
-          </button>
-          <button
-            className={scope === 'project' ? 'is-active' : ''}
-            type="button"
-            onClick={() => setScope('project')}
-          >
-            项目
-          </button>
-        </div>
-      </div>
-
-      <div className="settings-add-panel">
-        <input
-          className="settings-input is-wide"
-          placeholder="名称（可选：单服务器 JSON / URL / 命令时使用）"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <textarea
-          className="settings-textarea is-wide mono"
-          rows={6}
-          value={json}
-          onChange={(event) => setJson(event.target.value)}
-          spellCheck={false}
-        />
-        <details className="mcp-formats">
-          <summary>支持的格式（点击填入示例）</summary>
-          <div className="mcp-format-list">
-            {MCP_FORMATS.map((item) => (
-              <button
-                key={item.label}
-                className="mcp-format"
-                type="button"
-                onClick={() => setJson(item.value)}
-              >
-                <span className="mcp-format-label">{item.label}</span>
-                <span className="mcp-format-value">{item.value}</span>
+      {showAdd ? (
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowAdd(false)
+          }}
+        >
+          <div className="modal add-modal" role="dialog" aria-label="添加 MCP 服务">
+            <div className="modal-head">
+              <span className="modal-title">添加 MCP 服务</span>
+              <button className="icon-button" type="button" title="关闭" onClick={() => setShowAdd(false)}>
+                <Icon name="x" size={14} />
               </button>
-            ))}
+            </div>
+            <div className="add-modal-body">
+              <div className="settings-add-panel">
+                <div className="settings-subhead market-head">
+                  <span>服务范围</span>
+                  <div className="segmented">
+                    <button
+                      className={scope === 'global' ? 'is-active' : ''}
+                      type="button"
+                      onClick={() => setScope('global')}
+                    >
+                      全局
+                    </button>
+                    <button
+                      className={scope === 'project' ? 'is-active' : ''}
+                      type="button"
+                      onClick={() => setScope('project')}
+                    >
+                      项目
+                    </button>
+                  </div>
+                </div>
+                <input
+                  className="settings-input is-wide"
+                  placeholder="名称（可选：单服务器 JSON / URL / 命令时使用）"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <textarea
+                  className="settings-textarea is-wide mono"
+                  rows={6}
+                  value={json}
+                  onChange={(event) => setJson(event.target.value)}
+                  spellCheck={false}
+                />
+                <details className="mcp-formats">
+                  <summary>支持的格式（点击填入示例）</summary>
+                  <div className="mcp-format-list">
+                    {MCP_FORMATS.map((item) => (
+                      <button
+                        key={item.label}
+                        className="mcp-format"
+                        type="button"
+                        onClick={() => setJson(item.value)}
+                      >
+                        <span className="mcp-format-label">{item.label}</span>
+                        <span className="mcp-format-value">{item.value}</span>
+                      </button>
+                    ))}
+                  </div>
+                </details>
+                <div className="settings-form-footer">
+                  <p className="settings-form-hint mono">
+                    写入 {target || '项目 .pi/mcp.json'}（项目级需项目被信任后生效）
+                  </p>
+                  <button
+                    className="settings-button"
+                    type="button"
+                    disabled={busy || !json.trim()}
+                    onClick={() => {
+                      addMcpServer({ scope, json, name: name.trim() || undefined })
+                      setShowAdd(false)
+                    }}
+                  >
+                    {busy ? '写入中…' : '添加配置'}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-        </details>
-        <div className="settings-form-footer">
-          <p className="settings-form-hint mono">
-            写入 {target || '项目 .pi/mcp.json'}（项目级需项目被信任后生效）
-          </p>
-          <button
-            className="settings-button"
-            type="button"
-            disabled={busy || !json.trim()}
-            onClick={() => addMcpServer({ scope, json, name: name.trim() || undefined })}
-          >
-            {busy ? '写入中…' : '添加配置'}
-          </button>
         </div>
-      </div>
+      ) : null}
 
       <div className="settings-subhead">已配置 · {snapshot.mcpServers.length}</div>
       <div className="settings-list">
@@ -2334,9 +2418,16 @@ export function SettingsPanel(): ReactElement | null {
     : {}
 
   return (
-    <div className="settings-overlay" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) closeSettings()
-    }}>
+    <div
+      className={`settings-overlay ${pluginsOnly ? 'is-plugin-modal' : ''} ${active ? '' : 'is-no-rail'}`}
+      onMouseDown={
+        pluginsOnly
+          ? (event) => {
+              if (event.target === event.currentTarget) closeSettings()
+            }
+          : undefined
+      }
+    >
       <div className="settings-panel" role="dialog" aria-label={pluginsOnly ? pluginsTitle : '设置'}>
         <header className="settings-head">
           <div className="settings-head-title">
@@ -2390,23 +2481,25 @@ export function SettingsPanel(): ReactElement | null {
           )}
 
           <section className="settings-content">
-            {loading && !settings ? <div className="settings-loading">正在读取配置…</div> : null}
-            {!settings && !loading ? <div className="settings-loading">没有可用的配置信息</div> : null}
-            {settings ? (
-              <>
-                {tab === 'general' ? <GeneralTab snapshot={settings} /> : null}
-                {tab === 'appearance' ? <AppearanceTab snapshot={settings} /> : null}
-                {tab === 'modes' ? <ModesTab snapshot={settings} /> : null}
-                {tab === 'models' ? <ModelsTab snapshot={settings} /> : null}
-                {tab === 'skills' ? <SkillsTab snapshot={settings} /> : null}
-                {tab === 'subagents' ? <SubagentsTab snapshot={settings} /> : null}
-                {tab === 'plugin-manage' ? <PluginManageTab snapshot={settings} /> : null}
-                {tab === 'plugin-market' ? <PluginMarketTab /> : null}
-                {tab === 'mcp' ? <McpTab snapshot={settings} /> : null}
-                {tab === 'archive' ? <ArchiveTab /> : null}
-                {tab === 'about' ? <AboutTab snapshot={settings} /> : null}
-              </>
-            ) : null}
+            <div className="settings-content-inner">
+              {loading && !settings ? <div className="settings-loading">正在读取配置…</div> : null}
+              {!settings && !loading ? <div className="settings-loading">没有可用的配置信息</div> : null}
+              {settings ? (
+                <>
+                  {tab === 'general' ? <GeneralTab snapshot={settings} /> : null}
+                  {tab === 'appearance' ? <AppearanceTab snapshot={settings} /> : null}
+                  {tab === 'modes' ? <ModesTab snapshot={settings} /> : null}
+                  {tab === 'models' ? <ModelsTab snapshot={settings} /> : null}
+                  {tab === 'skills' ? <SkillsTab snapshot={settings} /> : null}
+                  {tab === 'subagents' ? <SubagentsTab snapshot={settings} /> : null}
+                  {tab === 'plugin-manage' ? <PluginManageTab snapshot={settings} /> : null}
+                  {tab === 'plugin-market' ? <PluginMarketTab /> : null}
+                  {tab === 'mcp' ? <McpTab snapshot={settings} /> : null}
+                  {tab === 'archive' ? <ArchiveTab /> : null}
+                  {tab === 'about' ? <AboutTab snapshot={settings} /> : null}
+                </>
+              ) : null}
+            </div>
           </section>
         </div>
       </div>

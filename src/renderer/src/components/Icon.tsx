@@ -28,7 +28,7 @@ const paths: Record<string, ReactElement> = {
   'chevron-right': <path d="m6 4 4 4-4 4" />,
   'chevron-left': <path d="m10 4-4 4 4 4" />,
   send: <path d="M8 12.6V3.6M4.4 7.2 8 3.5l3.6 3.7" />,
-  stop: <rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.8" fill="currentColor" stroke="none" />,
+  stop: <rect x="3.6" y="3.6" width="8.8" height="8.8" rx="2.1" fill="currentColor" stroke="none" />,
   folder: <path d="M2.4 4.6c0-.6.5-1 1-1h2.3l1.3 1.5h5.6c.6 0 1 .4 1 1v5.9c0 .6-.4 1-1 1H3.4c-.5 0-1-.4-1-1z" />,
   message: <path d="M13.2 8.4c0 2.4-2.3 4.4-5.2 4.4-.7 0-1.4-.1-2-.4L3 13.4l.8-2.3c-.7-.7-1.1-1.7-1.1-2.7C2.7 6 5 4 7.9 4s5.3 2 5.3 4.4Z" />,
   terminal: <><path d="m3.4 5.2 3 2.8-3 2.8" /><path d="M8.4 11.4h4.2" /></>,
