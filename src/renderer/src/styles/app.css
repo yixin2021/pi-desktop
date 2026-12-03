@@ -207,7 +207,7 @@ body.is-sidebar-resizing {
 }
 
 .sidebar-top {
-  height: 90px;
+  height: 76px;
   flex: none;
   display: flex;
   align-items: center;
@@ -221,7 +221,7 @@ body.is-sidebar-resizing {
   position: absolute;
   left: 50%;
   /* 顶边与最左侧导航栏的 home 图标对齐，logo 更大但不越过 New Session */
-  top: 72px;
+  top: 54px;
   transform: translate(-50%, -50%);
   display: grid;
   place-items: center;
@@ -232,7 +232,7 @@ body.is-sidebar-resizing {
 .sidebar-toggle {
   position: absolute;
   right: 8px;
-  top: 72px;
+  top: 54px;
   transform: translateY(-50%);
   width: 30px;
   height: 30px;
@@ -278,8 +278,9 @@ body.is-sidebar-resizing {
   min-height: 38px;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--radius-md);
   border: 0.5px solid var(--border-3);
   background: var(--bg-layer-1);
@@ -291,14 +292,6 @@ body.is-sidebar-resizing {
 }
 .new-chat:hover {
   background: var(--hover-solid);
-}
-.new-chat kbd {
-  margin-left: auto;
-  font-weight: 400;
-  font-size: var(--ui-size);
-  line-height: 1;
-  font-family: var(--font-mono);
-  color: var(--label-4);
 }
 
 .session-list {
@@ -2869,7 +2862,7 @@ body.is-sidebar-resizing {
   /* 与会话栏同宽，打开设置时左栏不跳动 */
   width: var(--sidebar-width);
   flex: none;
-  padding: 10px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2878,7 +2871,7 @@ body.is-sidebar-resizing {
 }
 
 .settings-nav-item {
-  min-height: 34px;
+  min-height: 32px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2899,13 +2892,6 @@ body.is-sidebar-resizing {
   color: var(--label-1);
   font-weight: 500;
 }
-.settings-nav-count {
-  margin-left: auto;
-  font-size: var(--ui-size);
-  color: var(--label-4);
-  font-family: var(--font-mono);
-}
-
 .settings-content {
   flex: 1;
   min-width: 0;
@@ -2928,6 +2914,9 @@ body.is-sidebar-resizing {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
+}
+.settings-content-inner > .settings-list + .settings-section-head {
+  margin-top: 24px;
 }
 .settings-section-head h2 {
   margin: 0 0 2px;
@@ -2968,6 +2957,60 @@ body.is-sidebar-resizing {
   background: var(--hover);
   color: var(--label-1);
 }
+.settings-ghost.is-icon {
+  width: 28px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+.settings-ghost.is-open {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
+.settings-menu-wrap {
+  position: relative;
+}
+.settings-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 70;
+  min-width: 168px;
+  padding: 4px;
+  border: 0.5px solid var(--border-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-layer-1);
+  box-shadow: var(--shadow-pop);
+}
+.settings-menu button {
+  width: 100%;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  text-align: left;
+  cursor: pointer;
+}
+.settings-menu button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.settings-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.settings-menu-sep {
+  height: 0.5px;
+  margin: 4px 8px;
+  background: var(--border-3);
+}
 
 .settings-list {
   display: flex;
@@ -2987,6 +3030,22 @@ body.is-sidebar-resizing {
 }
 .settings-row:hover {
   background: var(--hover);
+}
+.model-default-button {
+  flex: none;
+  color: var(--label-4);
+}
+.model-default-button:hover:not(:disabled) {
+  color: var(--label-1);
+}
+.model-default-button.is-active {
+  color: var(--accent);
+}
+.model-default-button.is-active svg {
+  fill: currentColor;
+}
+.model-default-button:disabled {
+  cursor: default;
 }
 .settings-row-main {
   flex: 1;
@@ -3102,6 +3161,11 @@ body.is-sidebar-resizing {
   font-size: var(--ui-size);
   color: var(--label-4);
   padding: 6px 2px;
+}
+.settings-muted.is-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-warnings {
@@ -3880,7 +3944,7 @@ body.is-sidebar-resizing {
   color: var(--label-1);
 }
 .sidebar-top {
-  height: 90px;
+  height: 76px;
   flex: none;
   -webkit-app-region: drag;
 }
@@ -4017,12 +4081,6 @@ body.is-sidebar-resizing {
 
 .chip .provider-icon {
   margin-right: 1px;
-}
-
-.new-chat kbd {
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  font-size: var(--ui-size);
 }
 
 /* 思考强度：列表选择，点选后收起 */
@@ -4450,10 +4508,6 @@ body.is-sidebar-resizing {
   background: var(--hover);
   color: var(--label-1);
 }
-.new-chat kbd {
-  letter-spacing: 0.02em;
-}
-
 .status-wrap {
   position: relative;
   max-width: var(--chat-max-width);
@@ -4482,12 +4536,15 @@ body.is-sidebar-resizing {
   background: var(--hover);
   color: var(--label-2);
 }
+.status-sep {
+  color: var(--label-4);
+}
 .status-panel {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
-  width: 300px;
+  width: 320px;
   padding: 12px 14px;
   background: var(--bg-layer-1);
   border: 0.5px solid var(--border-2);
@@ -4508,6 +4565,11 @@ body.is-sidebar-resizing {
 .status-panel-head strong {
   font-size: var(--ui-size);
   color: var(--label-1);
+}
+.status-panel-head.is-sub {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--border-2);
 }
 .status-panel-title {
   display: inline-flex;
@@ -4625,16 +4687,6 @@ body.is-sidebar-resizing {
   position: relative;
 }
 
-
-.new-chat kbd {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.new-chat kbd .cmd {
-  font-size: var(--ui-size);
-  line-height: 1;
-}
 
 .mode-tip {
   position: absolute;
@@ -4831,17 +4883,17 @@ body.is-sidebar-resizing {
   border-width: 1.3px;
 }
 
-/* 顶栏两行：第一行会话名靠左、操作靠右；第二行是视图标签 */
+/* 顶栏一行：会话名、视图标签和操作都在同一高度 */
 .main-header {
-  flex-direction: column;
-  align-items: stretch;
+  flex-direction: row;
+  align-items: center;
   justify-content: flex-start;
-  gap: 0;
-  height: auto;
-  padding: 8px 14px 0 20px;
+  gap: 14px;
+  height: 48px;
+  padding: 0 14px 0 20px;
 }
 /*
- * 侧栏收起后主区顶到左侧，顶栏两行都要让开红绿灯。
+ * 侧栏收起后主区顶到左侧，顶栏要让开红绿灯。
  * 红绿灯在窗口坐标系里固定，而 header 的起点是 rail 右边（48px），
  * 所以这里用足够大的左内边距，任何 macOS 版本的三颗按钮都不会压到标题和标签。
  */
@@ -4849,19 +4901,13 @@ body.is-sidebar-resizing {
   /* 侧栏收起后内容从 48px 处再让出 48px，确保标题和标签都落在红绿灯右侧 */
   padding-left: 48px;
 }
-.header-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  height: 26px;
-}
 .header-title {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: 42%;
   text-align: left;
 }
 .header-name {
@@ -4872,49 +4918,110 @@ body.is-sidebar-resizing {
   font-size: var(--ui-size);
   line-height: 1.35;
   color: var(--label-4);
-  max-width: 240px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 主区域视图标签：标题下方独占一行 */
-.header-tabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 30px;
+/* 视图切换：收起为三点菜单 */
+.header-view {
+  position: relative;
+  flex: none;
   -webkit-app-region: no-drag;
 }
-.header-tab {
+.header-view-button {
   position: relative;
-  min-height: 24px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--label-3);
-  font-size: var(--ui-size);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
-.header-tab:hover {
-  background: var(--hover);
-  color: var(--label-1);
-}
-.header-tab.is-active {
+.header-view-button.is-active,
+.header-view-button.is-open {
   background: var(--active);
   color: var(--label-1);
-  font-weight: 500;
 }
-/* 轨迹里有正在跑的调用时点一下，提示那边有活动 */
-.header-tab-dot {
+.header-view-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--accent);
   animation: pulse-dot 1.4s ease-in-out infinite;
+}
+.header-view-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  min-width: 168px;
+  padding: 4px;
+  border: 0.5px solid var(--border-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-layer-1);
+  box-shadow: var(--shadow-pop);
+  -webkit-app-region: no-drag;
+}
+.header-view-menu button {
+  width: 100%;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  text-align: left;
+  cursor: pointer;
+}
+.header-view-menu button:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.header-view-menu button.is-active {
+  color: var(--label-1);
+  font-weight: 500;
+}
+.header-view-label {
+  flex: 1;
+  min-width: 0;
+}
+.header-view-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--hover-solid);
+  color: var(--label-3);
+  font-size: 11px;
+  line-height: 1;
+}
+.header-view-item-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+.header-view-check {
+  flex: none;
+  color: var(--accent);
+}
+.header-actions {
+  margin-left: auto;
+}
+
+/* 窗口变窄时先收起次要信息，避免顶栏换行 */
+@media (max-width: 1180px) {
+  .header-path,
+  .run-badge {
+    display: none;
+  }
 }
 @keyframes pulse-dot {
   0%,
@@ -5007,31 +5114,6 @@ body.is-sidebar-resizing {
 .session-retry:hover {
   background: var(--hover);
   color: var(--label-1);
-}
-
-/* 快捷键提示：⌘ 与字母同一基线、留出固定间隔 */
-.new-chat kbd {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--label-4);
-  font-weight: 400;
-  font-size: var(--ui-size);
-  line-height: 1;
-  font-family: var(--font-mono);
-  letter-spacing: 0;
-  text-transform: none;
-}
-.new-chat kbd .cmd {
-  font-size: var(--ui-size);
-  line-height: 1;
-}
-.new-chat kbd .key {
-  font-size: var(--ui-size);
-  line-height: 1;
-  text-transform: uppercase;
-  letter-spacing: 0;
 }
 
 /* 会话右键菜单 */
@@ -7803,19 +7885,6 @@ body.is-sidebar-resizing {
 .update-notice-actions {
   margin-top: 10px;
   display: flex;
-}
-
-/* 顶部标签上的计数（产物文件数） */
-.header-tab-count {
-  min-width: 16px;
-  min-height: 20px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--border-2);
-  color: var(--label-2);
-  font-size: var(--ui-size);
-  line-height: 1.4;
-  text-align: center;
 }
 
 /* 本会话产物：跨轮次汇总的改动文件列表 */

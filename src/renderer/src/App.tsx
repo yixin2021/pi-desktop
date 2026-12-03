@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { startI18n } from './lib/i18n'
 import { useAppStore, useWorkspace, workspaceLabel, workspaceName } from './store/app-store'
 import { ChatView } from './components/ChatView'
@@ -30,73 +30,111 @@ function Header(): ReactElement {
   const artifactCount = useAppStore((state) =>
     state.active ? collectArtifacts(state.slices[state.active]?.messages ?? []).length : 0
   )
+  const [viewMenuOpen, setViewMenuOpen] = useState(false)
+  const viewMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!viewMenuOpen) return
+    const onDown = (event: MouseEvent): void => {
+      if (viewMenuRef.current?.contains(event.target as Node)) return
+      setViewMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setViewMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [viewMenuOpen])
 
   const firstUser = messages.find((item) => item.kind === 'user')
   const fallback = firstUser && firstUser.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ') : '新会话'
   const title = session?.name || (fallback.length > 42 ? `${fallback.slice(0, 42)}…` : fallback)
   // 默认工作区不属于任何项目，用统一名称而不是目录名
   const workspaceLabelText = workspaceLabel(active, scratchWorkspace)
+  // 新会话上方已有落点卡片，这里不再重复显示工作区名
+  const conversationStarted = messages.some((item) => item.kind !== 'notice' && item.kind !== 'context')
+  const views: Array<{
+    id: 'chat' | 'trace' | 'subagents' | 'artifacts'
+    label: string
+    icon: string
+    count?: number
+    running?: boolean
+  }> = [
+    { id: 'chat', label: '对话', icon: 'message' },
+    { id: 'trace', label: '轨迹', icon: 'thought', running: traceRunning },
+    { id: 'subagents', label: '子代理', icon: 'users' },
+    { id: 'artifacts', label: '产物', icon: 'layers', count: artifactCount }
+  ]
 
   return (
     <header className="main-header">
-      <div className="header-row">
-        <div className="header-title">
-          <span className="header-name" title={title}>
-            {title}
-          </span>
-        </div>
-        <div className="header-actions">
+      <div className="header-title">
+        <span className="header-name" title={title}>
+          {title}
+        </span>
+        {conversationStarted ? (
           <span className="header-path" title={active ?? ''}>
             {workspaceLabelText}
           </span>
-          {streaming ? (
-            <span className="run-badge">
-              <span className="spinner" />
-              运行中
-            </span>
-          ) : null}
-          <button
-            className={`icon-button ${filePanelOpen ? 'is-active' : ''}`}
-            type="button"
-            title="文件与目录"
-            onClick={toggleFilePanel}
-          >
-            <Icon name="panel" size={15} />
-          </button>
-        </div>
+        ) : null}
       </div>
-      {/* 主区域视图切换：对话 / 执行轨迹 */}
-      <div className="header-tabs">
+      {/* 主区域视图切换：收进一个三点菜单 */}
+      <div className="header-view" ref={viewMenuRef}>
         <button
-          className={`header-tab ${mainView === 'chat' ? 'is-active' : ''}`}
+          className={`icon-button header-view-button ${mainView !== 'chat' ? 'is-active' : ''} ${
+            viewMenuOpen ? 'is-open' : ''
+          }`}
           type="button"
-          onClick={() => setMainView('chat')}
+          title="切换视图"
+          aria-haspopup="menu"
+          aria-expanded={viewMenuOpen}
+          onClick={() => setViewMenuOpen((open) => !open)}
         >
-          对话
+          <Icon name="more" size={16} />
+          {traceRunning ? <span className="header-view-dot" /> : null}
         </button>
+        {viewMenuOpen ? (
+          <div className="header-view-menu" role="menu">
+            {views.map((view) => (
+              <button
+                key={view.id}
+                className={mainView === view.id ? 'is-active' : ''}
+                type="button"
+                role="menuitemradio"
+                aria-checked={mainView === view.id}
+                onClick={() => {
+                  setMainView(view.id)
+                  setViewMenuOpen(false)
+                }}
+              >
+                <Icon name={view.icon} size={14} />
+                <span className="header-view-label">{view.label}</span>
+                {view.count ? <span className="header-view-count">{view.count}</span> : null}
+                {view.running ? <span className="header-view-item-dot" /> : null}
+                {mainView === view.id ? <Icon name="check" size={13} className="header-view-check" /> : null}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <div className="header-actions">
+        {streaming ? (
+          <span className="run-badge">
+            <span className="spinner" />
+            运行中
+          </span>
+        ) : null}
         <button
-          className={`header-tab ${mainView === 'trace' ? 'is-active' : ''}`}
+          className={`icon-button ${filePanelOpen ? 'is-active' : ''}`}
           type="button"
-          onClick={() => setMainView('trace')}
+          title="文件与目录"
+          onClick={toggleFilePanel}
         >
-          轨迹
-          {traceRunning ? <span className="header-tab-dot" /> : null}
-        </button>
-        <button
-          className={`header-tab ${mainView === 'subagents' ? 'is-active' : ''}`}
-          type="button"
-          onClick={() => setMainView('subagents')}
-        >
-          子代理
-        </button>
-        <button
-          className={`header-tab ${mainView === 'artifacts' ? 'is-active' : ''}`}
-          type="button"
-          title="本会话改过的文件"
-          onClick={() => setMainView('artifacts')}
-        >
-          产物
-          {artifactCount > 0 ? <span className="header-tab-count">{artifactCount}</span> : null}
+          <Icon name="panel" size={15} />
         </button>
       </div>
     </header>

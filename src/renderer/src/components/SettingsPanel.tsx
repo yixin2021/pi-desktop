@@ -17,7 +17,6 @@ import { PiLogo } from './PiLogo'
 
 type Tab =
   | 'general'
-  | 'appearance'
   | 'modes'
   | 'models'
   | 'skills'
@@ -29,8 +28,7 @@ type Tab =
   | 'about'
 
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
-  { id: 'general', label: '常规', icon: 'gear' },
-  { id: 'appearance', label: '外观', icon: 'sun' },
+  { id: 'general', label: '通用', icon: 'gear' },
   { id: 'modes', label: '模式', icon: 'mode' },
   { id: 'models', label: '模型', icon: 'cpu' },
   { id: 'skills', label: '技能', icon: 'book' },
@@ -250,7 +248,7 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
 
   return (
     <>
-      <SectionHead title="常规" hint="默认打开方式与界面语言" />
+      <SectionHead title="通用" hint="语言、默认打开方式、主题与字体" />
       <div className="settings-list">
         <div className="settings-row">
           <div className="settings-row-main">
@@ -915,12 +913,14 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
                 编辑
               </button>
               <button
-                className={`settings-button ${isDefault ? 'is-disabled' : ''}`}
+                className={`icon-button model-default-button ${isDefault ? 'is-active' : ''}`}
                 type="button"
+                title={isDefault ? '当前默认模型' : '设为默认模型'}
+                aria-pressed={isDefault}
                 disabled={isDefault}
                 onClick={() => setDefaultModel(model)}
               >
-                {isDefault ? '当前默认' : '设为默认'}
+                <Icon name="star" size={14} />
               </button>
               <button
                 className={`switch ${isEnabled ? 'is-on' : ''}`}
@@ -1722,13 +1722,24 @@ function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEle
   const installPackage = useAppStore((state) => state.installPackage)
   const busy = useAppStore((state) => state.settingsBusy)
   const installingSource = useAppStore((state) => state.installingSource)
-  const packageUpdates = useAppStore((state) => state.packageUpdates)
   const packageUpdateError = useAppStore((state) => state.packageUpdateError)
   const checkingPackageUpdates = useAppStore((state) => state.checkingPackageUpdates)
   const checkPackageUpdates = useAppStore((state) => state.checkPackageUpdates)
   const settingsError = useAppStore((state) => state.settingsError)
   const [source, setSource] = useState('')
   const [submitted, setSubmitted] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDown = (event: MouseEvent): void => {
+      if (menuRef.current?.contains(event.target as Node)) return
+      setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [menuOpen])
 
   const submit = (): void => {
     const value = source.trim()
@@ -1742,15 +1753,60 @@ function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEle
     <>
       <SectionHead
         title="插件与扩展"
-        hint="安装/移除 pi package（npm: / git:），扩展执行在 agent 进程里，重载会话后生效"
+        hint="安装或移除 pi package，重载会话后生效"
         action={
           <div className="settings-actions">
-            <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.extensions)}>
-              扩展目录
-            </button>
-            <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.packages)}>
-              插件目录
-            </button>
+            <div className="settings-menu-wrap" ref={menuRef}>
+              <button
+                className={`settings-ghost is-icon ${menuOpen ? 'is-open' : ''}`}
+                type="button"
+                title="更多操作"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((open) => !open)}
+              >
+                <Icon name="more" size={15} />
+              </button>
+              {menuOpen ? (
+                <div className="settings-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      openPath(snapshot.paths.extensions)
+                    }}
+                  >
+                    <Icon name="folder" size={13} />
+                    扩展目录
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      openPath(snapshot.paths.packages)
+                    }}
+                  >
+                    <Icon name="folder" size={13} />
+                    插件目录
+                  </button>
+                  <div className="settings-menu-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy || checkingPackageUpdates}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      checkPackageUpdates()
+                    }}
+                  >
+                    <Icon name="refresh" size={13} />
+                    检查插件更新
+                  </button>
+                </div>
+              ) : null}
+            </div>
             <button className="settings-ghost" type="button" onClick={reloadSession}>
               重载会话
             </button>
@@ -1785,30 +1841,15 @@ function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEle
         </div>
       ) : null}
 
-      <div className="settings-subhead">
-        插件更新
-        <button
-          className="settings-ghost"
-          type="button"
-          disabled={busy || checkingPackageUpdates}
-          onClick={checkPackageUpdates}
-        >
-          {checkingPackageUpdates ? (
-            <>
-              <span className="spinner" />
-              检查中…
-            </>
-          ) : (
-            '重新检查'
-          )}
-        </button>
-      </div>
-      {packageUpdateError ? <div className="settings-error">{packageUpdateError}</div> : null}
-      {!packageUpdateError && packageUpdates.length === 0 && !checkingPackageUpdates ? (
-        <div className="settings-muted">没有可用更新</div>
+      {checkingPackageUpdates ? (
+        <div className="settings-muted is-inline">
+          <span className="spinner" />
+          正在检查插件更新…
+        </div>
       ) : null}
+      {packageUpdateError ? <div className="settings-error">{packageUpdateError}</div> : null}
 
-      <div className="settings-subhead">已声明 packages</div>
+      <div className="settings-subhead">已安装的包</div>
       <div className="settings-list">
         {snapshot.packages.map((pkg) => (
           <PackageRow key={pkg.source} source={pkg.source} />
@@ -1816,7 +1857,7 @@ function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEle
         {snapshot.packages.length === 0 ? <div className="settings-muted">没有配置 packages</div> : null}
       </div>
 
-      <div className="settings-subhead">已加载扩展 · {snapshot.extensions.length}</div>
+      <div className="settings-subhead">已加载的扩展 · {snapshot.extensions.length}</div>
       <div className="settings-list">
         {snapshot.extensions.map((extension) => (
           <div className="settings-row" key={extension.path}>
@@ -2444,8 +2485,9 @@ export function SettingsPanel(): ReactElement | null {
   const closeSettings = useAppStore((state) => state.closeSettings)
   const refreshSettings = useAppStore((state) => state.refreshSettings)
   const active = useAppStore((state) => state.active)
-  const archivedCount = useAppStore((state) => state.archived.length)
-  const tab = useAppStore((state) => state.settingsTab) as Tab
+  const settingsTab = useAppStore((state) => state.settingsTab)
+  // 兼容旧状态里已经移除的 appearance 页
+  const tab = (settingsTab === 'appearance' ? 'general' : settingsTab) as Tab
   const openSettings = useAppStore((state) => state.openSettings)
 
   useEffect(() => {
@@ -2461,17 +2503,7 @@ export function SettingsPanel(): ReactElement | null {
 
   /** 插件是独立页面：不显示设置导航和其它设置项 */
   const pluginsOnly = tab === 'plugin-manage' || tab === 'plugin-market'
-  const pluginsTitle = tab === 'plugin-market' ? '插件市场' : '插件管理'
-
-  const counts: Partial<Record<Tab, number>> = settings
-    ? {
-        models: settings.models.length,
-        skills: settings.skills.length,
-        subagents: settings.subagents.profiles.length,
-        mcp: settings.mcpServers.length,
-        archive: archivedCount
-      }
-    : {}
+  const pluginsTitle = '插件'
 
   return (
     <div
@@ -2498,7 +2530,7 @@ export function SettingsPanel(): ReactElement | null {
                   type="button"
                   onClick={() => openSettings('plugin-manage')}
                 >
-                  管理
+                  已安装
                 </button>
                 <button
                   className={tab === 'plugin-market' ? 'is-active' : ''}
@@ -2530,7 +2562,6 @@ export function SettingsPanel(): ReactElement | null {
               >
                 <Icon name={item.icon} size={15} />
                 <span>{item.label}</span>
-                {counts[item.id] != null ? <span className="settings-nav-count">{counts[item.id]}</span> : null}
               </button>
             ))}
           </nav>
@@ -2542,8 +2573,12 @@ export function SettingsPanel(): ReactElement | null {
               {!settings && !loading ? <div className="settings-loading">没有可用的配置信息</div> : null}
               {settings ? (
                 <>
-                  {tab === 'general' ? <GeneralTab snapshot={settings} /> : null}
-                  {tab === 'appearance' ? <AppearanceTab snapshot={settings} /> : null}
+                  {tab === 'general' ? (
+                    <>
+                      <GeneralTab snapshot={settings} />
+                      <AppearanceTab snapshot={settings} />
+                    </>
+                  ) : null}
                   {tab === 'modes' ? <ModesTab snapshot={settings} /> : null}
                   {tab === 'models' ? <ModelsTab snapshot={settings} /> : null}
                   {tab === 'skills' ? <SkillsTab snapshot={settings} /> : null}

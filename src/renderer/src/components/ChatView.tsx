@@ -118,7 +118,7 @@ function StatusBar(): ReactElement {
     outputTokens
   } = useWorkspace()
   const fetchContextDetails = useAppStore((state) => state.fetchContextDetails)
-  const [panel, setPanel] = useState<'tokens' | 'context' | null>(null)
+  const [panel, setPanel] = useState<'usage' | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -136,16 +136,19 @@ function StatusBar(): ReactElement {
   const details = contextDetails
   const windowSize = details?.contextWindow ?? context?.contextWindow ?? 0
   const usedTokens = details?.tokens ?? context?.tokens ?? 0
+  const hasUsage = sessionTokens > 0 || usedTokens > 0
 
-  const toggleTokens = (): void => setPanel(panel === 'tokens' ? null : 'tokens')
-  const toggleContext = (): void => {
-    if (panel !== 'context') fetchContextDetails()
-    setPanel(panel === 'context' ? null : 'context')
+  const toggleUsage = (): void => {
+    if (panel !== 'usage') fetchContextDetails()
+    setPanel(panel === 'usage' ? null : 'usage')
   }
+
+  // 新会话用量全为 0，状态栏只会制造噪音
+  if (!hasUsage) return <></>
 
   return (
     <div className="status-wrap" ref={wrapRef}>
-      {panel === 'tokens' ? (
+      {panel === 'usage' ? (
         <div className="status-panel">
           <div className="status-panel-head">
             <span className="status-panel-title">
@@ -164,12 +167,7 @@ function StatusBar(): ReactElement {
             <span>输出</span>
             <span>{formatTokens(outputTokens)} tok</span>
           </div>
-        </div>
-      ) : null}
-
-      {panel === 'context' ? (
-        <div className="status-panel">
-          <div className="status-panel-head">
+          <div className="status-panel-head is-sub">
             <span className="status-panel-title">上下文已用 {formatPercent(percent)}%</span>
             <strong>
               ~{formatTokens(usedTokens)} / {formatTokens(windowSize)}
@@ -199,14 +197,10 @@ function StatusBar(): ReactElement {
       ) : null}
 
       <div className="status-bar">
-        <button className={`status-group ${panel === 'tokens' ? 'is-open' : ''}`} type="button" onClick={toggleTokens}>
+        <button className={`status-group ${panel === 'usage' ? 'is-open' : ''}`} type="button" onClick={toggleUsage}>
           <Icon name="database" size={12} />
           {formatTokens(sessionTokens)} tok
-        </button>
-        <button className={`status-group ${panel === 'tokens' ? 'is-open' : ''}`} type="button" onClick={toggleTokens}>
-          缓存命中 {cacheHit}%
-        </button>
-        <button className={`status-group ${panel === 'context' ? 'is-open' : ''}`} type="button" onClick={toggleContext}>
+          <span className="status-sep">·</span>
           <span
             className="context-ring"
             style={{ background: `conic-gradient(var(--accent) ${percent}%, var(--border-2) 0)` }}

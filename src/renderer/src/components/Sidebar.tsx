@@ -561,7 +561,7 @@ export function Sidebar(): ReactElement {
       />
       <div className="sidebar-top">
         <div className="sidebar-brand" title="Pi">
-          <PiLogo size={40} />
+          <PiLogo size={30} />
         </div>
         <button
           className="icon-button sidebar-toggle"
@@ -577,10 +577,6 @@ export function Sidebar(): ReactElement {
         <button className="new-chat" onClick={openNewSession} type="button">
           <Icon name="plus" size={15} />
           <span>新建会话</span>
-          <kbd>
-            <span className="cmd">⌘</span>
-            <span className="key">N</span>
-          </kbd>
         </button>
         <div
           className={`workspace-add-row ${sidebarMode === 'flat' ? 'is-flat' : ''}`}
