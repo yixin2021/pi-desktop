@@ -3692,7 +3692,8 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 8px;
+  /* 不再显示会话图标，左侧留出等宽缩进，保持和项目名的层级关系 */
+  padding: 0 8px 0 28px;
   border: 0;
   border-radius: 8px;
   background: transparent;

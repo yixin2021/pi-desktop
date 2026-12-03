@@ -30,6 +30,9 @@ const paths: Record<string, ReactElement> = {
   send: <path d="M8 12.6V3.6M4.4 7.2 8 3.5l3.6 3.7" />,
   stop: <rect x="3.6" y="3.6" width="8.8" height="8.8" rx="2.1" fill="currentColor" stroke="none" />,
   folder: <path d="M2.4 4.6c0-.6.5-1 1-1h2.3l1.3 1.5h5.6c.6 0 1 .4 1 1v5.9c0 .6-.4 1-1 1H3.4c-.5 0-1-.4-1-1z" />,
+  'folder-open': lucide(
+    <path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+  ),
   message: <path d="M13.2 8.4c0 2.4-2.3 4.4-5.2 4.4-.7 0-1.4-.1-2-.4L3 13.4l.8-2.3c-.7-.7-1.1-1.7-1.1-2.7C2.7 6 5 4 7.9 4s5.3 2 5.3 4.4Z" />,
   terminal: <><path d="m3.4 5.2 3 2.8-3 2.8" /><path d="M8.4 11.4h4.2" /></>,
   file: <><path d="M4 2.6h5l3 3v7.8H4z" /><path d="M9 2.6v3h3" /></>,

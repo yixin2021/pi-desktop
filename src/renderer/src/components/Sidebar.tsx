@@ -336,7 +336,6 @@ export function Sidebar(): ReactElement {
         }}
         title={sessionTitle(item)}
       >
-        <Icon name="message" size={13} />
         <span className="session-title">{sessionTitle(item)}</span>
         {flag === 'approval' ? (
           <span className="session-flag is-approval" title="正在等待授权" />
@@ -473,7 +472,7 @@ export function Sidebar(): ReactElement {
               <Icon name="grip" size={12} />
             </span>
           ) : null}
-          <Icon name="folder" size={14} />
+          <Icon name={isExpanded ? 'folder-open' : 'folder'} size={18} />
           <span className="workspace-item-name">{scratch ? '默认工作区' : workspaceName(path)}</span>
           {/* 提醒放到每个会话上：项目级数字对不上具体哪条会话，看着就是个错数 */}
           {running ? <span className="workspace-pulse" title="正在运行" /> : null}
@@ -594,8 +593,7 @@ export function Sidebar(): ReactElement {
             }
           }}
         >
-          <Icon name={sidebarMode === 'flat' ? 'list' : 'folder'} size={14} />
-          <span>{sidebarMode === 'flat' ? '当前项目' : '项目'}</span>
+          <span>{sidebarMode === 'flat' ? '最近' : '项目'}</span>
           <button
             className={`ws-action ${searchOpen ? 'is-active' : ''}`}
             type="button"
