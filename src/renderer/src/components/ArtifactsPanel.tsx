@@ -28,6 +28,18 @@ export function ArtifactsPanel(): ReactElement {
   /** 产物里存的是绝对路径，直接交给系统即可 */
   const absolute = (path: string): string => path
 
+  /**
+   * 产物里的文件可能来自已经清理的 worktree，磁盘上读不到；
+   * 点击路径优先在产物内展开记录的 patch，避免右侧文件面板报 ENOENT。
+   */
+  const showArtifact = (file: { path: string; patch: string }): void => {
+    if (file.patch) {
+      setOpenPath(openPath === file.path ? null : file.path)
+      return
+    }
+    openFilePanel(file.path)
+  }
+
   const openWithEditor = (path: string): void => {
     void window.pi.openPath(absolute(path))
   }
@@ -79,7 +91,7 @@ export function ArtifactsPanel(): ReactElement {
                 className="artifact-path mono"
                 type="button"
                 title={file.path}
-                onClick={() => openFilePanel(file.path)}
+                onClick={() => showArtifact(file)}
               >
                 {relative(file.path)}
               </button>
