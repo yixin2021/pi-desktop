@@ -595,7 +595,7 @@ const DICT: Record<string, string> = {
   正在等待授权: 'Waiting for approval',
   有新的结果: 'New results',
   全部会话按最近修改排序: 'All chats, most recently updated first',
-  '当前项目的会话，按最近修改排序': 'Chats in the current project, most recently updated first',
+  '已打开项目的会话，按最近修改排序': 'Chats in open projects, most recently updated first',
   '还没有启用的子代理，先去设置里添加': 'No subagents enabled yet; add one in Settings',
   没有匹配的结果: 'No matches',
   本轮结束后自动发送: 'sends after this turn',

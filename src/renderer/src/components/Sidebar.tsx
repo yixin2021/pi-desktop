@@ -99,19 +99,23 @@ export function Sidebar(): ReactElement {
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const query = search.trim().toLowerCase()
-  /** 合并模式：只平铺当前项目的会话，按最近修改时间排序 */
+  /** 合并模式：平铺当前已打开项目的会话，按最近修改时间排序 */
+  const openWorkspaces = useMemo(
+    () => new Set([...recentWorkspaces, ...(active ? [active] : [])]),
+    [recentWorkspaces, active]
+  )
   const flatSessions = useMemo(() => {
     const seen = new Set<string>()
     return allSessions
       .filter((item) => {
-        if (item.cwd !== active) return false
+        if (!openWorkspaces.has(item.cwd)) return false
         const key = item.file ?? item.id
         if (seen.has(key)) return false
         seen.add(key)
         return true
       })
       .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
-  }, [allSessions, active])
+  }, [allSessions, openWorkspaces])
   const results = useMemo(() => {
     if (!query) return []
     const seen = new Set<string>()
@@ -582,7 +586,7 @@ export function Sidebar(): ReactElement {
           className={`workspace-add-row ${sidebarMode === 'flat' ? 'is-flat' : ''}`}
           role="button"
           tabIndex={0}
-          title={sidebarMode === 'flat' ? '当前项目的会话，按最近修改排序' : '打开项目目录'}
+          title={sidebarMode === 'flat' ? '已打开项目的会话，按最近修改排序' : '打开项目目录'}
           onClick={() => {
             if (sidebarMode !== 'flat') void chooseWorkspace()
           }}
