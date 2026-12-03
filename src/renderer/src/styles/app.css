@@ -2866,7 +2866,8 @@ body.is-sidebar-resizing {
 }
 
 .settings-nav {
-  width: clamp(248px, 21vw, 320px);
+  /* 与会话栏同宽，打开设置时左栏不跳动 */
+  width: var(--sidebar-width);
   flex: none;
   padding: 10px;
   display: flex;
