@@ -212,6 +212,7 @@ const DICT: Record<string, string> = {
   对话模式: 'Chat modes',
   模式: 'Modes',
   新建模式: 'New mode',
+  编辑模式: 'Edit mode',
   外观与界面: 'Appearance and interface',
   '新建会话时可选的工作方式；内置模式不可修改':
     'How new chats work; built-in modes cannot be edited',
@@ -318,6 +319,8 @@ const DICT: Record<string, string> = {
   添加技能: 'Add skill',
   添加子代理: 'Add subagent',
   添加模型: 'Add model',
+  编辑模型: 'Edit model',
+  推理模型: 'Reasoning model',
   添加配置: 'Add config',
   创建技能: 'Create skill',
   创建子代理: 'Create subagent',
