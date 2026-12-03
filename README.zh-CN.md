@@ -6,7 +6,7 @@
 对话、工具审批、文件 Diff 与会话历史都在同一个窗口里。如果你在终端里用 pi，又想要桌面端，这就是那个应用。
 macOS · Electron · React · TypeScript。
 
-最新版本：**[v0.1.4](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.4)**（macOS arm64，未签名）。
+最新版本：**[v0.1.5](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.5)**（macOS arm64，未签名）。
 
 ![Pi Desktop](docs/screenshots/en-default.png)
 
@@ -20,7 +20,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 下载安装
 
-从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.4) 下载 `.dmg`，打开后把
+从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.5) 下载 `.dmg`，打开后把
 **Pi Desktop** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
