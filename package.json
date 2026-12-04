@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "20261204164626.0.0",
+  "version": "20261204165216.0.0",
   "private": true,
   "description": "A macOS desktop client for the pi coding agent",
   "main": "out/main/index.js",
@@ -64,7 +64,7 @@
       "node_modules/**/*"
     ],
     "mac": {
-      "artifactName": "Pi-Desktop-${version}-${arch}.${ext}",
+      "artifactName": "pi-desktop-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dir",
