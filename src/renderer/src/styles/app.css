@@ -453,8 +453,8 @@ body.is-sidebar-resizing {
   right: 2px;
   top: 50%;
   transform: translateY(-50%);
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   flex: none;
   display: grid;
   place-items: center;
@@ -531,8 +531,8 @@ body.is-sidebar-resizing {
   right: 22px;
   top: 50%;
   transform: translateY(-50%);
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
   border: 0;
@@ -986,12 +986,16 @@ body.is-sidebar-resizing {
 }
 
 .user-bubble {
-  max-width: 82%;
+  /* 气泡按内容收缩；长消息仍受用户消息区域的最大宽度约束 */
+  max-width: 100%;
+  width: fit-content;
+  margin-left: auto;
   background: var(--bubble);
   border-radius: var(--radius-xl);
   padding: 10px 16px;
   font-size: var(--ui-size);
   line-height: 1.55;
+  text-align: left;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1105,11 +1109,12 @@ body.is-sidebar-resizing {
 .thinking-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  /* 与「处理过程」行同一缩进与间距，流式思考时图标和文字对齐 */
+  gap: 7px;
   width: 100%;
   min-width: 0;
   min-height: 24px;
-  padding: 0;
+  padding: 0 8px 0 0;
   border: 0;
   background: transparent;
   color: var(--label-2);
@@ -1320,7 +1325,8 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 1px 8px;
+  /* 左侧不留缩进，和处理过程下面的正文左边缘对齐 */
+  padding: 1px 8px 1px 0;
   border: 0;
   background: transparent;
   color: var(--label-3);
@@ -1428,9 +1434,22 @@ body.is-sidebar-resizing {
 }
 
 .tool-icon {
-  color: var(--label-3);
+  width: 20px;
+  height: 20px;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--chip);
+  color: var(--label-3);
   flex: none;
+}
+.tool-card.is-running .tool-icon {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--chip));
+}
+.tool-card.is-done .tool-icon {
+  color: var(--label-2);
 }
 
 .tool-name {
@@ -1682,23 +1701,31 @@ body.is-sidebar-resizing {
   position: absolute;
   left: 0;
   top: 50%;
-  width: 7px;
-  height: 7px;
-  margin-top: -3.5px;
-  border-radius: 50%;
-  background: var(--border-3);
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--chip);
+  color: var(--label-4);
+  box-shadow: 0 0 0 1px var(--border-1);
 }
 .tool-trace-item.is-start .tool-trace-dot {
   background: var(--accent);
+  color: var(--bg-base);
 }
 .tool-trace-item.is-end .tool-trace-dot {
-  background: var(--diff-add-marker);
+  color: var(--diff-add-marker);
+  background: color-mix(in srgb, var(--diff-add-marker) 12%, var(--chip));
 }
 .tool-trace-item.is-approval .tool-trace-dot {
-  background: var(--warn-text);
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn-text) 12%, var(--chip));
 }
 .tool-trace-item.is-decision .tool-trace-dot {
-  background: var(--warn-text);
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn-text) 12%, var(--chip));
 }
 .tool-trace-phase {
   color: var(--label-1);
@@ -1887,9 +1914,17 @@ body.is-sidebar-resizing {
 .approval-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   color: var(--warn-text);
   font-weight: 500;
+}
+.approval-badge-icon {
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn-text) 12%, var(--bg-base));
 }
 .approval-tool {
   font-family: var(--font-mono);
@@ -2204,6 +2239,10 @@ body.is-sidebar-resizing {
   min-width: fit-content;
 }
 
+.chip-section-label {
+  color: var(--label-4);
+}
+
 .chip {
   min-height: 28px;
   display: inline-flex;
@@ -2232,6 +2271,238 @@ body.is-sidebar-resizing {
 .chip:hover,
 .chip.is-open {
   background: var(--active);
+  color: var(--label-1);
+}
+
+/* 运行设置：思考、权限与工具模式共用一个入口 */
+.run-chip {
+  max-width: 140px;
+}
+.run-chip-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.run-chip.is-full svg {
+  color: var(--danger);
+}
+.run-popover {
+  width: 340px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 6px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.run-section + .run-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--border-1);
+}
+.run-popover .run-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  padding-bottom: 5px;
+  color: var(--label-2);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.run-popover .run-section-title svg {
+  flex: none;
+  color: var(--label-3);
+}
+.run-popover .run-section-title + .run-segment,
+.run-popover .run-section-title + .run-permission-list {
+  margin-top: 3px;
+}
+.run-segment {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--chip);
+}
+.run-segment button {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.run-segment button svg {
+  flex: none;
+  opacity: 0.72;
+}
+.run-segment button.is-active svg {
+  opacity: 1;
+}
+.run-segment button:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.run-segment button.is-active {
+  background: var(--bg-base);
+  color: var(--label-1);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.run-permission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.run-permission-list button {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  text-align: left;
+  cursor: pointer;
+}
+.run-permission-list button:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.run-permission-list button.is-active {
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-base));
+  color: var(--label-1);
+}
+.run-permission-icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--label-3);
+}
+.run-permission-list button:nth-child(2) .run-permission-icon {
+  color: var(--accent);
+}
+.run-permission-list button:nth-child(3) .run-permission-icon {
+  color: var(--danger);
+}
+.run-permission-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.run-permission-copy > span {
+  font-weight: 500;
+}
+.run-permission-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-4);
+  font-size: 11px;
+  font-weight: 400;
+}
+.run-permission-list button > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.run-chip {
+  gap: 6px;
+}
+
+.run-chip > svg:first-child {
+  color: var(--label-3);
+}
+
+.run-chip.is-full > svg:first-child {
+  color: var(--danger);
+}
+.run-hint {
+  margin-top: 4px;
+  padding: 0 2px;
+  font-size: var(--ui-size);
+  line-height: 1.4;
+  color: var(--label-4);
+}
+.run-mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.run-mode-item {
+  width: 100%;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  text-align: left;
+  cursor: pointer;
+}
+.run-mode-item:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.run-mode-item.is-active {
+  color: var(--label-1);
+}
+.run-mode-name {
+  flex: none;
+  font-weight: 500;
+}
+.run-mode-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-4);
+}
+.run-mode-manage {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  text-align: left;
+  cursor: pointer;
+}
+.run-mode-manage:hover {
+  background: var(--hover);
   color: var(--label-1);
 }
 
@@ -2684,7 +2955,8 @@ body.is-sidebar-resizing {
 .welcome-scratch {
   margin-top: 10px;
   display: inline-flex;
-  align-items: center;
+  /* 文字换行时，图标与第一行文字对齐，而不是在两行之间居中 */
+  align-items: flex-start;
   gap: 6px;
   padding: 6px 12px;
   border: 0;
@@ -2692,7 +2964,13 @@ body.is-sidebar-resizing {
   background: transparent;
   color: var(--label-3);
   font-size: var(--ui-size);
+  line-height: 1.5;
+  text-align: left;
   cursor: pointer;
+}
+.welcome-scratch > svg {
+  flex: none;
+  margin-top: 3px;
 }
 .welcome-scratch:hover {
   background: var(--chip);
@@ -3722,26 +4000,8 @@ body.is-sidebar-resizing {
   bottom: -1px;
 }
 
-.ws-chevron {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--label-4);
-  cursor: pointer;
-}
-.ws-chevron:hover {
-  background: var(--hover);
-  color: var(--label-1);
-}
-
 .workspace-item {
-  padding: 0 42px 0 4px;
+  padding: 0 42px 0 12px;
   gap: 6px;
 }
 
@@ -4141,6 +4401,20 @@ body.is-sidebar-resizing {
   text-align: left;
   cursor: pointer;
 }
+.permission-item-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--label-3);
+}
+.permission-item:nth-child(3) .permission-item-icon {
+  color: var(--accent);
+}
+.permission-item:nth-child(4) .permission-item-icon {
+  color: var(--danger);
+}
 .permission-item:hover {
   background: var(--hover);
   color: var(--label-1);
@@ -4491,8 +4765,8 @@ body.is-sidebar-resizing {
 }
 
 .ws-action {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   flex: none;
   display: grid;
   place-items: center;
@@ -6031,23 +6305,28 @@ body.is-sidebar-resizing {
 .target-bar {
   position: relative;
   z-index: 2;
-  max-width: var(--chat-max-width);
-  /* 不再向上负边距压进输入框，避免盖住输入框的上边线 */
-  margin: 0 auto;
-  padding: 0 calc(var(--radius-panel) + 2px);
+  max-width: none;
+  margin: 0;
+  padding: 0;
   background: transparent;
+}
+/* 落点行收进输入框内部，和正文之间只留一条细分隔线 */
+.composer > .target-bar {
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 0.5px solid var(--border-1);
 }
 /* 背景画在内层，宽度才是真正比输入框窄的那一段；
    与输入框上边线严丝合缝（不留缝也不压线），下方不设圆角 */
 .target-trail {
-  height: 34px;
+  height: 26px;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 8px;
+  padding: 0 2px;
   min-width: 0;
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
-  background: var(--chip);
+  border-radius: 6px;
+  background: transparent;
 }
 .target-item-wrap {
   position: relative;
@@ -6084,6 +6363,28 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.target-worktree {
+  min-height: 24px;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  font-family: var(--font-mono);
+  cursor: pointer;
+  user-select: none;
+}
+.target-worktree:hover {
+  color: var(--label-1);
+}
+.target-worktree input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+}
 /* 分支列表里的「新建分支」输入框，与其他条目同高 */
 .target-branch-input {
   width: calc(100% - 6px);
@@ -6099,25 +6400,6 @@ body.is-sidebar-resizing {
   font-family: var(--font-sans);
   outline: none;
   user-select: text;
-}
-.target-worktree {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding-right: 2px;
-  font-weight: 400;
-  font-size: var(--ui-size);
-  font-family: var(--font-sans);
-  color: var(--label-3);
-  cursor: pointer;
-  user-select: none;
-}
-.target-worktree input {
-  accent-color: var(--accent);
-}
-.target-worktree:hover {
-  color: var(--label-1);
 }
 /* 项目/分支下拉：向上弹出 */
 .target-menu {
@@ -7213,9 +7495,21 @@ body.is-sidebar-resizing {
   background: var(--active);
 }
 .trace-step-icon {
+  width: 18px;
+  height: 18px;
   flex: none;
-  display: inline-flex;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 5px;
   color: var(--label-4);
+}
+.trace-step-icon.is-tool {
+  background: var(--chip);
+  color: var(--label-3);
+}
+.trace-step-icon.is-approval {
+  background: color-mix(in srgb, var(--warn-text) 11%, var(--chip));
+  color: var(--warn-text);
 }
 .trace-step-name {
   flex: none;
@@ -8144,4 +8438,276 @@ body.is-sidebar-resizing {
 }
 .font-empty {
   flex: none;
+}
+
+/* ------------------------------------------------------------------ Freehand-inspired conversation shell
+ * Keep the existing controls and state model, but give the workspace a calmer
+ * conversation-first hierarchy with a wider reading column and a stronger composer.
+ */
+:root {
+  --sidebar-width: 300px;
+  --chat-max-width: 980px;
+  --radius-panel: 18px;
+}
+
+.sidebar {
+  background: color-mix(in srgb, var(--sidebar-fill) 92%, var(--bg-base));
+}
+
+.sidebar-top {
+  height: 84px;
+}
+
+.sidebar-brand {
+  left: 22px;
+  top: 56px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sidebar-brand::after {
+  content: 'Pi Desktop';
+  color: var(--label-1);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sidebar-toggle {
+  top: 56px;
+}
+
+.sidebar-actions {
+  padding: 6px 14px 12px;
+  gap: 8px;
+}
+
+.new-chat {
+  min-height: 42px;
+  justify-content: flex-start;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.new-chat:hover {
+  background: var(--hover-solid);
+}
+
+.workspace-add-row {
+  min-height: 30px;
+  padding: 0 4px 0 8px;
+  color: var(--label-3);
+}
+
+.sidebar-scroll {
+  padding: 0 10px 14px;
+}
+
+.workspace-section {
+  padding: 0 4px 10px;
+  border-bottom: 0;
+}
+
+.workspace-section-head,
+.session-section-head {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.workspace-item,
+.session-item,
+.flat-session-main {
+  min-height: 36px;
+  border-radius: 10px;
+}
+
+.session-item,
+.flat-session-main {
+  padding-left: 12px;
+  padding-right: 10px;
+}
+
+.main-header {
+  height: 74px;
+  padding: 0 22px 0 30px;
+  border-bottom: 0;
+}
+
+.header-title {
+  display: block;
+  max-width: min(680px, 70%);
+}
+
+.header-name {
+  display: block;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+
+.header-path {
+  display: block;
+  margin-top: 3px;
+  max-width: none;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--label-4);
+}
+
+.chat-column {
+  max-width: var(--chat-max-width);
+  padding: 32px 34px 20px;
+}
+
+.msg.user {
+  margin-left: auto;
+  max-width: min(760px, 88%);
+  /* 外层只负责右对齐，卡片外观和留白全部交给实际文字气泡 */
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.msg.assistant {
+  max-width: 860px;
+}
+
+.empty-state {
+  padding-top: clamp(96px, 14vh, 170px);
+}
+
+.empty-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+}
+
+.empty-state h1 {
+  font-size: 25px;
+  letter-spacing: -0.025em;
+}
+
+.empty-cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: 860px;
+  gap: 10px;
+}
+
+.empty-card {
+  min-height: 102px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--bg-layer-1);
+}
+
+.composer-wrap {
+  padding: 0 30px 18px;
+}
+
+.composer-mask {
+  top: -54px;
+  height: 54px;
+}
+
+.composer {
+  max-width: var(--chat-max-width);
+  padding: 11px 12px 10px 16px;
+  border-radius: 20px;
+  background: var(--input-major);
+  box-shadow: 0 0 0 0.5px var(--border-2), 0 10px 28px rgba(0, 0, 0, 0.055);
+}
+
+.composer textarea {
+  min-height: 42px;
+  /* 首行光标中心与左侧 30px 加号按钮中心对齐 */
+  padding: 4px 6px 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.composer-attach {
+  width: 30px;
+  height: 30px;
+  margin-top: 0;
+  border-radius: 9px;
+  color: var(--label-3);
+}
+
+.composer-bar {
+  padding-top: 8px;
+}
+
+.composer-chips {
+  gap: 4px;
+}
+
+.chip,
+.mode-chip {
+  min-height: 30px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--label-2);
+}
+
+.chip:hover,
+.chip.is-open,
+.mode-chip:hover,
+.mode-chip.is-open {
+  background: var(--hover);
+}
+
+.send-button {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+.status-wrap {
+  margin-top: 8px;
+}
+
+.status-group {
+  color: var(--label-4);
+}
+
+.composer-hint {
+  max-width: var(--chat-max-width);
+  margin: 7px auto 0;
+  padding: 0 12px;
+  color: var(--label-4);
+  font-size: 11px;
+  text-align: left;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --sidebar-width: 250px;
+    --chat-max-width: 100%;
+  }
+
+  .main-header {
+    padding-left: 22px;
+  }
+
+  .chat-column {
+    padding-left: 22px;
+    padding-right: 22px;
+  }
+
+  .composer-wrap {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .empty-cards {
+    grid-template-columns: 1fr;
+    max-width: 520px;
+  }
 }

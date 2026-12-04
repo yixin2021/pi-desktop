@@ -29,7 +29,9 @@ export function ApprovalCard({ request }: { request: ApprovalRequest }): ReactEl
     <div className="approval-card">
       <div className="approval-head">
         <span className="approval-badge">
-          <Icon name="alert" size={14} />
+          <span className="approval-badge-icon">
+            <Icon name="shield-check" size={13} />
+          </span>
           需要确认
         </span>
         <span className="approval-tool">{request.toolName}</span>

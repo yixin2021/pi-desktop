@@ -131,6 +131,11 @@ const DICT: Record<string, string> = {
   '给 pi 布置一个任务': 'Ask pi to do something',
   '给 pi 布置一个任务，Enter 发送，Shift+Enter 换行':
     'Ask pi to do something — Enter to send, Shift+Enter for a new line',
+  '给 pi 布置一个任务…': 'Give pi a task…',
+  '给 pi 布置任务，Enter 加入队列': 'Give pi a task; Enter queues it',
+  'Enter 发送 · ⌘Enter 排队 · Shift+Enter 换行':
+    'Enter to send · ⌘Enter to queue · Shift+Enter for a new line',
+  'Enter 发送，Shift+Enter 换行': 'Enter to send, Shift+Enter for a new line',
   发送: 'Send',
   停止: 'Stop',
   选择模型: 'Select model',
@@ -142,6 +147,7 @@ const DICT: Record<string, string> = {
   最大: 'Max',
   最高: 'Max',
   思考强度: 'Reasoning effort',
+  关闭思考: 'Off',
   权限: 'Permissions',
   请求审批: 'Ask each time',
   帮我审批: 'Auto-approve',
@@ -424,6 +430,7 @@ const DICT: Record<string, string> = {
   按需启用: 'On demand',
   '工具：核心 4 个 + 按需搜索': 'Tools: 4 core + on-demand search',
   工具模式: 'Tool mode',
+  切换视图: 'Switch view',
   '自动（内置工具 + 按需搜索）': 'Auto (built-in tools + on-demand search)',
   手动选择: 'Choose manually',
   '子代理先拿到 read、bash、edit、write，其余工具由它自己用 find_tools 搜索、use_tools 激活。':
@@ -653,6 +660,8 @@ const DICT: Record<string, string> = {
 }
 
 const RULES: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
+  [/^运行设置 · 模式：(.+) · 权限：(.+) · 思考：(.+)$/, (m) =>
+    `Run settings · Mode: ${translate(m[1])} · ${translate(m[2])} · ${translate(m[3])}`],
   [/^(\d+)k 上下文$/, m => `${m[1]}k context`],
   // 执行轨迹标题：3 轮 · 14 个事件
   [/^(\d+) 轮 · (\d+) 个事件$/, m => `${m[1]} turns · ${m[2]} events`],

@@ -23,7 +23,7 @@ import { ProviderIcon } from './ProviderIcon'
 import { SessionTargetBar } from './SessionTargetBar'
 
 const THINKING_LABELS: Record<string, string> = {
-  off: '关闭',
+  off: '关闭思考',
   minimal: '极简',
   low: '低',
   medium: '中',
@@ -52,6 +52,12 @@ const PERMISSION_HINTS: Record<PermissionMode, string> = {
 }
 
 const PERMISSION_ORDER: PermissionMode[] = ['ask', 'auto', 'full']
+
+const PERMISSION_ICONS: Record<PermissionMode, string> = {
+  ask: 'question',
+  auto: 'check-circle',
+  full: 'lock-open'
+}
 
 function useOutsideClose(onClose: () => void) {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -173,7 +179,9 @@ function ModeMenu(): ReactElement {
     <div className="chip-wrap mode-wrap" ref={ref}>
       <button className={`mode-chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
         <Icon name="wrench" size={13} />
+        <span className="chip-section-label">工具</span>
         <span>{label}</span>
+        <Icon name="chevron-down" size={11} />
       </button>
       {open ? (
         <div className="popover mode-popover">
@@ -242,6 +250,8 @@ function ThinkingMenu(): ReactElement {
   return (
     <div className="chip-wrap" ref={ref}>
       <button className={`chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
+        <Icon name="thought" size={12} />
+        <span className="chip-section-label">思考</span>
         <span>{THINKING_LABELS[thinking] ?? thinking}</span>
         <Icon name="chevron-down" size={11} />
       </button>
@@ -298,7 +308,8 @@ function PermissionMenu(): ReactElement {
           title={`权限：${PERMISSION_LABELS[permission]}`}
           onClick={() => setOpen(!open)}
         >
-          <Icon name={permission === 'full' ? 'alert' : 'shield'} size={12} />
+          <Icon name={PERMISSION_ICONS[permission]} size={12} />
+          <span className="chip-section-label">审批</span>
           <span>{PERMISSION_LABELS[permission]}</span>
           <Icon name="chevron-down" size={11} />
         </button>
@@ -312,6 +323,9 @@ function PermissionMenu(): ReactElement {
                 type="button"
                 onClick={() => pick(mode)}
               >
+                <span className="permission-item-icon">
+                  <Icon name={PERMISSION_ICONS[mode]} size={14} />
+                </span>
                 <span className="permission-item-main">
                   <span className="permission-item-name">{PERMISSION_LABELS[mode]}</span>
                   <span className="permission-item-hint">{PERMISSION_HINTS[mode]}</span>
@@ -319,6 +333,226 @@ function PermissionMenu(): ReactElement {
                 {mode === permission ? <Icon name="check" size={13} /> : null}
               </button>
             ))}
+          </div>
+        ) : null}
+      </div>
+
+      {pendingFull ? (
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPendingFull(false)
+          }}
+        >
+          <div className="modal confirm-modal permission-confirm" role="dialog" aria-label="开启完全权限">
+            <div className="confirm-head">
+              <Icon name="alert" size={15} /> 开启完全权限？
+            </div>
+            <div className="confirm-body permission-risk">
+              <p>开启后，pi 执行任何操作都不再询问你，也不再拦截命令和文件路径。</p>
+              <ul>
+                <li>读取、修改或删除本机任意位置的文件</li>
+                <li>执行终端命令、安装软件、更改系统设置</li>
+                <li>联网访问网站，并通过已连接的应用和插件发送数据</li>
+              </ul>
+              <p className="permission-risk-warn">
+                一旦开启，误删文件、敏感信息外泄或被提示注入利用的风险都由你承担。请确认你信任当前任务和所用插件。
+              </p>
+            </div>
+            <div className="modal-foot">
+              <button className="settings-ghost" type="button" onClick={() => setPendingFull(false)}>
+                取消
+              </button>
+              <button
+                className="settings-button is-danger"
+                type="button"
+                onClick={() => {
+                  setPermission('full')
+                  setPendingFull(false)
+                }}
+              >
+                确认开启
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function RunSettingsMenu(): ReactElement {
+  const active = useAppStore((state) => state.active)
+  const thinking = useAppStore((state) => (active ? state.slices[active]?.thinking ?? 'high' : 'high'))
+  const currentModel = useAppStore((state) =>
+    active ? state.slices[active]?.currentModel ?? null : null
+  )
+  const setThinking = useAppStore((state) => state.setThinking)
+  const permission = useAppStore((state) =>
+    active ? state.slices[active]?.permission ?? 'ask' : 'ask'
+  )
+  const setPermission = useAppStore((state) => state.setPermission)
+  const modes = useAppStore((state) => state.modes)
+  const currentModeId = useAppStore((state) => state.currentModeId)
+  const hasSession = useAppStore((state) =>
+    active ? Boolean(state.slices[active]?.session) : false
+  )
+  const sessionLoading = useAppStore((state) =>
+    active ? Boolean(state.slices[active]?.sessionLoading) : false
+  )
+  const sessionModeId = useAppStore((state) => (active ? state.slices[active]?.modeId : undefined))
+  const sessionModeName = useAppStore((state) =>
+    active ? state.slices[active]?.modeName : undefined
+  )
+  const selectMode = useAppStore((state) => state.selectMode)
+  const openTools = useAppStore((state) => state.openTools)
+  const [open, setOpen] = useState(false)
+  const [pendingFull, setPendingFull] = useState(false)
+  const ref = useOutsideClose(() => setOpen(false))
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+
+  const supported = currentModel?.thinkingLevels
+  const steps = useMemo<ThinkingLevel[]>(() => {
+    if (!currentModel) return THINKING_STEPS
+    if (!currentModel.reasoning) return ['off']
+    if (!supported || supported.length === 0) return THINKING_STEPS
+    const allowed = new Set(supported)
+    const filtered = THINKING_STEPS.filter((step) => allowed.has(step))
+    return filtered.length > 0 ? filtered : THINKING_STEPS
+  }, [currentModel, supported])
+
+  const useSessionMode = hasSession && !sessionLoading
+  const activeModeId = useSessionMode ? sessionModeId : currentModeId
+  const currentMode = modes.find((mode) => mode.id === activeModeId)
+  const modeLabel =
+    currentMode?.name ?? (useSessionMode ? sessionModeName ?? '自定义' : '自动')
+
+  const pickPermission = (mode: PermissionMode): void => {
+    if (mode === 'full' && permission !== 'full') {
+      setOpen(false)
+      setPendingFull(true)
+      return
+    }
+    setPermission(mode)
+  }
+
+  return (
+    <>
+      <div className="chip-wrap" ref={ref}>
+        <button
+          className={`chip run-chip ${open ? 'is-open' : ''} ${permission === 'full' ? 'is-full' : ''}`}
+          type="button"
+          title={`运行设置 · 模式：${modeLabel} · 权限：${PERMISSION_LABELS[permission]} · 思考：${
+            THINKING_LABELS[thinking] ?? thinking
+          }`}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name={permission === 'full' ? 'alert' : 'controls'} size={13} />
+          <span>{modeLabel}</span>
+          {permission === 'auto' ? <span className="run-chip-dot" /> : null}
+          <Icon name="chevron-down" size={11} />
+        </button>
+        {open ? (
+          <div className="popover run-popover">
+            <div className="run-section">
+              <div className="popover-group run-section-title">
+                <Icon name="thought" size={13} />
+                <span>思考强度</span>
+              </div>
+              <div className="run-segment">
+                {steps.map((step) => (
+                  <button
+                    key={step}
+                    className={step === thinking ? 'is-active' : ''}
+                    type="button"
+                    onClick={() => setThinking(step)}
+                  >
+                    {THINKING_LABELS[step] ?? step}
+                  </button>
+                ))}
+              </div>
+              {currentModel && !currentModel.reasoning ? (
+                <div className="run-hint">当前模型不支持推理等级</div>
+              ) : null}
+            </div>
+
+            <div className="run-section">
+              <div className="popover-group run-section-title">
+                <Icon name="shield-check" size={13} />
+                <span>权限</span>
+              </div>
+              <div className="run-permission-list">
+                {PERMISSION_ORDER.map((mode) => (
+                  <button
+                    key={mode}
+                    className={mode === permission ? 'is-active' : ''}
+                    type="button"
+                    aria-label={PERMISSION_LABELS[mode]}
+                    title={PERMISSION_HINTS[mode]}
+                    onClick={() => pickPermission(mode)}
+                  >
+                    <span className="run-permission-icon">
+                      <Icon name={PERMISSION_ICONS[mode]} size={14} />
+                    </span>
+                    <span className="run-permission-copy">
+                      <span>{PERMISSION_LABELS[mode]}</span>
+                      <small>{PERMISSION_HINTS[mode]}</small>
+                    </span>
+                    {mode === permission ? <Icon name="check" size={13} /> : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="run-section">
+              <div className="popover-group run-section-title">
+                <Icon name="wrench" size={13} />
+                <span>工具模式</span>
+              </div>
+              <div className="run-mode-list">
+                {modes.map((mode) => (
+                  <button
+                    key={mode.id}
+                    className={`run-mode-item ${mode.id === activeModeId ? 'is-active' : ''}`}
+                    type="button"
+                    title={mode.description}
+                    onClick={() => selectMode(mode)}
+                  >
+                    <span className="run-mode-name">{mode.name}</span>
+                    <span className="run-mode-desc">
+                      {mode.description ||
+                        (mode.all
+                          ? '全部工具'
+                          : mode.auto
+                            ? '按需启用'
+                            : mode.tools.length > 0
+                              ? `${mode.tools.length} 个工具`
+                              : '不调用工具')}
+                    </span>
+                    {mode.id === activeModeId ? <Icon name="check" size={13} /> : null}
+                  </button>
+                ))}
+              </div>
+              <button
+                className="run-mode-manage"
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  openTools()
+                }}
+              >
+                <Icon name="wrench" size={12} />
+                管理工具…
+              </button>
+            </div>
           </div>
         ) : null}
       </div>
@@ -827,7 +1061,6 @@ export function Composer(): ReactElement {
           </div>
         </div>
       ) : null}
-      <SessionTargetBar />
       {queued.length > 0 ? (
         <div className="composer-queue">
           <div className="queue-head">
@@ -892,6 +1125,7 @@ export function Composer(): ReactElement {
           onDrop(event)
         }}
       >
+        <SessionTargetBar />
         {editing ? (
           <div className="composer-edit">
             <Icon name="pencil" size={12} />
@@ -923,9 +1157,10 @@ export function Composer(): ReactElement {
             rows={1}
             placeholder={
               streaming
-                ? '给 pi 布置任务，Enter 加入队列，Shift+Enter 换行'
-                : '给 pi 布置一个任务，Enter 发送，Shift+Enter 换行'
+                ? '给 pi 布置任务，Enter 加入队列'
+                : '给 pi 布置一个任务…'
             }
+            title="Enter 发送，Shift+Enter 换行"
             onChange={(event) => {
               setText(event.target.value)
               updateSuggestion(event.target.value, event.target.selectionStart ?? event.target.value.length)
@@ -940,9 +1175,9 @@ export function Composer(): ReactElement {
             <ModelMenu />
             <ThinkingMenu />
             <PermissionMenu />
+            <ModeMenu />
           </div>
           <div className="composer-actions">
-            <ModeMenu />
             {streaming ? (
               // 运行中只留停止：发消息靠 Enter，Enter 会把内容排进队列
               <button className="send-button is-stop" type="button" title="停止" onClick={abort}>
@@ -962,6 +1197,7 @@ export function Composer(): ReactElement {
           </div>
         </div>
       </div>
+      <div className="composer-hint">Enter 发送 · ⌘Enter 排队 · Shift+Enter 换行</div>
     </div>
   )
 }

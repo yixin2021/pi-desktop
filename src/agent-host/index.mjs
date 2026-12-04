@@ -2293,14 +2293,22 @@ function contextInjection() {
       return fallback
     }
   }
-  // 系统提示 + 各级 AGENTS.md：带上正文，UI 展开后直接展示注入了什么内容
+  // 系统提示：session.systemPrompt 才是实际发给模型的完整文本，
+  // 已包含 AGENTS.md、追加提示和技能目录；loader.getSystemPrompt() 只有自定义提示词文件。
   const instructions = read(() => {
     const list = []
-    const systemPrompt = loader?.getSystemPrompt?.()
-    const systemSource = read(() => loader?.getSystemPromptSource?.(), undefined)
-    if (systemPrompt) {
-      const file = systemSource?.path ?? ''
-      list.push({ name: file ? basename(file) : '系统提示', content: systemPrompt })
+    const effective = read(() => session?.systemPrompt, '')
+    if (effective) {
+      list.push({ name: '系统提示', content: String(effective) })
+    }
+    // 完整提示拿不到时，退回按来源列出；拿得到时也按文件补一遍，方便单独查看来源
+    if (!effective) {
+      const systemPrompt = loader?.getSystemPrompt?.()
+      const systemSource = read(() => loader?.getSystemPromptSource?.(), undefined)
+      if (systemPrompt) {
+        const file = systemSource?.path ?? ''
+        list.push({ name: file ? basename(file) : '系统提示', content: systemPrompt })
+      }
     }
     for (const file of read(() => loader?.getAgentsFiles?.()?.agentsFiles ?? [], [])) {
       if (file?.path) list.push({ name: basename(file.path), content: String(file.content ?? '') })
@@ -3132,8 +3140,8 @@ async function startPiSession({
     permission: permissionMode,
     context: contextInfo(),
     usage: sessionUsage(created),
-    // 只在新建会话时说明注入内容；重新打开历史会话不再重复插入
-    injection: file ? undefined : contextInjection(),
+    // 每次打开会话都上报注入清单，切换回来时仍能看到会话启动时的上下文
+    injection: contextInjection(),
     ...toolModePayload(activeToolSpec)
   })
 }

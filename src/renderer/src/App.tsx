@@ -82,45 +82,6 @@ function Header(): ReactElement {
           </span>
         ) : null}
       </div>
-      {/* 主区域视图切换：收进一个三点菜单 */}
-      <div className="header-view" ref={viewMenuRef}>
-        <button
-          className={`icon-button header-view-button ${mainView !== 'chat' ? 'is-active' : ''} ${
-            viewMenuOpen ? 'is-open' : ''
-          }`}
-          type="button"
-          title="切换视图"
-          aria-haspopup="menu"
-          aria-expanded={viewMenuOpen}
-          onClick={() => setViewMenuOpen((open) => !open)}
-        >
-          <Icon name="more" size={16} />
-          {traceRunning ? <span className="header-view-dot" /> : null}
-        </button>
-        {viewMenuOpen ? (
-          <div className="header-view-menu" role="menu">
-            {views.map((view) => (
-              <button
-                key={view.id}
-                className={mainView === view.id ? 'is-active' : ''}
-                type="button"
-                role="menuitemradio"
-                aria-checked={mainView === view.id}
-                onClick={() => {
-                  setMainView(view.id)
-                  setViewMenuOpen(false)
-                }}
-              >
-                <Icon name={view.icon} size={14} />
-                <span className="header-view-label">{view.label}</span>
-                {view.count ? <span className="header-view-count">{view.count}</span> : null}
-                {view.running ? <span className="header-view-item-dot" /> : null}
-                {mainView === view.id ? <Icon name="check" size={13} className="header-view-check" /> : null}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
       <div className="header-actions">
         {streaming ? (
           <span className="run-badge">
@@ -128,13 +89,52 @@ function Header(): ReactElement {
             运行中
           </span>
         ) : null}
+        {/* 主区域视图切换：收进一个三点菜单，紧靠右侧侧边栏按钮 */}
+        <div className="header-view" ref={viewMenuRef}>
+          <button
+            className={`icon-button header-view-button ${mainView !== 'chat' ? 'is-active' : ''} ${
+              viewMenuOpen ? 'is-open' : ''
+            }`}
+            type="button"
+            title="切换视图"
+            aria-haspopup="menu"
+            aria-expanded={viewMenuOpen}
+            onClick={() => setViewMenuOpen((open) => !open)}
+          >
+            <Icon name="more" size={16} />
+            {traceRunning ? <span className="header-view-dot" /> : null}
+          </button>
+          {viewMenuOpen ? (
+            <div className="header-view-menu" role="menu">
+              {views.map((view) => (
+                <button
+                  key={view.id}
+                  className={mainView === view.id ? 'is-active' : ''}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={mainView === view.id}
+                  onClick={() => {
+                    setMainView(view.id)
+                    setViewMenuOpen(false)
+                  }}
+                >
+                  <Icon name={view.icon} size={14} />
+                  <span className="header-view-label">{view.label}</span>
+                  {view.count ? <span className="header-view-count">{view.count}</span> : null}
+                  {view.running ? <span className="header-view-item-dot" /> : null}
+                  {mainView === view.id ? <Icon name="check" size={13} className="header-view-check" /> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
         <button
           className={`icon-button ${filePanelOpen ? 'is-active' : ''}`}
           type="button"
           title="文件与目录"
           onClick={toggleFilePanel}
         >
-          <Icon name="panel" size={15} />
+          <Icon name="sidebar" size={18} />
         </button>
       </div>
     </header>

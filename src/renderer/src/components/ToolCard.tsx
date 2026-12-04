@@ -14,6 +14,14 @@ const PHASE_LABEL: Record<ToolTraceEvent['phase'], string> = {
   end: '执行结束'
 }
 
+const PHASE_ICON: Record<ToolTraceEvent['phase'], string> = {
+  start: 'terminal',
+  update: 'arrow-down',
+  approval: 'shield-check',
+  decision: 'shield-check',
+  end: 'check'
+}
+
 function formatBytes(value: number): string {
   if (value < 1024) return `${value} B`
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
@@ -40,7 +48,9 @@ function TraceTimeline({
         const offset = running && index === lastIndex ? Math.max(0, now - startedAt) : event.offsetMs
         return (
           <li key={`${event.phase}-${event.at}-${index}`} className={`tool-trace-item is-${event.phase}`}>
-            <span className="tool-trace-dot" aria-hidden="true" />
+            <span className="tool-trace-dot" aria-hidden="true">
+              <Icon name={PHASE_ICON[event.phase]} size={8} />
+            </span>
             <span className="tool-trace-phase">{PHASE_LABEL[event.phase]}</span>
             {event.detail ? <span className="tool-trace-detail">{event.detail}</span> : null}
             {event.bytes !== undefined ? (
@@ -113,10 +123,8 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
   }, [item.output])
 
   const agentLabel = item.subagentAgent || run?.agent || item.toolName
-  // 只有「发起 → 结束」两个点的调用（find_tools、read 这类瞬时工具）画轨迹反而占地方，
-  // 有流式输出或审批环节的调用才值得展开成时间线
   const trace = item.trace ?? []
-  const hasRichTrace = trace.some((event) => event.phase !== 'start' && event.phase !== 'end')
+  const showTrace = !isSubagent && trace.length > 0
   const subagentTask = useMemo(() => {
     const args = item.args as Record<string, unknown> | undefined
     if (args && typeof args.task === 'string' && args.task.trim()) {
@@ -164,7 +172,7 @@ export function ToolCard({ item }: { item: ToolItem }): ReactElement {
               />
             </div>
           ) : null}
-          {hasRichTrace ? (
+          {showTrace ? (
             <div className="tool-section">
               <span className="tool-section-label">调用轨迹</span>
               <TraceTimeline

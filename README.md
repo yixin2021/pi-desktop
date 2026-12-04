@@ -6,9 +6,9 @@
 tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
 terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
 
-Latest release: **[v0.1.5](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.5)** (macOS arm64, unsigned).
+Latest release: **[v20261204105902.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204105902.0.0)** (macOS arm64, unsigned).
 
-![Pi Desktop](docs/screenshots/en-default.png)
+![Pi Desktop](docs/screenshots/en-home-20261204105902.png)
 
 ## What is this
 
@@ -22,7 +22,7 @@ used only for focus and send.
 
 ## Download
 
-Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.5),
+Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204105902.0.0),
 open it and drag **Pi Desktop** into `Applications`.
 
 The build is unsigned, so macOS will refuse the first launch. Either right-click the app and choose
@@ -157,19 +157,9 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
   available manually in Settings › About.
 - The bottom-left notice is hidden while Settings is open so it cannot be clipped by the full-page settings view.
 
-## Screenshots
+## More surfaces
 
-**Execution trace** — every turn with its goal, result, tool calls, failures and timing, filterable by
-errors, files, subagents and approvals.
-
-![Execution trace](docs/screenshots/en-trace.png)
-
-**Subagents** — each subagent's task, commands, changed files, review findings and full run log,
-plus a per-session view of everything launched in this conversation.
-
-![Subagents](docs/screenshots/en-subagents.png)
-
-Beyond the views above, the app also covers:
+The app also covers:
 
 - **Turn files** — every file touched in a turn, plus `@` references.
 - **File panel** — right-side tabs for diffs, files and previews.

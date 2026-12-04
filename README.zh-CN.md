@@ -6,9 +6,9 @@
 对话、工具审批、文件 Diff 与会话历史都在同一个窗口里。如果你在终端里用 pi，又想要桌面端，这就是那个应用。
 macOS · Electron · React · TypeScript。
 
-最新版本：**[v0.1.5](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.5)**（macOS arm64，未签名）。
+最新版本：**[v20261204105902.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204105902.0.0)**（macOS arm64，未签名）。
 
-![Pi Desktop](docs/screenshots/en-default.png)
+![Pi Desktop](docs/screenshots/en-home-20261204105902.png)
 
 ## 这是什么
 
@@ -20,7 +20,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 下载安装
 
-从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v0.1.5) 下载 `.dmg`，打开后把
+从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204105902.0.0) 下载 `.dmg`，打开后把
 **Pi Desktop** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
@@ -134,18 +134,9 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - 没有新版本时提示「已经是最新版本」，几秒后自动收起；设置 › 关于 里也能手动触发同一套检查。
 - 打开设置时左下角更新提示会隐藏，避免被全屏设置页遮挡。
 
-## 界面截图
+## 更多界面
 
-**执行轨迹**：按轮展示目标、结果、工具调用、失败与耗时，可按错误、文件、子代理、审批过滤。
-
-![执行轨迹](docs/screenshots/en-trace.png)
-
-**子代理**：每个子代理的任务、执行的命令、改动文件、评审结论与完整运行记录，
-也能在当前会话里看到所有已启动的子代理。
-
-![子代理](docs/screenshots/en-subagents.png)
-
-除上面的亮点页面外，还包含这些功能：
+应用还包含这些功能：
 
 - **本轮文件**：查看本轮改动的全部文件，并支持 `@` 引用。
 - **文件面板**：右侧多标签展示 Diff、文件内容与预览。

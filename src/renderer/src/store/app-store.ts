@@ -1007,6 +1007,7 @@ export const useAppStore = create<AppState>((set, get) => {
                 ...(
                   [
                     ['skills', injection.skills],
+                    ['prompts', injection.prompts],
                     ['extensions', injection.extensions]
                   ] as const
                 )

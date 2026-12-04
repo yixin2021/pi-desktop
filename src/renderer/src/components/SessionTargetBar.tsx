@@ -242,16 +242,17 @@ export function SessionTargetBar(): ReactElement | null {
                 </div>
               ) : null}
             </div>
-
-            <label className="target-worktree" title="在项目同级创建独立目录，原目录不受影响">
-              <input
-                type="checkbox"
-                checked={target.worktree}
-                onChange={(event) => setSessionTarget({ worktree: event.target.checked })}
-              />
-              <span>worktree</span>
-            </label>
           </>
+        ) : null}
+        {isRepo ? (
+          <label className="target-worktree" title="在项目同级创建独立目录，原目录不受影响">
+            <input
+              type="checkbox"
+              checked={target.worktree}
+              onChange={(event) => setSessionTarget({ worktree: event.target.checked })}
+            />
+            <span>worktree</span>
+          </label>
         ) : null}
       </div>
     </div>

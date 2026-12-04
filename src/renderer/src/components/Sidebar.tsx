@@ -459,17 +459,6 @@ export function Sidebar(): ReactElement {
             }
           }}
         >
-          <button
-            className={`ws-chevron ${isExpanded ? 'is-open' : ''}`}
-            type="button"
-            title={isExpanded ? '收起会话' : '展开会话'}
-            onClick={(event) => {
-              event.stopPropagation()
-              toggleExpanded(path)
-            }}
-          >
-            <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11} />
-          </button>
           {/* 拖动把手：只提示「可以拖」，实际拖动由整行承担，避免小目标难抓 */}
           {draggable ? (
             <span className="ws-grip" title="拖动调整项目顺序" aria-hidden="true">
@@ -489,7 +478,7 @@ export function Sidebar(): ReactElement {
               void createSession({ workspace: path })
             }}
           >
-            <Icon name="plus" size={11} />
+            <Icon name="plus" size={13} />
           </button>
           {scratch ? null : (
             <button
@@ -501,7 +490,7 @@ export function Sidebar(): ReactElement {
                 void closeWorkspace(path)
               }}
             >
-              <Icon name="x" size={10} />
+              <Icon name="x" size={12} />
             </button>
           )}
         </div>
@@ -604,7 +593,7 @@ export function Sidebar(): ReactElement {
               else setSearchOpen(true)
             }}
           >
-            <Icon name="search" size={13} />
+            <Icon name="search" size={15} />
           </button>
           <button
             className={`ws-action ${sidebarMode === 'flat' ? 'is-active' : ''}`}
@@ -615,7 +604,7 @@ export function Sidebar(): ReactElement {
               setSidebarMode(sidebarMode === 'flat' ? 'grouped' : 'flat')
             }}
           >
-            <Icon name={sidebarMode === 'flat' ? 'layers' : 'list'} size={13} />
+            <Icon name={sidebarMode === 'flat' ? 'layers' : 'list'} size={15} />
           </button>
           <button
             className="ws-action"
@@ -626,7 +615,7 @@ export function Sidebar(): ReactElement {
               void chooseWorkspace()
             }}
           >
-            <Icon name="plus" size={13} />
+            <Icon name="plus" size={15} />
           </button>
         </div>
         {searchOpen ? (
@@ -637,7 +626,7 @@ export function Sidebar(): ReactElement {
               closeSearch()
             }}
           >
-            <Icon name="search" size={13} />
+            <Icon name="search" size={14} />
             <input
               autoFocus
               value={search}
@@ -649,7 +638,7 @@ export function Sidebar(): ReactElement {
             />
             {search ? (
               <button type="button" title="清除" onClick={() => setSearch('')}>
-                <Icon name="x" size={11} />
+                <Icon name="x" size={12} />
               </button>
             ) : null}
           </div>

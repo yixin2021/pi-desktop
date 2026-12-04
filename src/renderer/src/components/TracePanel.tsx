@@ -30,11 +30,13 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
 
 function iconOf(event: TraceEvent): string {
   if (event.kind === 'tool') {
+    if (isApproval(event)) return 'shield-check'
     const name = event.label.toLowerCase()
     if (name.includes('bash') || name.includes('shell')) return 'terminal'
     if (name.includes('edit') || name.includes('write')) return 'file'
     if (name.includes('read') || name.includes('grep') || name.includes('find')) return 'search'
     if (name.includes('web') || name.includes('fetch')) return 'external'
+    if (name.includes('memory')) return 'sparkle'
   }
   return KIND_META[event.kind].icon
 }
@@ -211,7 +213,9 @@ function StepRow({
       onClick={onSelect}
       title={`${event.label}${event.detail ? ` · ${event.detail}` : ''}`}
     >
-      <span className="trace-step-icon">
+      <span
+        className={`trace-step-icon ${isApproval(event) ? 'is-approval' : event.kind === 'tool' ? 'is-tool' : ''}`}
+      >
         <Icon name={iconOf(event)} size={11} />
       </span>
       <span className="trace-step-name">{event.label}</span>
