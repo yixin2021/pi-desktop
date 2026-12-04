@@ -10,7 +10,20 @@
  */
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  watch as watchFs,
+  writeFileSync
+} from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -219,8 +232,98 @@ const alwaysAllow = new Set()
 let runTurnFiles = new Map()
 const pendingDiffTasks = new Set()
 let sessionCounter = 0
+let workspaceWatcher = null
+let watchedWorkspace = null
+let changedFilesTimer = null
+const changedFilesSincePrompt = new Set()
+
+const IGNORED_WATCH_SEGMENTS = new Set([
+  'node_modules',
+  'dist',
+  'out',
+  'build',
+  'coverage',
+  '.git',
+  '.pi',
+  '.next',
+  '.cache'
+])
 
 // ---------------------------------------------------------------- 工具函数
+
+function normalizeChangedFilePath(file) {
+  const raw = String(file ?? '').replace(/\\/g, '/').replace(/^\.\/+/, '')
+  if (!raw || !cwd) return null
+  if (!isAbsolute(raw)) return raw
+  const rel = relative(resolve(cwd), raw).replace(/\\/g, '/')
+  return rel && rel !== '..' && !rel.startsWith('../') ? rel : null
+}
+
+function shouldIgnoreChangedFile(file) {
+  return file
+    .split('/')
+    .filter(Boolean)
+    .some((part) => part.startsWith('.') || IGNORED_WATCH_SEGMENTS.has(part))
+}
+
+function flushChangedFiles() {
+  changedFilesTimer = null
+  if (changedFilesSincePrompt.size === 0) return
+  send({ type: 'file-changes', files: [...changedFilesSincePrompt].sort() })
+}
+
+function noteChangedFile(file) {
+  const rel = normalizeChangedFilePath(file)
+  if (!rel || shouldIgnoreChangedFile(rel) || changedFilesSincePrompt.has(rel)) return
+  try {
+    if (!statSync(resolve(cwd, rel)).isFile()) return
+  } catch {
+    return
+  }
+  changedFilesSincePrompt.add(rel)
+  if (changedFilesTimer) clearTimeout(changedFilesTimer)
+  changedFilesTimer = setTimeout(flushChangedFiles, 180)
+}
+
+function consumeChangedFiles() {
+  if (changedFilesTimer) {
+    clearTimeout(changedFilesTimer)
+    changedFilesTimer = null
+  }
+  const files = [...changedFilesSincePrompt].sort()
+  changedFilesSincePrompt.clear()
+  if (files.length > 0) send({ type: 'file-changes', files: [] })
+  return files
+}
+
+function stopWorkspaceWatcher() {
+  workspaceWatcher?.close?.()
+  workspaceWatcher = null
+  watchedWorkspace = null
+  if (changedFilesTimer) {
+    clearTimeout(changedFilesTimer)
+    changedFilesTimer = null
+  }
+  changedFilesSincePrompt.clear()
+}
+
+function startWorkspaceWatcher(root) {
+  if (!root) return
+  const nextRoot = resolve(root)
+  if (workspaceWatcher && watchedWorkspace === nextRoot) return
+  stopWorkspaceWatcher()
+  try {
+    workspaceWatcher = watchFs(nextRoot, { recursive: true }, (_eventType, filename) => {
+      if (!filename || promptActive) return
+      noteChangedFile(String(filename))
+    })
+    workspaceWatcher.on('error', (error) => log('workspace watch failed', String(error)))
+    watchedWorkspace = nextRoot
+  } catch (error) {
+    log('workspace watch unavailable', String(error))
+  }
+  send({ type: 'file-changes', files: [] })
+}
 
 /** 模型实际可选的思考档位：thinkingLevelMap 里值为 null 的档位不支持 */
 const ALL_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
@@ -1536,6 +1639,33 @@ async function sendFilePreview(file) {
   }
 }
 
+async function writeWorkspaceFile(file, content) {
+  if (!cwd) throw new Error('没有工作区')
+  const root = realpathSync(cwd)
+  const real = realpathSync(resolve(cwd, file))
+  if (!insideDir(root, real)) throw new Error('只能编辑工作区内的文件')
+  const info = statSync(real)
+  if (!info.isFile()) throw new Error('不是文件')
+  const current = readFileSync(real)
+  if (current.subarray(0, 8000).includes(0)) throw new Error('二进制文件不能编辑')
+  if (info.size > FILE_PREVIEW_LIMIT) throw new Error('文件超过 256 KB，不能在内置编辑器中保存')
+  const text = String(content ?? '')
+  if (text.includes('\0')) throw new Error('二进制文件不能编辑')
+  if (Buffer.byteLength(text, 'utf8') > FILE_PREVIEW_LIMIT) {
+    throw new Error('文件超过 256 KB，不能在内置编辑器中保存')
+  }
+  writeFileSync(real, text, 'utf8')
+  // AI 运行时文件监听会暂停，内置编辑器的保存需要显式记入下一轮上下文。
+  noteChangedFile(file)
+  return {
+    type: 'file-save-result',
+    // 返回请求中的路径键，避免 macOS /tmp -> /private/tmp 等 realpath 差异导致前端对不回标签页
+    path: String(file),
+    content: text,
+    size: Buffer.byteLength(text, 'utf8')
+  }
+}
+
 async function createPackageManager() {
   const { DefaultPackageManager, SettingsManager, getAgentDir } = await ensureSdk()
   const agentDir = getAgentDir()
@@ -2613,15 +2743,27 @@ const MAX_INLINE_TOTAL_BYTES = 512 * 1024
  * - 外部文本 → <file name="绝对路径">正文</file>
  * - 对话片段 → 引用块
  * - 图片 → 走 prompt 的 images 参数，这里只留一行说明
+ * - 文件变更 → 只附路径，要求模型重新读取磁盘上的最新内容
  */
-function composePromptWithRefs(text, command) {
+function composePromptWithRefs(text, command, changedFiles = []) {
   const refs = Array.isArray(command.refs) ? command.refs : []
   const attachments = Array.isArray(command.attachments) ? command.attachments : []
   const body = String(text ?? '')
-  if (refs.length === 0 && attachments.length === 0) return body
+  if (refs.length === 0 && attachments.length === 0 && changedFiles.length === 0) return body
 
   const blocks = []
   let total = 0
+  if (changedFiles.length > 0) {
+    blocks.push(
+      [
+        '<workspace_changes>',
+        'The user changed these workspace files after the previous prompt.',
+        'Read their current contents from disk before relying on remembered versions, editing them, or making claims about them:',
+        ...changedFiles.map((file) => `- ${file}`),
+        '</workspace_changes>'
+      ].join('\n')
+    )
+  }
   for (const ref of refs) {
     if (!ref || ref.error) continue
     if (ref.kind === 'file' && ref.relPath) {
@@ -3079,6 +3221,7 @@ async function startPiSession({
 
   cwd = newCwd ?? cwd
   if (!cwd) throw new Error('缺少工作区路径')
+  startWorkspaceWatcher(cwd)
 
   const agentDir = getAgentDir()
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
@@ -3150,6 +3293,7 @@ async function handlePi(command) {
   switch (command.type) {
     case 'init': {
       cwd = command.cwd
+      startWorkspaceWatcher(cwd)
       if (command.model) preferredDefaultModel = command.model
       await ensureRuntime()
       await ensureDefaultSubagents()
@@ -3290,6 +3434,17 @@ async function handlePi(command) {
     }
     case 'read-file':
       await sendFilePreview(command.path)
+      break
+    case 'write-file':
+      try {
+        send(await writeWorkspaceFile(command.path, command.content))
+      } catch (error) {
+        send({
+          type: 'file-save-result',
+          path: command.path,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
       break
     case 'list-tree': {
       const dir = listDirectory(command.path)
@@ -3445,6 +3600,7 @@ async function handlePi(command) {
       await session?.compact?.()
       break
     case 'shutdown':
+      stopWorkspaceWatcher()
       disposeSession()
       process.exit(0)
       break
@@ -3459,7 +3615,8 @@ async function submitPrompt(command) {
     await truncateSessionForEdit(command.editEntryId, !!command.replaceLast)
   }
   const baseText = command.skill ? await promptWithSkill(command.skill, command.text) : command.text
-  const text = composePromptWithRefs(baseText, command)
+  const changedFiles = consumeChangedFiles()
+  const text = composePromptWithRefs(baseText, command, changedFiles)
   const previousUserId = lastUserEntryId()
   const images = Array.isArray(command.images)
     ? command.images
@@ -3537,6 +3694,7 @@ async function handleMock(command) {
   switch (command.type) {
     case 'init':
       cwd = command.cwd
+      startWorkspaceWatcher(cwd)
       send({ type: 'ready', node: process.versions.node, mode: 'mock', cwd })
       send({
         type: 'models',
@@ -3583,6 +3741,14 @@ async function handleMock(command) {
     case 'read-file':
       send({ type: 'file-preview', path: command.path, content: '', size: 0, truncated: false, binary: false })
       break
+    case 'write-file':
+      send({
+        type: 'file-save-result',
+        path: command.path,
+        content: command.content,
+        size: Buffer.byteLength(command.content, 'utf8')
+      })
+      break
     case 'list-tree':
       send({ type: 'tree-entries', path: command.path ?? '', entries: [] })
       break
@@ -3614,6 +3780,7 @@ async function handleMock(command) {
       })
       break
     case 'prompt':
+      consumeChangedFiles()
       send({ type: 'run-start' })
       await mockRun(command.text)
       break
@@ -3629,6 +3796,7 @@ async function handleMock(command) {
       break
     }
     case 'shutdown':
+      stopWorkspaceWatcher()
       process.exit(0)
       break
     default:

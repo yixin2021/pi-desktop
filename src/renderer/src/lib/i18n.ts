@@ -223,6 +223,15 @@ const DICT: Record<string, string> = {
   '新建会话时可选的工作方式；内置模式不可修改':
     'How new chats work; built-in modes cannot be edited',
   编辑: 'Edit',
+  编辑文件: 'Edit file',
+  编辑文件内容: 'Edit file contents',
+  保存文件: 'Save file',
+  '保存中…': 'Saving…',
+  未保存: 'Unsaved',
+  '放弃未保存的修改？': 'Discard unsaved changes?',
+  '有未保存的文件修改，切换项目会丢失这些修改。继续？':
+    'This file has unsaved changes. Switching projects will discard them. Continue?',
+  文件有更新: 'Files updated',
   删除: 'Delete',
   取消: 'Cancel',
   保存: 'Save',

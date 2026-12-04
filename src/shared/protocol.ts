@@ -527,6 +527,7 @@ export type HostCommand =
   | { type: 'list-files'; query?: string }
   | { type: 'list-dir'; path?: string }
   | { type: 'read-file'; path: string }
+  | { type: 'write-file'; path: string; content: string }
   | { type: 'list-tree'; path?: string }
   | { type: 'context-details' }
   | { type: 'abort' }
@@ -667,6 +668,14 @@ export type HostEvent =
   | { type: 'files'; files: WorkspaceFile[] }
   | { type: 'dir-entries'; path: string; entries: DirEntry[] }
   | ({ type: 'file-preview' } & FilePreview)
+  | {
+      type: 'file-save-result'
+      path: string
+      content?: string
+      size?: number
+      error?: string
+    }
+  | { type: 'file-changes'; files: string[] }
   | { type: 'tree-entries'; path: string; entries: DirEntry[] }
   | { type: 'context-details'; details: ContextDetails }
   | {

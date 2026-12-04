@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Locale } from '../lib/i18n'
+import { translate, type Locale } from '../lib/i18n'
 import type {
   ApprovalRequest,
   ArchivedSession,
@@ -249,6 +249,13 @@ interface AppState {
   activeFile: string | null
   filePreviews: Record<string, FilePreview>
   filePreviewLoading: Record<string, boolean>
+  /** 正在编辑的文件草稿，与磁盘预览分开保存，后台刷新不能覆盖 */
+  fileDrafts: Record<string, string>
+  fileEditing: Record<string, boolean>
+  fileSaving: Record<string, boolean>
+  fileSaveErrors: Record<string, string | null>
+  /** 自上一轮提问后发生变化、尚未同步给 AI 的文件（按工作区分组） */
+  fileChanges: Record<string, string[]>
   treeEntries: Record<string, DirEntry[]>
   treeLoading: Record<string, boolean>
   treeError: string | null
@@ -395,6 +402,10 @@ interface AppState {
   activateFile: (path: string) => void
   closeFile: (path: string) => void
   reloadFile: (path: string) => void
+  startFileEdit: (path: string) => void
+  setFileDraft: (path: string, content: string) => void
+  cancelFileEdit: (path: string) => void
+  saveFile: (path: string) => void
   showTree: () => void
   setComposerDraft: (text: string) => void
   referenceFiles: (paths: string[]) => void
@@ -790,6 +801,11 @@ export const useAppStore = create<AppState>((set, get) => {
     activeFile: null,
     filePreviews: {},
     filePreviewLoading: {},
+    fileDrafts: {},
+    fileEditing: {},
+    fileSaving: {},
+    fileSaveErrors: {},
+    fileChanges: {},
     treeEntries: {},
     treeLoading: {},
     treeError: null,
@@ -1139,6 +1155,41 @@ export const useAppStore = create<AppState>((set, get) => {
           }))
           break
         }
+        case 'file-save-result': {
+          if (workspace !== get().active) break
+          const key = fileKey(workspace, event.path)
+          set((state) => {
+            const fileEditing = { ...state.fileEditing }
+            const fileSaving = { ...state.fileSaving }
+            const fileSaveErrors = { ...state.fileSaveErrors }
+            const fileDrafts = { ...state.fileDrafts }
+            if (event.error) {
+              fileSaving[key] = false
+              fileSaveErrors[key] = event.error
+              return { fileSaving, fileSaveErrors }
+            }
+            const filePreviews = { ...state.filePreviews }
+            const current = filePreviews[key]
+            if (current) {
+              filePreviews[key] = {
+                ...current,
+                content: event.content ?? state.fileDrafts[key] ?? current.content,
+                size: event.size ?? current.size
+              }
+            }
+            delete fileEditing[key]
+            delete fileSaving[key]
+            delete fileSaveErrors[key]
+            delete fileDrafts[key]
+            return { filePreviews, fileEditing, fileSaving, fileSaveErrors, fileDrafts }
+          })
+          break
+        }
+        case 'file-changes':
+          set((state) => ({
+            fileChanges: { ...state.fileChanges, [workspace]: event.files }
+          }))
+          break
         case 'tree-entries':
           // 关键：目录树是全局状态。切项目时旧工作区的 list-tree 可能还在路上，
           // 不校验归属就会把新项目的树覆盖成旧项目的文件列表。
@@ -1611,6 +1662,15 @@ export const useAppStore = create<AppState>((set, get) => {
     async switchWorkspace(workspace) {
       const current = get()
       if (current.active === workspace) return
+      const hasUnsavedFiles = Object.entries(current.fileDrafts).some(
+        ([path, draft]) => draft !== current.filePreviews[path]?.content
+      )
+      if (
+        hasUnsavedFiles &&
+        !window.confirm(translate('有未保存的文件修改，切换项目会丢失这些修改。继续？'))
+      ) {
+        return
+      }
       // 快速连点多个项目时，只有最后一次切换应该落地
       const seq = ++switchSeq
       ensureSlice(workspace)
@@ -1640,6 +1700,10 @@ export const useAppStore = create<AppState>((set, get) => {
         openFiles: [],
         filePreviews: {},
         filePreviewLoading: {},
+        fileDrafts: {},
+        fileEditing: {},
+        fileSaving: {},
+        fileSaveErrors: {},
         treeEntries: {},
         treeLoading: {},
         treeError: null
@@ -2185,7 +2249,24 @@ export const useAppStore = create<AppState>((set, get) => {
       delete filePreviews[path]
       const filePreviewLoading = { ...state.filePreviewLoading }
       delete filePreviewLoading[path]
-      set({ openFiles, activeFile, filePreviews, filePreviewLoading })
+      const fileDrafts = { ...state.fileDrafts }
+      const fileEditing = { ...state.fileEditing }
+      const fileSaving = { ...state.fileSaving }
+      const fileSaveErrors = { ...state.fileSaveErrors }
+      delete fileDrafts[path]
+      delete fileEditing[path]
+      delete fileSaving[path]
+      delete fileSaveErrors[path]
+      set({
+        openFiles,
+        activeFile,
+        filePreviews,
+        filePreviewLoading,
+        fileDrafts,
+        fileEditing,
+        fileSaving,
+        fileSaveErrors
+      })
     },
 
     reloadFile(path) {
@@ -2193,6 +2274,51 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!workspace) return
       set((state) => ({ filePreviewLoading: { ...state.filePreviewLoading, [path]: true } }))
       window.pi.send(workspace, { type: 'read-file', path })
+    },
+
+    startFileEdit(path) {
+      const state = get()
+      const preview = state.filePreviews[path]
+      if (!preview || preview.content === null || preview.binary || preview.truncated || preview.error) {
+        return
+      }
+      set({
+        fileEditing: { ...state.fileEditing, [path]: true },
+        fileDrafts: { ...state.fileDrafts, [path]: preview.content },
+        fileSaveErrors: { ...state.fileSaveErrors, [path]: null }
+      })
+    },
+
+    setFileDraft(path, content) {
+      set((state) => ({
+        fileDrafts: { ...state.fileDrafts, [path]: content },
+        fileSaveErrors: { ...state.fileSaveErrors, [path]: null }
+      }))
+    },
+
+    cancelFileEdit(path) {
+      if (get().fileSaving[path]) return
+      set((state) => {
+        const fileDrafts = { ...state.fileDrafts }
+        const fileEditing = { ...state.fileEditing }
+        const fileSaveErrors = { ...state.fileSaveErrors }
+        delete fileDrafts[path]
+        delete fileEditing[path]
+        delete fileSaveErrors[path]
+        return { fileDrafts, fileEditing, fileSaveErrors }
+      })
+    },
+
+    saveFile(path) {
+      const state = get()
+      const workspace = state.active
+      const content = state.fileDrafts[path]
+      if (!workspace || content === undefined || state.fileSaving[path]) return
+      set({
+        fileSaving: { ...state.fileSaving, [path]: true },
+        fileSaveErrors: { ...state.fileSaveErrors, [path]: null }
+      })
+      window.pi.send(workspace, { type: 'write-file', path, content })
     },
 
     showTree() {

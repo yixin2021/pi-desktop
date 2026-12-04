@@ -9,6 +9,14 @@ interface FileViewerProps {
   preview: FilePreview
   /** 用于判断语言与 Markdown 的文件路径 */
   path: string
+  editing: boolean
+  draft?: string
+  saving: boolean
+  saveError: string | null
+  onStartEdit: () => void
+  onDraftChange: (content: string) => void
+  onCancelEdit: () => void
+  onSave: () => void
   onSelectText?: (event: React.MouseEvent<HTMLElement>) => void
 }
 
@@ -129,15 +137,87 @@ function CodeView({
   )
 }
 
-export function FileViewer({ preview, path, onSelectText }: FileViewerProps): ReactElement {
+function CodeEditor({
+  code,
+  path,
+  onChange
+}: {
+  code: string
+  path: string
+  onChange: (content: string) => void
+}): ReactElement {
+  const railRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const lines = useMemo(() => code.split('\n'), [code])
+
+  useEffect(() => {
+    const input = inputRef.current
+    const rail = railRef.current
+    if (!input || !rail) return
+    rail.scrollTop = 0
+    input.scrollTop = 0
+    input.scrollLeft = 0
+  }, [path])
+
+  const insertTab = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key !== 'Tab' || event.metaKey || event.ctrlKey || event.altKey) return
+    event.preventDefault()
+    const input = event.currentTarget
+    const start = input.selectionStart
+    const end = input.selectionEnd
+    input.setRangeText('  ', start, end, 'end')
+    onChange(input.value)
+    requestAnimationFrame(() => input.setSelectionRange(start + 2, start + 2))
+  }
+
+  return (
+    <div className="code-editor" data-no-i18n>
+      <div className="code-editor-rail" ref={railRef} aria-hidden="true">
+        {lines.map((_, index) => (
+          <span key={index}>{index + 1}</span>
+        ))}
+      </div>
+      <textarea
+        ref={inputRef}
+        className="code-editor-input"
+        aria-label="编辑文件内容"
+        value={code}
+        wrap="off"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        onChange={(event) => onChange(event.currentTarget.value)}
+        onKeyDown={insertTab}
+        onScroll={(event) => {
+          if (railRef.current) railRef.current.scrollTop = event.currentTarget.scrollTop
+        }}
+      />
+    </div>
+  )
+}
+
+export function FileViewer({
+  preview,
+  path,
+  editing,
+  draft,
+  saving,
+  saveError,
+  onStartEdit,
+  onDraftChange,
+  onCancelEdit,
+  onSave,
+  onSelectText
+}: FileViewerProps): ReactElement {
   const isMarkdown = /\.(md|mdx|markdown)$/i.test(path)
   const [mode, setMode] = useState<'preview' | 'source'>(isMarkdown ? 'preview' : 'source')
+  const canEdit = preview.content !== null && !preview.binary && !preview.truncated && !preview.error
 
   useEffect(() => {
     setMode(/\.(md|mdx|markdown)$/i.test(path) ? 'preview' : 'source')
   }, [path])
 
-  const content = preview.content ?? ''
+  const content = editing ? (draft ?? preview.content ?? '') : (preview.content ?? '')
   const language = languageOf(path)
 
   return (
@@ -146,7 +226,7 @@ export function FileViewer({ preview, path, onSelectText }: FileViewerProps): Re
         <span className="file-panel-name">{path.split('/').pop()}</span>
         <span className="file-panel-path mono">{preview.path}</span>
         <span className="file-lang">{language}</span>
-        {isMarkdown ? (
+        {isMarkdown && !editing ? (
           <span className="file-mode-switch" role="group" aria-label="Markdown 显示模式">
             <button
               className={mode === 'preview' ? 'is-active' : ''}
@@ -164,10 +244,31 @@ export function FileViewer({ preview, path, onSelectText }: FileViewerProps): Re
             </button>
           </span>
         ) : null}
+        {editing ? (
+          <span className="file-edit-actions">
+            <button type="button" disabled={saving} onClick={onCancelEdit}>
+              取消
+            </button>
+            <button className="is-primary" type="button" disabled={saving} onClick={onSave}>
+              {saving ? <span className="spinner" /> : <Icon name="check" size={11} />}
+              {saving ? '保存中…' : '保存'}
+            </button>
+          </span>
+        ) : canEdit ? (
+          <button className="file-edit-button" type="button" onClick={onStartEdit}>
+            <Icon name="pencil" size={11} />
+            编辑
+          </button>
+        ) : null}
         <span className="file-panel-size">{formatSize(preview.size)}</span>
       </div>
       {preview.binary ? (
         <div className="file-panel-empty">二进制文件，无法预览</div>
+      ) : editing ? (
+        <>
+          {saveError ? <div className="file-save-error">{saveError}</div> : null}
+          <CodeEditor code={content} path={path} onChange={onDraftChange} />
+        </>
       ) : mode === 'preview' && isMarkdown ? (
         <div className="file-markdown" data-no-i18n>
           <Markdown text={content} />

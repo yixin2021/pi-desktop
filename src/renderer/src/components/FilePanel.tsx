@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useAppStore, DEFAULT_FILE_PANEL_WIDTH } from '../store/app-store'
+import { translate } from '../lib/i18n'
 import { FileViewer } from './FileViewer'
 import { Icon } from './Icon'
 
@@ -18,6 +19,10 @@ export function FilePanel(): ReactElement | null {
   const activeFile = useAppStore((state) => state.activeFile)
   const previews = useAppStore((state) => state.filePreviews)
   const previewLoading = useAppStore((state) => state.filePreviewLoading)
+  const fileDrafts = useAppStore((state) => state.fileDrafts)
+  const fileEditing = useAppStore((state) => state.fileEditing)
+  const fileSaving = useAppStore((state) => state.fileSaving)
+  const fileSaveErrors = useAppStore((state) => state.fileSaveErrors)
   const treeEntries = useAppStore((state) => state.treeEntries)
   const treeLoading = useAppStore((state) => state.treeLoading)
   const workspace = useAppStore((state) => state.active)
@@ -25,6 +30,10 @@ export function FilePanel(): ReactElement | null {
   const activateFile = useAppStore((state) => state.activateFile)
   const closeFile = useAppStore((state) => state.closeFile)
   const reloadFile = useAppStore((state) => state.reloadFile)
+  const startFileEdit = useAppStore((state) => state.startFileEdit)
+  const setFileDraft = useAppStore((state) => state.setFileDraft)
+  const cancelFileEdit = useAppStore((state) => state.cancelFileEdit)
+  const saveFile = useAppStore((state) => state.saveFile)
   const showTree = useAppStore((state) => state.showTree)
   const close = useAppStore((state) => state.closeFilePanel)
   const loadTree = useAppStore((state) => state.loadTree)
@@ -104,10 +113,33 @@ export function FilePanel(): ReactElement | null {
     if (treeEntries[''] === undefined && !treeLoading['']) loadTree('')
   }, [open, activeFile, treeEntries, treeLoading, loadTree])
 
+  useEffect(() => {
+    if (!open || !activeFile || !fileEditing[activeFile]) return
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        saveFile(activeFile)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, activeFile, fileEditing, saveFile])
+
   if (!open) return null
 
   const preview = activeFile ? previews[activeFile] : undefined
   const loading = activeFile ? !!previewLoading[activeFile] : false
+  const isDirty = (path: string): boolean =>
+    fileDrafts[path] !== undefined && fileDrafts[path] !== previews[path]?.content
+  const requestCloseFile = (path: string): void => {
+    if (isDirty(path) && !window.confirm(translate('放弃未保存的修改？'))) return
+    closeFile(path)
+  }
+  const requestClosePanel = (): void => {
+    const hasUnsaved = openFiles.some(isDirty)
+    if (hasUnsaved && !window.confirm(translate('放弃未保存的修改？'))) return
+    close()
+  }
   const absolutePath = (path: string): string => {
     if (!workspace || !path) return ''
     if (path.startsWith('/')) return path
@@ -251,17 +283,22 @@ export function FilePanel(): ReactElement | null {
             文件
           </button>
           {openFiles.map((path) => (
-            <div key={path} className={`file-tab ${activeFile === path ? 'is-active' : ''}`} title={path}>
+            <div
+              key={path}
+              className={`file-tab ${activeFile === path ? 'is-active' : ''}`}
+              title={isDirty(path) ? `${path} · 未保存` : path}
+            >
               <button className="file-tab-label" type="button" onClick={() => activateFile(path)}>
                 {path.split('/').pop()}
               </button>
+              {isDirty(path) ? <span className="file-tab-dirty" title="未保存" /> : null}
               <button
                 className="file-tab-close"
                 type="button"
                 title="关闭"
                 onClick={(event) => {
                   event.stopPropagation()
-                  closeFile(path)
+                  requestCloseFile(path)
                 }}
               >
                 <Icon name="x" size={10} />
@@ -300,14 +337,14 @@ export function FilePanel(): ReactElement | null {
               <Icon name={fullscreen ? 'collapse' : 'expand'} size={14} />
             </button>
           ) : null}
-          <button className="icon-button" type="button" title="关闭" onClick={close}>
+          <button className="icon-button" type="button" title="关闭" onClick={requestClosePanel}>
             <Icon name="x" size={14} />
           </button>
         </div>
       </header>
 
       {activeFile ? (
-        <div className="file-panel-body">
+        <div className={`file-panel-body ${fileEditing[activeFile] ? 'is-editor' : ''}`}>
           {loading ? (
             <div className="file-panel-empty">
               <span className="spinner" />
@@ -318,7 +355,19 @@ export function FilePanel(): ReactElement | null {
           ) : preview.error ? (
             <div className="file-panel-empty is-error">{preview.error}</div>
           ) : (
-            <FileViewer preview={preview} path={activeFile} onSelectText={onSelectText} />
+            <FileViewer
+              preview={preview}
+              path={activeFile}
+              editing={!!fileEditing[activeFile]}
+              draft={fileDrafts[activeFile]}
+              saving={!!fileSaving[activeFile]}
+              saveError={fileSaveErrors[activeFile] ?? null}
+              onStartEdit={() => startFileEdit(activeFile)}
+              onDraftChange={(content) => setFileDraft(activeFile, content)}
+              onCancelEdit={() => cancelFileEdit(activeFile)}
+              onSave={() => saveFile(activeFile)}
+              onSelectText={onSelectText}
+            />
           )}
         </div>
       ) : (

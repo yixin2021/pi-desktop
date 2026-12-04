@@ -22,6 +22,8 @@ import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { SessionTargetBar } from './SessionTargetBar'
 
+const EMPTY_CHANGED_FILES: string[] = []
+
 const THINKING_LABELS: Record<string, string> = {
   off: '关闭思考',
   minimal: '极简',
@@ -690,6 +692,9 @@ export function Composer(): ReactElement {
   const text = useAppStore((state) => state.composerDraft)
   const setText = useAppStore((state) => state.setComposerDraft)
   const refs = useAppStore((state) => state.composerRefs ?? EMPTY_REFS)
+  const changedFiles = useAppStore((state) =>
+    state.active ? state.fileChanges[state.active] ?? EMPTY_CHANGED_FILES : EMPTY_CHANGED_FILES
+  )
   const removeRef = useAppStore((state) => state.removeRef)
   const addRefFiles = useAppStore((state) => state.addRefFiles)
   const pickRefFiles = useAppStore((state) => state.pickRefFiles)
@@ -1126,6 +1131,22 @@ export function Composer(): ReactElement {
         }}
       >
         <SessionTargetBar />
+        {changedFiles.length > 0 ? (
+          <div
+            className="composer-file-changes"
+            role="status"
+            title={changedFiles.join('\n')}
+          >
+            <Icon name="refresh" size={11} />
+            <span className="composer-file-changes-label">文件有更新</span>
+            <span className="composer-file-changes-paths mono">
+              {changedFiles.slice(0, 2).join(' · ')}
+            </span>
+            {changedFiles.length > 2 ? (
+              <span className="composer-file-changes-more">+{changedFiles.length - 2}</span>
+            ) : null}
+          </div>
+        ) : null}
         {editing ? (
           <div className="composer-edit">
             <Icon name="pencil" size={12} />
