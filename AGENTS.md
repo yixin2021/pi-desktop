@@ -4,6 +4,8 @@
 
 - Write project documentation in Chinese unless the user explicitly requests another language.
 - README files and release notes may be bilingual. Put the Chinese section first when both languages are requested.
+- Release notes must use the version number as the GitHub Release title, for example `20261204165216.0.0`.
+- Release note bodies must use `## 更新内容` for the Chinese section and `## What's New` for the English section when bilingual.
 - Keep documentation, plans, and temporary notes out of Git unless the user explicitly asks to include them.
 
 ## Branches
