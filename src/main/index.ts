@@ -16,6 +16,7 @@ import { createWorktree, checkoutBranch, readGitInfo } from './git'
 import { ensureScratchWorkspace } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
 import { listSystemFonts } from './fonts'
+import { marketCatalog } from './market'
 import { listSubagentRuns, readSubagentRun } from './subagents'
 import {
   checkForUpdates,
@@ -267,15 +268,20 @@ function looksBinary(buffer: Buffer): boolean {
   return false
 }
 
+const text = (zh: string, english: string): string =>
+  getSettings().locale === 'en' ? english : zh
+
 /** 把一个本机路径读成可引用的数据；失败时返回带 error 的条目而不是抛错 */
 function readRefFile(path: string): RefFileData {
   const name = basename(path)
   const base = { path, name, size: 0 }
-  if (!existsSync(path)) return { ...base, kind: 'binary', error: '文件不存在' }
+  if (!existsSync(path)) return { ...base, kind: 'binary', error: text('文件不存在', 'File not found') }
   let size = 0
   try {
     const stats = statSync(path)
-    if (stats.isDirectory()) return { ...base, kind: 'binary', error: '不支持引用文件夹' }
+    if (stats.isDirectory()) {
+      return { ...base, kind: 'binary', error: text('不支持引用文件夹', 'Folders cannot be referenced') }
+    }
     size = stats.size
   } catch (error) {
     return { ...base, kind: 'binary', error: String(error) }
@@ -284,11 +290,25 @@ function readRefFile(path: string): RefFileData {
   const mimeType = mimeOfExtension(path)
   if (mimeType) {
     if (size > MAX_REF_IMAGE_BYTES) {
-      return { ...base, size, kind: 'image', mimeType, error: '图片超过 8 MB，请先压缩' }
+      return {
+        ...base,
+        size,
+        kind: 'image',
+        mimeType,
+        error: text('图片超过 8 MB，请先压缩', 'Image is over 8 MB; compress it first')
+      }
     }
     try {
       const buffer = readFileSync(path)
-      if (buffer.length === 0) return { ...base, size, kind: 'image', mimeType, error: '无法解析这张图片' }
+      if (buffer.length === 0) {
+        return {
+          ...base,
+          size,
+          kind: 'image',
+          mimeType,
+          error: text('无法解析这张图片', 'Could not read this image')
+        }
+      }
       return {
         ...base,
         size,
@@ -302,11 +322,21 @@ function readRefFile(path: string): RefFileData {
   }
 
   if (size > MAX_REF_TEXT_BYTES) {
-    return { ...base, size, kind: 'text', error: '文件超过 256 KB，请改用 @ 引用让 pi 自己读' }
+    return {
+      ...base,
+      size,
+      kind: 'text',
+      error: text(
+        '文件超过 256 KB，请改用 @ 引用让 pi 自己读',
+        'File is over 256 KB; use @ so pi reads it itself'
+      )
+    }
   }
   try {
     const buffer = readFileSync(path)
-    if (looksBinary(buffer)) return { ...base, size, kind: 'binary', error: '二进制文件，无法内联' }
+    if (looksBinary(buffer)) {
+      return { ...base, size, kind: 'binary', error: text('二进制文件，无法内联', 'Binary file cannot be inlined') }
+    }
     return { ...base, size, kind: 'text', content: buffer.toString('utf8') }
   } catch (error) {
     return { ...base, size, kind: 'text', error: String(error) }
@@ -316,15 +346,22 @@ function readRefFile(path: string): RefFileData {
 function registerIpc(): void {
   ipcMain.on('pi:send', (_event, envelope: CommandEnvelope) => {    if (!envelope || typeof envelope.workspace !== 'string' || !envelope.command) return
     if (!isExistingWorkspace(envelope.workspace)) {
-      broadcast(envelope.workspace, { type: 'error', message: `工作区不存在：${envelope.workspace}` })
+      broadcast(envelope.workspace, {
+        type: 'error',
+        message: text(
+          `工作区不存在：${envelope.workspace}`,
+          `Workspace not found: ${envelope.workspace}`
+        )
+      })
       return
     }
     manager?.send(envelope.workspace, envelope.command)
   })
 
   ipcMain.handle('pi:pick-workspace', async (): Promise<string | null> => {
+    const en = getSettings().locale === 'en'
     const result = await dialog.showOpenDialog({
-      title: '选择工作区',
+      title: en ? 'Choose workspace' : '选择工作区',
       properties: ['openDirectory', 'createDirectory']
     })
     if (result.canceled || result.filePaths.length === 0) return null
@@ -334,6 +371,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('pi:get-settings', (): DesktopSettings => getSettings())
+  ipcMain.handle('pi:market-catalog', async (_event, force?: unknown) => marketCatalog(force === true))
 
   ipcMain.handle('pi:update-settings', (_event, patch: Partial<DesktopSettings>): DesktopSettings => {
     const next = updateSettings(patch)
@@ -344,8 +382,9 @@ function registerIpc(): void {
 
   /** 只挑目录，不写 recentWorkspaces：技能安装、字体目录这类场景用 */
   ipcMain.handle('pi:pick-directory', async (): Promise<string | null> => {
+    const en = getSettings().locale === 'en'
     const result = await dialog.showOpenDialog({
-      title: '选择目录',
+      title: en ? 'Choose folder' : '选择目录',
       properties: ['openDirectory', 'createDirectory']
     })
     if (result.canceled || result.filePaths.length === 0) return null
@@ -365,7 +404,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('pi:open-path', async (_event, path: string) => {
-    if (typeof path !== 'string' || !existsSync(path)) return '文件不存在'
+    if (typeof path !== 'string' || !existsSync(path)) return text('文件不存在', 'File not found')
     // 设置了默认编辑器就交给它；没配或那个 app 已经不在，退回系统默认程序
     const handled = await openWithApp(path, getSettings().fileOpener)
     if (handled.handled) return handled.error
@@ -377,15 +416,16 @@ function registerIpc(): void {
   ipcMain.handle('pi:list-openers', () => listAvailableOpeners())
 
   ipcMain.handle('pi:show-in-folder', (_event, path: string) => {
-    if (typeof path !== 'string' || !path) return '路径为空'
-    if (!existsSync(path)) return '文件不存在'
+    if (typeof path !== 'string' || !path) return text('路径为空', 'Path is empty')
+    if (!existsSync(path)) return text('文件不存在', 'File not found')
     shell.showItemInFolder(path)
     return null
   })
 
   ipcMain.handle('pi:pick-ref-files', async (): Promise<RefFileData[]> => {
+    const en = getSettings().locale === 'en'
     const result = await dialog.showOpenDialog({
-      title: '引用本机文件或图片',
+      title: en ? 'Reference local files or images' : '引用本机文件或图片',
       properties: ['openFile', 'multiSelections']
     })
     if (result.canceled) return []
@@ -411,7 +451,7 @@ function registerIpc(): void {
         const buffer = Buffer.from(await blob.arrayBuffer())
         return {
           path: '',
-          name: `剪贴板图片.${type.split('/')[1] ?? 'png'}`,
+          name: `${text('剪贴板图片', 'Clipboard image')}.${type.split('/')[1] ?? 'png'}`,
           size: buffer.length,
           kind: 'image',
           mimeType: type,
@@ -462,7 +502,7 @@ function registerIpc(): void {
     ): Promise<string> => {
       const workspace = input?.workspace
       if (typeof workspace !== 'string' || !isExistingWorkspace(workspace)) {
-        throw new Error('工作区不存在')
+        throw new Error(text('工作区不存在', 'Workspace not found'))
       }
       const id = `term-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       const shellPath = process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : '/bin/sh')
@@ -534,7 +574,9 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('pi:create-worktree', async (_event, input: unknown) => {
-    if (!input || typeof input !== 'object') return { path: null, error: '参数无效' }
+    if (!input || typeof input !== 'object') {
+      return { path: null, error: text('参数无效', 'Invalid parameters') }
+    }
     const { repo, branch, existing, target } = input as {
       repo?: unknown
       branch?: unknown
@@ -542,7 +584,7 @@ function registerIpc(): void {
       target?: unknown
     }
     if (typeof repo !== 'string' || typeof branch !== 'string') {
-      return { path: null, error: '参数无效' }
+      return { path: null, error: text('参数无效', 'Invalid parameters') }
     }
     const result = await createWorktree({
       repo,
@@ -555,10 +597,12 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('pi:git-checkout', async (_event, input: unknown) => {
-    if (!input || typeof input !== 'object') return { ok: false, error: '参数无效' }
+    if (!input || typeof input !== 'object') {
+      return { ok: false, error: text('参数无效', 'Invalid parameters') }
+    }
     const { repo, branch } = input as { repo?: unknown; branch?: unknown }
     if (typeof repo !== 'string' || typeof branch !== 'string') {
-      return { ok: false, error: '参数无效' }
+      return { ok: false, error: text('参数无效', 'Invalid parameters') }
     }
     return checkoutBranch({ repo, branch })
   })
@@ -738,7 +782,11 @@ if (!app.requestSingleInstanceLock()) {
         activeRuns.delete(workspace)
         log(`[workspace] host exited ws=${workspace} code=${code} restarted=${restarted}`)
         if (restarted) {
-          broadcast(workspace, { type: 'notice', level: 'warn', text: 'agent 进程已退出，正在自动重连…' })
+          broadcast(workspace, {
+            type: 'notice',
+            level: 'warn',
+            text: text('agent 进程已退出，正在自动重连…', 'Agent process exited; reconnecting…')
+          })
         }
       }
     })

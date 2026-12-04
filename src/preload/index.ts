@@ -5,6 +5,7 @@ import type {
   GitRepoInfo,
   HostCommand,
   HostEnvelope,
+  MarketCatalogResult,
   NotifyInput,
   NotifyTarget,
   OpenerOption,
@@ -134,6 +135,9 @@ const bridge: PiBridge = {
   },
   getUpdateState(): Promise<UpdateState> {
     return ipcRenderer.invoke('pi:update-state')
+  },
+  marketCatalog(force = false): Promise<MarketCatalogResult> {
+    return ipcRenderer.invoke('pi:market-catalog', force)
   },
   onUpdateState(listener: (state: UpdateState) => void): () => void {
     const handler = (_event: Electron.IpcRendererEvent, state: UpdateState): void => listener(state)

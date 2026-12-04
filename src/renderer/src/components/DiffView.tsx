@@ -106,7 +106,7 @@ export function DiffView({ diff, cwd }: { diff: ToolDiff; cwd: string | null }):
             </div>
           )
         })}
-        {hidden > 0 ? <div className="diff-note-row">还有 {hidden} 行未显示</div> : null}
+        {hidden > 0 ? <div className="diff-note-row">{`还有 ${hidden} 行未显示`}</div> : null}
       </div>
     </div>
   )

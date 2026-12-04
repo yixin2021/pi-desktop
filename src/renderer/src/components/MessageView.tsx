@@ -12,7 +12,7 @@ import { Markdown } from './Markdown'
 import { DiffView } from './DiffView'
 import { ToolCard } from './ToolCard'
 import { formatDuration } from '../lib/duration'
-import { formatTokens } from '../lib/format'
+import { dateLocale, formatTokens } from '../lib/format'
 
 function UserMessage({ item }: { item: UserItem }): ReactElement {
   const editUserMessage = useAppStore((state) => state.editUserMessage)
@@ -290,7 +290,11 @@ function TurnFiles({ item }: { item: TurnItem }): ReactElement | null {
 function TurnSummary({ item }: { item: TurnItem }): ReactElement {
   const tokens = formatTokens(item.tokens)
   const seconds = item.durationMs > 0 ? formatDuration(item.durationMs) : '—'
-  const time = new Date(item.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  const locale = useAppStore((state) => state.locale)
+  const time = new Date(item.at).toLocaleTimeString(dateLocale(locale), {
+    hour: '2-digit',
+    minute: '2-digit'
+  })
   const branchSession = useAppStore((state) => state.branchSession)
   return (
     <div className="turn-summary">

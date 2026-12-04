@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OpenerOption } from '../shared/protocol'
+import { getSettings } from './settings'
 
 const execFileAsync = promisify(execFile)
 
@@ -113,11 +114,12 @@ function iconDataUrl(appPath: string): string | undefined {
 
 /** 本机装了哪些：只把检测到的给前端，避免选了却打不开 */
 export function listAvailableOpeners(): OpenerOption[] {
+  const en = getSettings().locale === 'en'
   return OPENER_CANDIDATES.filter((option) => !option.appName || findApp(option.appName) !== null).map(
     ({ id, label, appName }) => {
       const appPath = appName ? findApp(appName) : null
       const icon = appPath ? iconDataUrl(appPath) : undefined
-      return { id, label, ...(icon ? { icon } : {}) }
+      return { id, label: id === 'system' && en ? 'System default' : label, ...(icon ? { icon } : {}) }
     }
   )
 }
@@ -145,6 +147,12 @@ export async function openWithApp(path: string, openerId: string | undefined): P
     await execFileAsync('open', ['-a', appPath, path])
     return { handled: true, error: null }
   } catch (error) {
-    return { handled: true, error: `用 ${option.label} 打开失败：${String(error)}` }
+    return {
+      handled: true,
+      error:
+        getSettings().locale === 'en'
+          ? `Failed to open with ${option.label}: ${String(error)}`
+          : `用 ${option.label} 打开失败：${String(error)}`
+    }
   }
 }

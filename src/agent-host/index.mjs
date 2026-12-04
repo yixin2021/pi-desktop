@@ -69,19 +69,23 @@ function readDesktopSettings() {
   }
 }
 
+/** 桌面端语言；错误与通知会原样显示到界面上，需要按语言输出 */
+const isEnglish = () => readDesktopSettings().locale === 'en'
+const t = (zh, english) => (isEnglish() ? english : zh)
+
 let lastCompactStrategy = 'balanced'
 let lastCompactSkipResult = false
 
 /** 硬拦截：命中即拒绝，不给审批机会 */
 const BLOCKED_COMMAND_PATTERNS = [
-  [/\brm\s+(-[^\s]+\s+)*-?[a-zA-Z]*[rf][a-zA-Z]*\s+\/(?:\s|$)/, '递归删除根目录'],
-  [/\brm\s+(-[^\s]+\s+)*\/(?:\s|$)/, '删除根目录'],
-  [/\bmkfs(\.[a-z0-9]+)?\b/, '格式化磁盘'],
-  [/\bdd\b[^\n]*\bof=\/dev\//, '向块设备写入'],
-  [/\bsudo\b/, '提权命令'],
-  [/\b(shutdown|reboot|halt)\b/, '关机/重启'],
+  [/\brm\s+(-[^\s]+\s+)*-?[a-zA-Z]*[rf][a-zA-Z]*\s+\/(?:\s|$)/, () => t('递归删除根目录', 'recursive delete of the root directory')],
+  [/\brm\s+(-[^\s]+\s+)*\/(?:\s|$)/, () => t('删除根目录', 'delete the root directory')],
+  [/\bmkfs(\.[a-z0-9]+)?\b/, () => t('格式化磁盘', 'format a disk')],
+  [/\bdd\b[^\n]*\bof=\/dev\//, () => t('向块设备写入', 'write to a block device')],
+  [/\bsudo\b/, () => t('提权命令', 'privilege escalation')],
+  [/\b(shutdown|reboot|halt)\b/, () => t('关机/重启', 'shutdown or reboot')],
   [/:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, 'fork bomb'],
-  [/\bchmod\s+-R\s+777\s+\/(?:\s|$)/, '放宽根目录权限']
+  [/\bchmod\s+-R\s+777\s+\/(?:\s|$)/, () => t('放宽根目录权限', 'widen root directory permissions')]
 ]
 
 /** 会改文件的工具，写入路径必须落在工作区内 */
@@ -185,14 +189,20 @@ function guardToolCall(toolName, args) {
   if (name === 'bash') {
     const command = typeof args?.command === 'string' ? args.command : ''
     for (const [pattern, label] of BLOCKED_COMMAND_PATTERNS) {
-      if (pattern.test(command)) return `已被安全策略硬拦截：${label}`
+      if (pattern.test(command)) {
+        const reason = typeof label === 'function' ? label() : label
+        return t(`已被安全策略硬拦截：${reason}`, `Blocked by the security policy: ${reason}`)
+      }
     }
     return null
   }
   if (MUTATING_TOOLS.has(name)) {
     const target = args?.path ?? args?.file_path ?? args?.filePath
     if (typeof target === 'string' && !insideWorkspace(target)) {
-      return `写入路径不在当前工作区内：${target}`
+      return t(
+        `写入路径不在当前工作区内：${target}`,
+        `Write path is outside the current workspace: ${target}`
+      )
     }
   }
   return null
@@ -418,7 +428,10 @@ function cleanCustomNotice(text) {
   }
   const body = kept.join('\n').trim()
   // 去掉重复的「Background task completed: **agent** agent:」前缀
-  return body.replace(/^Background task completed:\s*\*\*[^*]+\*\*\s*/i, '子代理完成：')
+  return body.replace(
+    /^Background task completed:\s*\*\*[^*]+\*\*\s*/i,
+    t('子代理完成：', 'Subagent finished: ')
+  )
 }
 
 /** 轨迹里展示用的文本：去掉 markdown 记号，压成一行 */
@@ -460,7 +473,7 @@ function summarizeArgsForTrace(args, limit = 120) {
 
 function summarizeResultForTrace(output, isError, limit = 140) {
   const text = String(output ?? '').replace(/\s+/g, ' ').trim()
-  if (!text) return isError ? '执行失败' : '执行完成'
+  if (!text) return isError ? t('执行失败', 'Run failed') : t('执行完成', 'Run finished')
   return text.slice(0, limit)
 }
 
@@ -723,11 +736,16 @@ function buildTranscript(agentSession) {
     if (item.status === 'running') {
       item.status = 'done'
       item.isError = true
-      item.output = item.output || '（这次工具调用没有完成：进程在等待结果时中断）'
+      item.output =
+        item.output ||
+        t(
+          '（这次工具调用没有完成：进程在等待结果时中断）',
+          '(this tool call did not finish: the process was interrupted while waiting for a result)'
+        )
       const entry = trace.find((event) => event.toolCallId === item.toolCallId && event.running)
       if (entry) {
         entry.isError = true
-        entry.detail = '中断：没有拿到结果'
+        entry.detail = t('中断：没有拿到结果', 'Interrupted: no result was returned')
         delete entry.running
       }
     }
@@ -775,7 +793,7 @@ async function requestApproval(toolCall, args, signal) {
   if (decision === 'deny') {
     send({ type: 'approval-resolved', requestId, decision: 'deny' })
     fileSnapshots.delete(toolCall.id)
-    return { block: true, reason: '用户拒绝了这次工具调用' }
+    return { block: true, reason: t('用户拒绝了这次工具调用', 'The user denied this tool call') }
   }
   if (decision === 'always') {
     alwaysAllow.add(toolCall.name)
@@ -834,7 +852,7 @@ function expandEnabledModels(patterns) {
 
 async function setModelEnabled(provider, modelId, enabled) {
   const settingsManager = session?.settingsManager
-  if (!settingsManager) throw new Error('没有活动会话')
+  if (!settingsManager) throw new Error(t('没有活动会话', 'No active session'))
   const current = settingsManager.getEnabledModels()
   const key = `${provider}/${modelId}`
   const simple = Array.isArray(current) && current.every((pattern) => !String(pattern).includes('*'))
@@ -848,10 +866,10 @@ async function setModelEnabled(provider, modelId, enabled) {
     const list = new Set(expandEnabledModels(current))
     if (enabled) list.add(key)
     else list.delete(key)
-    if (list.size === 0) throw new Error('至少保留一个可用模型')
+    if (list.size === 0) throw new Error(t('至少保留一个可用模型', 'Keep at least one model enabled'))
     next = list.size >= models.length ? undefined : [...list]
   }
-  if (next && next.length === 0) throw new Error('至少保留一个可用模型')
+  if (next && next.length === 0) throw new Error(t('至少保留一个可用模型', 'Keep at least one model enabled'))
   settingsManager.setEnabledModels(next)
   await settingsManager.flush()
   return next
@@ -859,7 +877,7 @@ async function setModelEnabled(provider, modelId, enabled) {
 
 async function setProviderEnabled(provider, enabled) {
   const settingsManager = session?.settingsManager
-  if (!settingsManager) throw new Error('没有活动会话')
+  if (!settingsManager) throw new Error(t('没有活动会话', 'No active session'))
   const current = settingsManager.getEnabledModels()
   const simple = Array.isArray(current) && current.every((pattern) => !String(pattern).includes('*'))
   const allEnabled = new Set(expandEnabledModels(current))
@@ -873,7 +891,7 @@ async function setProviderEnabled(provider, enabled) {
       if (model.provider === provider) allEnabled.delete(`${model.provider}/${model.id}`)
     }
   }
-  if (allEnabled.size === 0) throw new Error('至少保留一个可用模型')
+  if (allEnabled.size === 0) throw new Error(t('至少保留一个可用模型', 'Keep at least one model enabled'))
   next = allEnabled.size >= models.length ? undefined : [...allEnabled]
   settingsManager.setEnabledModels(next)
   await settingsManager.flush()
@@ -882,7 +900,7 @@ async function setProviderEnabled(provider, enabled) {
 
 async function setDefaultModel(provider, modelId) {
   const settingsManager = session?.settingsManager
-  if (!settingsManager) throw new Error('没有活动会话')
+  if (!settingsManager) throw new Error(t('没有活动会话', 'No active session'))
   settingsManager.setDefaultModelAndProvider(provider, modelId)
   await settingsManager.flush()
   preferredDefaultModel = { provider, modelId }
@@ -905,10 +923,10 @@ function readSkillManualOnly(filePath) {
 }
 
 async function setSkillManualOnly(filePath, manual) {
-  if (!knownSkillPaths.has(filePath)) throw new Error('未知的技能路径')
+  if (!knownSkillPaths.has(filePath)) throw new Error(t('未知的技能路径', 'Unknown skill path'))
   const raw = readFileSync(filePath, 'utf8')
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
-  if (!frontmatter) throw new Error('技能文件缺少 frontmatter')
+  if (!frontmatter) throw new Error(t('技能文件缺少 frontmatter', 'Skill file is missing frontmatter'))
   const body = raw.slice(frontmatter[0].length)
   const lines = frontmatter[1]
     .split(/\r?\n/)
@@ -1034,11 +1052,11 @@ async function addSubagentEntry({
     .toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
     .replace(/^-+|-+$/g, '')
-  if (!slug) throw new Error('缺少子代理名称')
+  if (!slug) throw new Error(t('缺少子代理名称', 'Subagent name is required'))
   const dir = join(agentDir, 'agents')
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${slug}.md`)
-  if (existsSync(file)) throw new Error('同名子代理已存在')
+  if (existsSync(file)) throw new Error(t('同名子代理已存在', 'A subagent with this name already exists'))
   const autoMode = auto === true
   const toolList = autoMode
     ? // 子代理的 tools 是硬白名单，没列出来的工具在子会话里根本不存在，
@@ -1196,10 +1214,11 @@ async function writeSubagentSettings(patch) {
 }
 
 async function setSubagentProfileEnabled(filePath, enabled) {
-  if (!knownSubagentProfiles.has(filePath)) throw new Error('未知的子代理配置')
+  if (!knownSubagentProfiles.has(filePath))
+    throw new Error(t('未知的子代理配置', 'Unknown subagent profile'))
   const raw = readFileSync(filePath, 'utf8')
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
-  if (!match) throw new Error('配置文件缺少 frontmatter')
+  if (!match) throw new Error(t('配置文件缺少 frontmatter', 'Config file is missing frontmatter'))
   const body = raw.slice(match[0].length)
   const lines = match[1]
     .split(/\r?\n/)
@@ -1219,13 +1238,19 @@ async function addModelEntry(command) {
 
   const providerId = String(command.provider ?? '').trim()
   const modelId = String(command.id ?? '').trim()
-  if (!/^[A-Za-z0-9._-]+$/.test(providerId)) throw new Error('provider 只能包含字母、数字、点、下划线和短横线')
-  if (!modelId) throw new Error('缺少模型 id')
+  if (!/^[A-Za-z0-9._-]+$/.test(providerId))
+    throw new Error(
+      t(
+        'provider 只能包含字母、数字、点、下划线和短横线',
+        'Provider may only contain letters, digits, dots, underscores, and hyphens'
+      )
+    )
+  if (!modelId) throw new Error(t('缺少模型 id', 'Model id is required'))
 
   let provider = data.providers[providerId]
   if (!provider) {
     const baseUrl = String(command.baseUrl ?? '').trim()
-    if (!baseUrl) throw new Error('新 provider 需要 baseUrl')
+    if (!baseUrl) throw new Error(t('新 provider 需要 baseUrl', 'A new provider needs a baseUrl'))
     provider = {
       api: String(command.api ?? '').trim() || 'openai-completions',
       baseUrl,
@@ -1236,7 +1261,8 @@ async function addModelEntry(command) {
   }
 
   const list = Array.isArray(provider.models) ? provider.models : []
-  if (list.some((model) => model.id === modelId)) throw new Error('这个模型已经存在')
+  if (list.some((model) => model.id === modelId))
+    throw new Error(t('这个模型已经存在', 'This model already exists'))
   list.push({
     id: modelId,
     name: String(command.name ?? '').trim() || modelId,
@@ -1264,19 +1290,26 @@ async function addProviderEntry(command) {
   data.providers = data.providers ?? {}
 
   const providerId = String(command.provider ?? '').trim()
-  if (!/^[A-Za-z0-9._-]+$/.test(providerId)) throw new Error('provider 只能包含字母、数字、点、下划线和短横线')
-  if (data.providers[providerId]) throw new Error('这个供应商已经存在')
+  if (!/^[A-Za-z0-9._-]+$/.test(providerId))
+    throw new Error(
+      t(
+        'provider 只能包含字母、数字、点、下划线和短横线',
+        'Provider may only contain letters, digits, dots, underscores, and hyphens'
+      )
+    )
+  if (data.providers[providerId])
+    throw new Error(t('这个供应商已经存在', 'This provider already exists'))
 
   const baseUrl = String(command.baseUrl ?? '').trim()
-  if (!baseUrl) throw new Error('新 provider 需要 baseUrl')
+  if (!baseUrl) throw new Error(t('新 provider 需要 baseUrl', 'A new provider needs a baseUrl'))
   const models = Array.isArray(command.models) ? command.models : []
-  if (models.length === 0) throw new Error('至少添加一个模型')
+  if (models.length === 0) throw new Error(t('至少添加一个模型', 'Add at least one model'))
 
   const seen = new Set()
   const entries = models.map((model) => {
     const id = String(model?.id ?? '').trim()
-    if (!id) throw new Error('模型 id 不能为空')
-    if (seen.has(id)) throw new Error(`模型 ${id} 重复`)
+    if (!id) throw new Error(t('模型 id 不能为空', 'Model id cannot be empty'))
+    if (seen.has(id)) throw new Error(t(`模型 ${id} 重复`, `Duplicate model ${id}`))
     seen.add(id)
     return {
       id,
@@ -1304,7 +1337,7 @@ async function addSkillEntry({ name, description, body }) {
   const { getAgentDir } = await ensureSdk()
   const agentDir = getAgentDir()
   const displayName = String(name ?? '').trim()
-  if (!displayName) throw new Error('缺少技能名称')
+  if (!displayName) throw new Error(t('缺少技能名称', 'Skill name is required'))
   const slug =
     displayName
       .toLowerCase()
@@ -1312,7 +1345,7 @@ async function addSkillEntry({ name, description, body }) {
       .replace(/^-+|-+$/g, '') || `skill-${Date.now()}`
   const dir = join(agentDir, 'skills', slug)
   const file = join(dir, 'SKILL.md')
-  if (existsSync(file)) throw new Error('同名技能已存在')
+  if (existsSync(file)) throw new Error(t('同名技能已存在', 'A skill with this name already exists'))
   mkdirSync(dir, { recursive: true })
   const desc = String(description ?? '').trim()
   const text = String(body ?? '').trim() || `# ${displayName}`
@@ -1453,7 +1486,8 @@ async function sendArchived() {
 
 async function renameSessionFileOnDisk(file, name) {
   const { sessionsRoot } = await sessionRoots()
-  if (!insideDir(sessionsRoot, file)) throw new Error('会话文件不在会话目录内')
+  if (!insideDir(sessionsRoot, file))
+    throw new Error(t('会话文件不在会话目录内', 'Session file is not inside the sessions folder'))
   const trimmed = String(name ?? '')
     .replace(/[\r\n]+/g, ' ')
     .trim()
@@ -1463,7 +1497,7 @@ async function renameSessionFileOnDisk(file, name) {
     const raw = readFileSync(file, 'utf8')
       .split(/\r?\n/)
       .filter(Boolean)
-    if (raw.length === 0) throw new Error('会话文件为空')
+    if (raw.length === 0) throw new Error(t('会话文件为空', 'Session file is empty'))
     const entries = raw.slice(1)
     let lastId = null
     for (const line of entries) {
@@ -1488,7 +1522,8 @@ async function renameSessionFileOnDisk(file, name) {
 
 async function archiveSessionToStore(file) {
   const { sessionsRoot, archiveRoot } = await sessionRoots()
-  if (!insideDir(sessionsRoot, file)) throw new Error('只能归档会话目录里的文件')
+  if (!insideDir(sessionsRoot, file))
+    throw new Error(t('只能归档会话目录里的文件', 'Only files inside the sessions folder can be archived'))
   const dirName = basename(dirname(file))
   const targetDir = join(archiveRoot, dirName)
   mkdirSync(targetDir, { recursive: true })
@@ -1502,7 +1537,8 @@ async function archiveSessionToStore(file) {
 
 async function deleteSessionOnDisk(file) {
   const { sessionsRoot } = await sessionRoots()
-  if (!insideDir(sessionsRoot, file)) throw new Error('只能删除会话目录里的文件')
+  if (!insideDir(sessionsRoot, file))
+    throw new Error(t('只能删除会话目录里的文件', 'Only files inside the sessions folder can be deleted'))
   rmSync(file, { force: true })
   removeSessionTurnFiles(file)
   if (session?.sessionFile === file) await startPiSession({ newCwd: cwd, toolSpec: activeToolSpec })
@@ -1511,7 +1547,8 @@ async function deleteSessionOnDisk(file) {
 
 async function restoreArchivedSession(file) {
   const { sessionsRoot, archiveRoot } = await sessionRoots()
-  if (!insideDir(archiveRoot, file)) throw new Error('只能恢复归档目录里的文件')
+  if (!insideDir(archiveRoot, file))
+    throw new Error(t('只能恢复归档目录里的文件', 'Only files inside the archive folder can be restored'))
   const dirName = basename(dirname(file))
   const targetDir = join(sessionsRoot, dirName)
   mkdirSync(targetDir, { recursive: true })
@@ -1526,7 +1563,8 @@ async function restoreArchivedSession(file) {
 
 async function deleteArchivedSession(file) {
   const { archiveRoot } = await sessionRoots()
-  if (!insideDir(archiveRoot, file)) throw new Error('只能删除归档目录里的文件')
+  if (!insideDir(archiveRoot, file))
+    throw new Error(t('只能删除归档目录里的文件', 'Only files inside the archive folder can be deleted'))
   rmSync(file, { force: true })
   removeSessionTurnFiles(file)
   await sendArchived()
@@ -1542,14 +1580,15 @@ async function deleteArchivedSessions(files) {
 }
 
 async function createSessionBranch({ source, entryId, keepOpen }) {
-  if (!source) throw new Error('没有可分支的会话')
+  if (!source) throw new Error(t('没有可分支的会话', 'No session to branch from'))
   const { sessionsRoot } = await sessionRoots()
-  if (!insideDir(sessionsRoot, source)) throw new Error('会话文件不在会话目录内')
+  if (!insideDir(sessionsRoot, source))
+    throw new Error(t('会话文件不在会话目录内', 'Session file is not inside the sessions folder'))
   const { SessionManager } = await ensureSdk()
   const raw = readFileSync(source, 'utf8')
     .split(/\r?\n/)
     .filter(Boolean)
-  if (raw.length === 0) throw new Error('会话文件为空')
+  if (raw.length === 0) throw new Error(t('会话文件为空', 'Session file is empty'))
   const header = JSON.parse(raw[0])
   const entries = raw.slice(1).map((line) => JSON.parse(line))
   let keep = entries
@@ -1584,15 +1623,24 @@ const FILE_PREVIEW_LIMIT = 256 * 1024
 
 async function sendFilePreview(file) {
   if (!cwd) {
-    send({ type: 'file-preview', path: file, content: null, size: 0, truncated: false, binary: false, error: '没有工作区' })
+    send({
+      type: 'file-preview',
+      path: file,
+      content: null,
+      size: 0,
+      truncated: false,
+      binary: false,
+      error: t('没有工作区', 'No workspace')
+    })
     return
   }
   try {
     const root = realpathSync(cwd)
     const real = realpathSync(resolve(cwd, file))
-    if (!insideDir(root, real)) throw new Error('只能查看工作区内的文件')
+    if (!insideDir(root, real))
+      throw new Error(t('只能查看工作区内的文件', 'Only files inside the workspace can be previewed'))
     const info = statSync(real)
-    if (!info.isFile()) throw new Error('不是文件')
+    if (!info.isFile()) throw new Error(t('不是文件', 'Not a file'))
     const buffer = readFileSync(real)
     const binary = buffer.subarray(0, 8000).includes(0)
     const sliced = buffer.subarray(0, FILE_PREVIEW_LIMIT)
@@ -1709,13 +1757,18 @@ async function ensureNpmPath() {
   }
   toolEnvReady = true
   if (!npmPresent()) {
-    throw new Error('找不到 npm：请先安装 Node.js，或把 npm 所在目录加入 PATH 后重试。')
+    throw new Error(
+      t(
+        '找不到 npm：请先安装 Node.js，或把 npm 所在目录加入 PATH 后重试。',
+        'npm not found: install Node.js, or add the npm folder to PATH and try again.'
+      )
+    )
   }
 }
 
 async function installPackageSource(source) {
   const trimmed = String(source ?? '').trim()
-  if (!trimmed) throw new Error('缺少包地址')
+  if (!trimmed) throw new Error(t('缺少包地址', 'Package source is required'))
   await ensureNpmPath()
   const manager = await createPackageManager()
   try {
@@ -1723,7 +1776,12 @@ async function installPackageSource(source) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (/ENOENT/i.test(message)) {
-      throw new Error('找不到 npm：请先安装 Node.js，或把 npm 所在目录加入 PATH 后重试。')
+      throw new Error(
+        t(
+          '找不到 npm：请先安装 Node.js，或把 npm 所在目录加入 PATH 后重试。',
+          'npm not found: install Node.js, or add the npm folder to PATH and try again.'
+        )
+      )
     }
     throw error
   }
@@ -1731,11 +1789,11 @@ async function installPackageSource(source) {
 
 async function removePackageSource(source) {
   const trimmed = String(source ?? '').trim()
-  if (!trimmed) throw new Error('缺少包地址')
+  if (!trimmed) throw new Error(t('缺少包地址', 'Package source is required'))
   await ensureNpmPath()
   const manager = await createPackageManager()
   const removed = await manager.removeAndPersist(trimmed)
-  if (!removed) throw new Error('没有找到这个包')
+  if (!removed) throw new Error(t('没有找到这个包', 'Package not found'))
 }
 
 function normalizePackageEntry(entry) {
@@ -1759,9 +1817,9 @@ function findPackageEntry(source) {
 
 async function setPackageEnabled(source, enabled) {
   const trimmed = String(source ?? '').trim()
-  if (!trimmed) throw new Error('缺少包地址')
+  if (!trimmed) throw new Error(t('缺少包地址', 'Package source is required'))
   const settingsManager = session?.settingsManager
-  if (!settingsManager) throw new Error('没有活动会话')
+  if (!settingsManager) throw new Error(t('没有活动会话', 'No active session'))
   const entries = packageSettingsEntries().map((entry) => {
     const normalized = normalizePackageEntry(entry)
     if (!normalized || normalized.source !== trimmed) return entry
@@ -1797,7 +1855,7 @@ async function checkPackageUpdates() {
 
 async function updatePackageSource(source) {
   const trimmed = String(source ?? '').trim()
-  if (!trimmed) throw new Error('缺少包地址')
+  if (!trimmed) throw new Error(t('缺少包地址', 'Package source is required'))
   await ensureNpmPath()
   const manager = await createPackageManager()
   await manager.update(trimmed)
@@ -1828,7 +1886,12 @@ function readMcpServers(agentDir) {
     try {
       projectRaw = readJsonFile(files.project)?.mcpServers ?? {}
     } catch (error) {
-      errors.push(`项目 mcp.json 解析失败：${error instanceof Error ? error.message : String(error)}`)
+      errors.push(
+        t(
+          `项目 mcp.json 解析失败：${error instanceof Error ? error.message : String(error)}`,
+          `Failed to parse the project mcp.json: ${error instanceof Error ? error.message : String(error)}`
+        )
+      )
     }
   }
 
@@ -1858,7 +1921,7 @@ function readMcpServers(agentDir) {
 function mcpFileFor(agentDir, scope) {
   const files = mcpFiles(agentDir)
   const file = scope === 'project' ? files.project : files.global
-  if (!file) throw new Error('当前工作区不可用')
+  if (!file) throw new Error(t('当前工作区不可用', 'Current workspace is unavailable'))
   return file
 }
 
@@ -1877,7 +1940,7 @@ async function setMcpServerEnabled(name, enabled, scope) {
   const file = mcpFileFor(getAgentDir(), scope)
   rewriteMcpConfig(file, (servers) => {
     const entry = servers[name]
-    if (!entry) throw new Error(`mcp.json 中没有 ${name}`)
+    if (!entry) throw new Error(t(`mcp.json 中没有 ${name}`, `${name} is not in mcp.json`))
     if (enabled) delete entry.enabled
     else entry.enabled = false
   })
@@ -2038,11 +2101,17 @@ function normalizeMcpEntry(entry, inputs) {
     try {
       parsedUrl = new URL(url)
     } catch {
-      throw new Error(`URL 不合法：${url}`)
+      throw new Error(t(`URL 不合法：${url}`, `Invalid URL: ${url}`))
     }
-    if (!/^https?:$/.test(parsedUrl.protocol)) throw new Error(`只支持 http/https URL：${url}`)
+    if (!/^https?:$/.test(parsedUrl.protocol))
+      throw new Error(t(`只支持 http/https URL：${url}`, `Only http/https URLs are supported: ${url}`))
     if (type === 'sse' || /\/sse\/?$/.test(parsedUrl.pathname)) {
-      throw new Error('不支持旧版 SSE transport，请改用 streamable HTTP 地址')
+      throw new Error(
+        t(
+          '不支持旧版 SSE transport，请改用 streamable HTTP 地址',
+          'Legacy SSE transport is not supported; use a streamable HTTP URL instead'
+        )
+      )
     }
     out.url = resolveInputs(url.trim())
     if (isPlainObject(entry.headers)) {
@@ -2090,7 +2159,7 @@ function normalizeMcpEntry(entry, inputs) {
 }
 
 function entriesFromJson(parsed) {
-  if (!isPlainObject(parsed)) throw new Error('MCP 配置需要是 JSON 对象')
+  if (!isPlainObject(parsed)) throw new Error(t('MCP 配置需要是 JSON 对象', 'MCP config must be a JSON object'))
   const inputs = new Map()
   if (Array.isArray(parsed.inputs)) {
     for (const item of parsed.inputs) {
@@ -2107,22 +2176,26 @@ function entriesFromJson(parsed) {
   if (values.length > 0 && values.every((value) => looksLikeServerEntry(value))) {
     return { entries: parsed, inputs }
   }
-  throw new Error('无法识别的 MCP 配置格式')
+  throw new Error(t('无法识别的 MCP 配置格式', 'Unrecognized MCP config format'))
 }
 
 function buildServersFromShape(shape, fallbackName) {
   const servers = {}
   if (shape.single) {
     const entry = normalizeMcpEntry(shape.single, shape.inputs)
-    if (!entry) throw new Error('单个服务器配置缺少 command 或 url')
+    if (!entry)
+      throw new Error(
+        t('单个服务器配置缺少 command 或 url', 'Single server config is missing command or url')
+      )
     servers[inferServerName(shape.single, fallbackName)] = entry
     return servers
   }
   for (const [rawName, rawEntry] of Object.entries(shape.entries)) {
     const entry = normalizeMcpEntry(rawEntry, shape.inputs)
-    if (!entry) throw new Error(`服务 ${rawName} 缺少 command 或 url`)
+    if (!entry)
+      throw new Error(t(`服务 ${rawName} 缺少 command 或 url`, `Server ${rawName} is missing command or url`))
     const name = sanitizeServerName(rawName)
-    if (!name) throw new Error(`服务名不合法：${rawName}`)
+    if (!name) throw new Error(t(`服务名不合法：${rawName}`, `Invalid server name: ${rawName}`))
     servers[name] = entry
   }
   return servers
@@ -2136,7 +2209,7 @@ function parseMcpCli(text, fallbackName) {
     .toLowerCase()
   const lower = words.map((word) => word.toLowerCase())
   const server = (name, entry) => {
-    if (!entry) throw new Error('MCP 配置缺少 command 或 url')
+    if (!entry) throw new Error(t('MCP 配置缺少 command 或 url', 'MCP config is missing command or url'))
     const finalName = sanitizeServerName(name || fallbackName) || inferServerName(entry)
     return { [finalName]: entry }
   }
@@ -2186,7 +2259,8 @@ function parseMcpCli(text, fallbackName) {
       positionals.push(word)
     }
     if (url) {
-      if (transport === 'sse') throw new Error('不支持旧版 SSE transport')
+      if (transport === 'sse')
+        throw new Error(t('不支持旧版 SSE transport', 'Legacy SSE transport is not supported'))
       return server(positionals[0], normalizeMcpEntry({ url }))
     }
     if (positionals[1]) {
@@ -2195,7 +2269,7 @@ function parseMcpCli(text, fallbackName) {
         normalizeMcpEntry({ command: positionals[1], args: positionals.slice(2) })
       )
     }
-    throw new Error('pi mcp add 需要 --url 或命令')
+    throw new Error(t('pi mcp add 需要 --url 或命令', 'pi mcp add needs --url or a command'))
   }
 
   if (program === 'claude' || program === 'gemini') {
@@ -2215,8 +2289,15 @@ function parseMcpCli(text, fallbackName) {
       positionals.push(word)
     }
     const [name, target, ...args] = positionals
-    if (!target) throw new Error(`${program} mcp add 需要名称和 URL 或命令`)
-    if (transport === 'sse') throw new Error('不支持旧版 SSE transport')
+    if (!target)
+      throw new Error(
+        t(
+          `${program} mcp add 需要名称和 URL 或命令`,
+          `${program} mcp add needs a name and a URL or command`
+        )
+      )
+    if (transport === 'sse')
+      throw new Error(t('不支持旧版 SSE transport', 'Legacy SSE transport is not supported'))
     return server(
       name,
       /^https?:\/\//i.test(target) ? normalizeMcpEntry({ url: target }) : normalizeMcpEntry({ command: target, args })
@@ -2231,7 +2312,7 @@ function parseMcpCli(text, fallbackName) {
     const urlIndex = before.findIndex((word) => word === '--url')
     if (urlIndex >= 0) return server(name, normalizeMcpEntry({ url: before[urlIndex + 1] }))
     if (after.length > 0) return server(name, normalizeMcpEntry({ command: after[0], args: after.slice(1) }))
-    throw new Error('codex mcp add 需要 -- URL 或命令')
+    throw new Error(t('codex mcp add 需要 -- URL 或命令', 'codex mcp add needs -- followed by a URL or command'))
   }
 
   return null
@@ -2239,13 +2320,18 @@ function parseMcpCli(text, fallbackName) {
 
 function parseMcpInput(text, fallbackName) {
   const trimmed = String(text ?? '').trim()
-  if (!trimmed) throw new Error('缺少配置')
+  if (!trimmed) throw new Error(t('缺少配置', 'Missing configuration'))
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     let parsed
     try {
       parsed = JSON.parse(trimmed)
     } catch (error) {
-      throw new Error(`JSON 解析失败：${error instanceof Error ? error.message : String(error)}`)
+      throw new Error(
+        t(
+          `JSON 解析失败：${error instanceof Error ? error.message : String(error)}`,
+          `JSON parse failed: ${error instanceof Error ? error.message : String(error)}`
+        )
+      )
     }
     return buildServersFromShape(entriesFromJson(parsed), fallbackName)
   }
@@ -2257,16 +2343,17 @@ function parseMcpInput(text, fallbackName) {
   if (cli) return cli
   const words = splitShellWords(trimmed)
   const entry = normalizeMcpEntry({ command: words[0], args: words.slice(1) })
-  if (!entry) throw new Error('无法识别的 MCP 配置')
+  if (!entry) throw new Error(t('无法识别的 MCP 配置', 'Unrecognized MCP config'))
   return { [inferServerName({ command: words[0], args: words.slice(1) }, fallbackName)]: entry }
 }
 
 async function addMcpServers(scope, jsonText, fallbackName) {
   const servers = parseMcpInput(jsonText, fallbackName)
   const names = Object.keys(servers)
-  if (names.length === 0) throw new Error('没有可添加的服务')
+  if (names.length === 0) throw new Error(t('没有可添加的服务', 'No servers to add'))
   for (const name of names) {
-    if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error(`服务名不合法：${name}`)
+    if (!/^[A-Za-z0-9_-]+$/.test(name))
+      throw new Error(t(`服务名不合法：${name}`, `Invalid server name: ${name}`))
   }
   const { getAgentDir } = await ensureSdk()
   const file = mcpFileFor(getAgentDir(), scope)
@@ -2280,7 +2367,8 @@ async function removeMcpServer(name, scope) {
   const { getAgentDir } = await ensureSdk()
   const file = mcpFileFor(getAgentDir(), scope)
   rewriteMcpConfig(file, (servers) => {
-    if (!servers[name]) throw new Error(`没有找到 MCP 服务 ${name}`)
+    if (!servers[name])
+      throw new Error(t(`没有找到 MCP 服务 ${name}`, `MCP server not found: ${name}`))
     delete servers[name]
   })
 }
@@ -2398,7 +2486,10 @@ function contextInjection() {
     const appendSources = read(() => loader?.getAppendSystemPromptSources?.() ?? [], [])
     appends.forEach((content, index) => {
       const file = appendSources[index]?.path ?? ''
-      list.push({ name: file ? basename(file) : `系统提示追加 ${index + 1}`, content: String(content ?? '') })
+      list.push({
+        name: file ? basename(file) : t(`系统提示追加 ${index + 1}`, `System prompt addition ${index + 1}`),
+        content: String(content ?? '')
+      })
     })
     return list
   }, [])
@@ -2484,12 +2575,12 @@ async function updateModelEntry(command) {
   const { getAgentDir } = await ensureSdk()
   const agentDir = getAgentDir()
   const file = join(agentDir, 'models.json')
-  if (!existsSync(file)) throw new Error('还没有 models.json')
+  if (!existsSync(file)) throw new Error(t('还没有 models.json', 'No models.json yet'))
   const raw = readFileSync(file, 'utf8')
   const data = JSON.parse(raw)
   const provider = data?.providers?.[command.provider]
   const model = provider?.models?.find((item) => item.id === command.id)
-  if (!model) throw new Error('没有找到这个模型')
+  if (!model) throw new Error(t('没有找到这个模型', 'Model not found'))
   if (typeof command.name === 'string' && command.name.trim()) model.name = command.name.trim()
   if (Number(command.contextWindow) > 0) model.contextWindow = Number(command.contextWindow)
   if (Number(command.maxTokens) > 0) model.maxTokens = Number(command.maxTokens)
@@ -2504,12 +2595,12 @@ async function updateProviderEntry(command) {
   const { getAgentDir } = await ensureSdk()
   const agentDir = getAgentDir()
   const file = join(agentDir, 'models.json')
-  if (!existsSync(file)) throw new Error('还没有 models.json')
+  if (!existsSync(file)) throw new Error(t('还没有 models.json', 'No models.json yet'))
   const raw = readFileSync(file, 'utf8')
   const data = JSON.parse(raw)
   const providerId = String(command.provider ?? '').trim()
   const provider = data?.providers?.[providerId]
-  if (!provider) throw new Error('没有找到这个供应商')
+  if (!provider) throw new Error(t('没有找到这个供应商', 'Provider not found'))
   const patch = command.patch && typeof command.patch === 'object' ? command.patch : {}
   if (typeof patch.api === 'string' && patch.api.trim()) provider.api = patch.api.trim()
   if (typeof patch.baseUrl === 'string' && patch.baseUrl.trim()) provider.baseUrl = patch.baseUrl.trim()
@@ -2528,14 +2619,15 @@ async function removeProviderEntry(command) {
   const { getAgentDir } = await ensureSdk()
   const agentDir = getAgentDir()
   const file = join(agentDir, 'models.json')
-  if (!existsSync(file)) throw new Error('还没有 models.json')
+  if (!existsSync(file)) throw new Error(t('还没有 models.json', 'No models.json yet'))
   const raw = readFileSync(file, 'utf8')
   const data = JSON.parse(raw)
   const providerId = String(command.provider ?? '').trim()
   const provider = data?.providers?.[providerId]
-  if (!provider) throw new Error('没有找到这个供应商')
+  if (!provider) throw new Error(t('没有找到这个供应商', 'Provider not found'))
   const modelCount = Array.isArray(provider.models) ? provider.models.length : 0
-  if (modelCount > 0) throw new Error('请先删除该供应商下的模型')
+  if (modelCount > 0)
+    throw new Error(t('请先删除该供应商下的模型', 'Delete the models under this provider first'))
   delete data.providers[providerId]
   writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
   writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
@@ -2574,7 +2666,7 @@ function skillSlug(input) {
 
 async function installSkillFromSource(sourceRaw) {
   const source = String(sourceRaw ?? '').trim()
-  if (!source) throw new Error('缺少来源')
+  if (!source) throw new Error(t('缺少来源', 'Source is required'))
   const { getAgentDir } = await ensureSdk()
   const skillsRoot = join(getAgentDir(), 'skills')
   mkdirSync(skillsRoot, { recursive: true })
@@ -2592,13 +2684,13 @@ async function installSkillFromSource(sourceRaw) {
     } else {
       const absolute = isAbsolute(source) ? source : resolve(cwd ?? process.cwd(), source)
       root = findSkillRoot(absolute)
-      if (!root) throw new Error('本地路径下没有 SKILL.md')
+      if (!root) throw new Error(t('本地路径下没有 SKILL.md', 'No SKILL.md found at the local path'))
     }
-    if (!root) throw new Error('没有找到 SKILL.md')
+    if (!root) throw new Error(t('没有找到 SKILL.md', 'SKILL.md not found'))
     const frontmatter = parseFrontmatter(readFileSync(join(root, 'SKILL.md'), 'utf8'))
     const slug = skillSlug(frontmatter.name || basename(root))
     const dest = join(skillsRoot, slug)
-    if (existsSync(dest)) throw new Error(`技能 ${slug} 已存在`)
+    if (existsSync(dest)) throw new Error(t(`技能 ${slug} 已存在`, `Skill ${slug} already exists`))
     cpSync(root, dest, { recursive: true })
     return dest
   } finally {
@@ -2706,7 +2798,8 @@ function listDirectory(relPath) {
   const root = resolve(cwd ?? process.cwd())
   const rel = String(relPath ?? '').replace(/^[/\\]+/, '').replace(/\\/g, '/')
   const target = rel ? resolve(root, rel) : root
-  if (target !== root && !target.startsWith(`${root}${sep}`)) throw new Error('目录不在工作区内')
+  if (target !== root && !target.startsWith(`${root}${sep}`))
+    throw new Error(t('目录不在工作区内', 'Folder is outside the workspace'))
   const entries = readdirSync(target, { withFileTypes: true })
     .filter((entry) => !entry.name.startsWith('.'))
     .map((entry) => ({
@@ -2722,10 +2815,13 @@ function listDirectory(relPath) {
 async function promptWithSkill(skillName, text) {
   const skills = session?.resourceLoader?.getSkills?.()?.skills ?? []
   const skill = skills.find((item) => item.name === skillName)
-  if (!skill) throw new Error(`没有找到技能 ${skillName}`)
+  if (!skill) throw new Error(t(`没有找到技能 ${skillName}`, `Skill not found: ${skillName}`))
   const content = readFileSync(skill.filePath, 'utf8')
-  const task = String(text ?? '').trim() || '按技能指令执行'
-  return `以下是技能「${skill.name}」的指令，请严格遵循它完成任务：\n\n${content}\n\n---\n\n任务：${task}`
+  const task = String(text ?? '').trim() || t('按技能指令执行', 'Follow the skill instructions')
+  return t(
+    `以下是技能「${skill.name}」的指令，请严格遵循它完成任务：\n\n${content}\n\n---\n\n任务：${task}`,
+    `Here are the instructions for the skill "${skill.name}". Follow them strictly to complete the task:\n\n${content}\n\n---\n\nTask: ${task}`
+  )
 }
 
 /** 引用块上限：整条消息最多 512 KB 内联正文 */
@@ -3208,10 +3304,16 @@ function attachSession(agentSession) {
         })()
         break
       case 'compaction_start':
-        send({ type: 'notice', level: 'info', text: '正在压缩上下文…' })
+        send({ type: 'notice', level: 'info', text: t('正在压缩上下文…', 'Compacting context…') })
         break
       case 'compaction_end':
-        send({ type: 'notice', level: 'info', text: event.aborted ? '上下文压缩已取消' : '上下文已压缩' })
+        send({
+          type: 'notice',
+          level: 'info',
+          text: event.aborted
+            ? t('上下文压缩已取消', 'Context compaction cancelled')
+            : t('上下文已压缩', 'Context compacted')
+        })
         send({ type: 'status', context: contextInfo() })
         if (event.result?.summary && !event.aborted && !lastCompactSkipResult) {
           send({
@@ -3227,7 +3329,10 @@ function attachSession(agentSession) {
         send({
           type: 'notice',
           level: 'warn',
-          text: `模型请求失败，正在重试（${event.attempt}/${event.maxAttempts}）`
+            text: t(
+              `模型请求失败，正在重试（${event.attempt}/${event.maxAttempts}）`,
+              `Model request failed; retrying (${event.attempt}/${event.maxAttempts})`
+            )
         })
         break
       case 'auto_retry_end':
@@ -3235,7 +3340,10 @@ function attachSession(agentSession) {
           send({
             type: 'notice',
             level: 'error',
-            text: `模型请求连续重试失败，已自动终止本轮：${event.finalError || '未知模型错误'}`
+            text: t(
+              `模型请求连续重试失败，已自动终止本轮：${event.finalError || t('未知模型错误', 'unknown model error')}`,
+              `Model request failed after retries; this turn was stopped: ${event.finalError || 'unknown model error'}`
+            )
           })
         }
         break
@@ -3277,13 +3385,16 @@ function announceUserEntry(previousId) {
 }
 
 async function truncateSessionForEdit(entryId, replaceLast) {
-  if (!session?.sessionFile) throw new Error('当前会话还没有写入磁盘，无法编辑')
+  if (!session?.sessionFile)
+    throw new Error(
+      t('当前会话还没有写入磁盘，无法编辑', 'This session is not saved to disk yet and cannot be edited')
+    )
   if (session.isStreaming) await session.abort()
   const file = session.sessionFile
   const raw = readFileSync(file, 'utf8')
     .split(/\r?\n/)
     .filter(Boolean)
-  if (raw.length === 0) throw new Error('会话文件为空')
+  if (raw.length === 0) throw new Error(t('会话文件为空', 'Session file is empty'))
   const header = raw[0]
   const entries = raw.slice(1).map((line) => JSON.parse(line))
   let index = -1
@@ -3298,7 +3409,7 @@ async function truncateSessionForEdit(entryId, replaceLast) {
       }
     }
   }
-  if (index < 0) throw new Error('没有找到要编辑的消息')
+  if (index < 0) throw new Error(t('没有找到要编辑的消息', 'Message to edit was not found'))
   const keep = entries.slice(0, index)
   writeFileSync(
     file,
@@ -3323,7 +3434,7 @@ async function startPiSession({
   disposeSession()
 
   cwd = newCwd ?? cwd
-  if (!cwd) throw new Error('缺少工作区路径')
+  if (!cwd) throw new Error(t('缺少工作区路径', 'Workspace path is required'))
 
   const agentDir = getAgentDir()
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
@@ -3466,7 +3577,7 @@ async function handlePi(command) {
       break
     }
     case 'prompt': {
-      if (!session) throw new Error('没有活动会话')
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
       await submitPrompt(command)
       persistActiveToolSpec()
       break
@@ -3477,16 +3588,16 @@ async function handlePi(command) {
       await session?.abort?.()
       break
     case 'set-model': {
-      if (!session) throw new Error('没有活动会话')
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
       const model = runtime?.getModel(command.provider, command.modelId)
-      if (!model) throw new Error(`未找到模型 ${command.provider}/${command.modelId}`)
+      if (!model) throw new Error(t(`未找到模型 ${command.provider}/${command.modelId}`, `Model not found: ${command.provider}/${command.modelId}`))
       await session.setModel(model)
       selectedModel = toModelInfo(session.model) ?? selectedModel
       send({ type: 'status', model: selectedModel, thinking })
       break
     }
     case 'set-thinking': {
-      if (!session) throw new Error('没有活动会话')
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
       session.setThinkingLevel(command.level)
       thinking = command.level
       send({ type: 'status', thinking })
@@ -3494,7 +3605,7 @@ async function handlePi(command) {
     }
     case 'set-permission': {
       const next = normalizePermissionMode(command.mode)
-      if (!next) throw new Error(`未知的权限档位 ${String(command.mode)}`)
+      if (!next) throw new Error(t(`未知的权限档位 ${String(command.mode)}`, `Unknown permission mode: ${String(command.mode)}`))
       permissionMode = next
       persistPermissionMode()
       send({ type: 'status', permission: permissionMode })
@@ -3510,7 +3621,7 @@ async function handlePi(command) {
       break
     }
     case 'set-session-name': {
-      if (!session) throw new Error('没有活动会话')
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
       const name = String(command.name ?? '').trim()
       session.setSessionName(name || undefined)
       send({ type: 'session-meta', session: { ...sessionMeta(), name: name || undefined } })
@@ -3547,7 +3658,7 @@ async function handlePi(command) {
       break
     }
     case 'set-active-tools': {
-      if (!session) throw new Error('没有活动会话')
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
       const spec = normalizeToolSpec({
         modeId: command.modeId,
         modeName: command.modeName,
@@ -3595,7 +3706,7 @@ async function handlePi(command) {
     }
     case 'branch-session': {
       const source = command.file ?? session?.sessionFile
-      if (!source) throw new Error('当前会话还没有写入磁盘，先发一条消息再分支')
+      if (!source) throw new Error(t('当前会话还没有写入磁盘，先发一条消息再分支', 'This session is not saved yet; send a message before branching'))
       const header = JSON.parse(readFileSync(source, 'utf8').split(/\r?\n/).filter(Boolean)[0])
       const sameProject = !command.file || header.cwd === cwd
       await createSessionBranch({ source, entryId: command.entryId, keepOpen: sameProject })
@@ -3705,14 +3816,14 @@ async function handlePi(command) {
       break
     }
     case 'reload-session': {
-      if (!session) throw new Error('没有活动会话')
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
       await session.reload()
       send({ type: 'notice', level: 'info', text: '配置已重载，新工具与技能已生效' })
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }
     case 'compact': {
-      if (!session) throw new Error('没有活动会话')
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
       const strategy = command.strategy ?? 'balanced'
       lastCompactStrategy = strategy
       lastCompactSkipResult = command.skipResultAugmentation === true
@@ -3743,7 +3854,7 @@ async function handlePi(command) {
 }
 
 async function submitPrompt(command) {
-  if (!session) throw new Error('没有活动会话')
+  if (!session) throw new Error(t('没有活动会话', 'No active session'))
   if (command.editEntryId || command.replaceLast) {
     await truncateSessionForEdit(command.editEntryId, !!command.replaceLast)
   }
@@ -3806,14 +3917,14 @@ function startMockSession() {
   selectedModel = selectedModel ?? {
     provider: 'mock',
     id: 'mock-echo',
-    name: 'Mock Echo（演示）',
+    name: t('Mock Echo（演示）', 'Mock Echo (demo)'),
     reasoning: true,
     contextWindow: 128000,
     maxTokens: 8192
   }
   send({
     type: 'session',
-    session: { file: null, id, cwd: cwd ?? '', name: '演示会话' },
+    session: { file: null, id, cwd: cwd ?? '', name: t('演示会话', 'Demo chat') },
     messages: [],
     model: selectedModel,
     thinking,
@@ -3833,7 +3944,7 @@ async function handleMock(command) {
           {
             provider: 'mock',
             id: 'mock-echo',
-            name: 'Mock Echo（演示）',
+            name: t('Mock Echo（演示）', 'Mock Echo (demo)'),
             reasoning: true,
             contextWindow: 128000,
             maxTokens: 8192
@@ -3931,13 +4042,16 @@ let mockAborted = false
 
 async function mockRun(text) {
   mockAborted = false
-  const think = '用户希望我演示一次完整的工具调用流程。'
+  const think = t('用户希望我演示一次完整的工具调用流程。', 'The user wants a demo of the full tool-call flow.')
   for (const chunk of chunkText(think, 8)) {
     if (mockAborted) break
     send({ type: 'thinking-delta', delta: chunk })
     await sleep(30)
   }
-  const intro = `收到：「${text}」。这是演示模式，下面模拟一次 bash 调用。`
+  const intro = t(
+    `收到：「${text}」。这是演示模式，下面模拟一次 bash 调用。`,
+    `Received: "${text}". This is demo mode; simulating one bash call below.`
+  )
   for (const chunk of chunkText(intro, 4)) {
     if (mockAborted) break
     send({ type: 'text-delta', delta: chunk })
@@ -3958,7 +4072,10 @@ async function mockRun(text) {
   })
   send({ type: 'tool-end', toolCallId, toolName: 'bash', output: 'total 24\ndrwxr-xr-x  6 user staff  192 .\n', isError: false, durationMs: 42 })
 
-  const outro = '演示结束。配置好模型后，这个位置会显示真实执行结果。'
+  const outro = t(
+    '演示结束。配置好模型后，这个位置会显示真实执行结果。',
+    'Demo finished. Once a model is configured, real results appear here.'
+  )
   for (const chunk of chunkText(outro, 6)) {
     if (mockAborted) break
     send({ type: 'text-delta', delta: chunk })
@@ -3998,7 +4115,10 @@ process.on('message', async (command) => {
 
 process.on('uncaughtException', (error) => {
   log('uncaught', error?.stack ?? String(error))
-  send({ type: 'error', message: `agent host 异常：${error?.message ?? error}` })
+  send({
+    type: 'error',
+    message: t(`agent host 异常：${error?.message ?? error}`, `Agent host error: ${error?.message ?? error}`)
+  })
 })
 
 process.on('unhandledRejection', (error) => {

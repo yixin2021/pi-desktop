@@ -6,6 +6,15 @@ export interface MarketPackage {
   featured?: boolean
 }
 
+/** 内置精选在前，在线目录补充其余包；同源时保留中文精选说明 */
+export function mergeMarketPackages(
+  curated: MarketPackage[],
+  remote: MarketPackage[]
+): MarketPackage[] {
+  const seen = new Set(curated.map((pkg) => pkg.source))
+  return [...curated, ...remote.filter((pkg) => !seen.has(pkg.source))]
+}
+
 /**
  * 插件市场默认展示的精选包。来源：pi.dev/packages 目录。
  * featured = 作者/官方生态常用包，排在前面。

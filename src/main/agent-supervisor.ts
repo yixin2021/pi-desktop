@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { fork, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import type { HostCommand, HostEvent } from '../shared/protocol'
+import { getSettings } from './settings'
 
 interface SupervisorOptions {
   onEvent: (event: HostEvent) => void
@@ -74,7 +75,10 @@ export class AgentSupervisor {
       if (!canRestart) {
         this.options.onEvent({
           type: 'error',
-          message: 'agent host 连续退出，已停止自动重启。请检查日志或重启应用。'
+          message:
+            getSettings().locale === 'en'
+              ? 'The agent host exited repeatedly and auto-restart has stopped. Check the logs or restart the app.'
+              : 'agent host 连续退出，已停止自动重启。请检查日志或重启应用。'
         })
         return
       }

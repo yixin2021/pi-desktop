@@ -2,9 +2,13 @@ import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { GitRepoInfo, WorktreeResult } from '../shared/protocol'
+import { getSettings } from './settings'
 
 /** git 命令超时：仓库很大时 status 也可能慢，给足时间但不无限等待 */
 const GIT_TIMEOUT = 15_000
+
+const text = (zh: string, english: string): string =>
+  getSettings().locale === 'en' ? english : zh
 
 interface GitRun {
   ok: boolean
@@ -62,7 +66,7 @@ function errorLine(text: string): string {
 /** 读取项目目录的 git 状态；非仓库或 git 不可用时返回 repo=false */
 export async function readGitInfo(path: string): Promise<GitRepoInfo> {
   const empty: GitRepoInfo = { repo: false, branch: null, branches: [] }
-  if (!path || !isDirectory(path)) return { ...empty, error: '目录不存在' }
+  if (!path || !isDirectory(path)) return { ...empty, error: text('目录不存在', 'Folder not found') }
 
   const inside = await runGit(path, ['rev-parse', '--is-inside-work-tree'])
   if (!inside.ok) {
@@ -70,7 +74,7 @@ export async function readGitInfo(path: string): Promise<GitRepoInfo> {
     const detail = `${inside.stderr}`.toLowerCase()
     if (detail.includes('not a git repository')) return empty
     if (detail.includes('enoent') || detail.includes('not found')) {
-      return { ...empty, error: '未找到 git 命令' }
+      return { ...empty, error: text('未找到 git 命令', 'git command not found') }
     }
     return empty
   }
@@ -141,22 +145,28 @@ function defaultWorktreePath(repo: string, branch: string): string {
   target?: string
 }): Promise<WorktreeResult> {
   const branch = input.branch.trim()
-  if (!isDirectory(input.repo)) return { path: null, error: '项目目录不存在' }
-  if (!branch) return { path: null, error: '请选择或填写分支名' }
+  if (!isDirectory(input.repo)) return { path: null, error: text('项目目录不存在', 'Project folder not found') }
+  if (!branch) return { path: null, error: text('请选择或填写分支名', 'Pick or type a branch name') }
 
   const info = await readGitInfo(input.repo)
-  if (!info.repo) return { path: null, error: info.error ?? '不是 git 仓库' }
+  if (!info.repo) return { path: null, error: info.error ?? text('不是 git 仓库', 'Not a git repository') }
   const repo = info.root ?? input.repo
 
   const target = input.target?.trim() ? resolve(input.target.trim()) : defaultWorktreePath(repo, branch)
-  if (existsSync(target)) return { path: null, branch, error: `目录已存在：${target}` }
+  if (existsSync(target)) {
+    return {
+      path: null,
+      branch,
+      error: text(`目录已存在：${target}`, `Folder already exists: ${target}`)
+    }
+  }
 
   const args = input.existing
     ? ['worktree', 'add', target, branch]
     : ['worktree', 'add', '-b', branch, target]
   const result = await runGit(repo, args)
   if (!result.ok) {
-    return { path: null, branch, error: errorLine(result.stderr) || '创建失败' }
+    return { path: null, branch, error: errorLine(result.stderr) || text('创建失败', 'Create failed') }
   }
   return { path: target, branch }
 }
@@ -167,16 +177,22 @@ export async function checkoutBranch(input: {
   branch: string
 }): Promise<{ ok: boolean; error?: string }> {
   const branch = input.branch.trim()
-  if (!isDirectory(input.repo)) return { ok: false, error: '项目目录不存在' }
-  if (!branch) return { ok: false, error: '请选择或填写分支名' }
+  if (!isDirectory(input.repo)) {
+    return { ok: false, error: text('项目目录不存在', 'Project folder not found') }
+  }
+  if (!branch) return { ok: false, error: text('请选择或填写分支名', 'Pick or type a branch name') }
 
   const info = await readGitInfo(input.repo)
-  if (!info.repo) return { ok: false, error: info.error ?? '不是 git 仓库' }
+  if (!info.repo) {
+    return { ok: false, error: info.error ?? text('不是 git 仓库', 'Not a git repository') }
+  }
   if (info.branch === branch) return { ok: true }
 
   const exists = info.branches.includes(branch)
   const args = exists ? ['checkout', branch] : ['checkout', '-b', branch]
   const result = await runGit(input.repo, args)
-  if (!result.ok) return { ok: false, error: errorLine(result.stderr) || '切换分支失败' }
+  if (!result.ok) {
+    return { ok: false, error: errorLine(result.stderr) || text('切换分支失败', 'Failed to switch branch') }
+  }
   return { ok: true }
 }

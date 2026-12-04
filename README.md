@@ -141,7 +141,7 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
   form offers an **Auto** tool mode (all built-in tools plus `find_tools` / `use_tools`, nothing to tick) or manual
   tool selection, and configures skills/extensions/MCP resources, code mode, model, thinking level, max turns,
   inherit parent context and background execution.
-- **Plugins**: install/uninstall `npm:` / `git:` packages; curated marketplace; per-plugin enable/disable switch;
+- **Plugins**: install/uninstall `npm:` / `git:` packages; a curated marketplace that also syncs the pi.dev catalog; per-plugin enable/disable switch;
   automatic update checks in Plugin manager with a manual recheck and per-plugin update button;
   install/uninstall/update never writes into the conversation; npm is discovered automatically when launched from Finder.
 - **MCP**: write JSON to global or project `.pi/mcp.json`; accepts `mcpServers`, VS Code `servers`, Zed
@@ -234,7 +234,7 @@ and restores its session. The UI depends only on the app's own `HostEvent` proto
 - Subagent tools come from a subagent extension; the desktop manages profiles, but without the extension the
   model has no agent tools.
 - OAuth login still goes through pi; the app only edits `models.json`.
-- The plugin marketplace is a curated built-in list, not a live search; disabling and version updates are not supported yet.
+- The plugin marketplace syncs the pi.dev catalog and caches it for 6 hours, falling back to a built-in curated list when offline; version updates are checked separately.
 - When launched from Finder, PATH is narrow: npm is discovered automatically, but `rg` / `fd` availability still
   depends on PATH.
 

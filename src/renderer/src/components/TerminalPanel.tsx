@@ -31,6 +31,7 @@ let sessionCounter = 0
 
 export function TerminalPanel({ workspace, visible = true, showTabs = true }: TerminalPanelProps): ReactElement {
   const current = useAppStore((state) => state.active)
+  const locale = useAppStore((state) => state.locale)
   const active = workspace ?? current
   const containerRef = useRef<HTMLDivElement | null>(null)
   const sessionsRef = useRef<Map<string, Session>>(new Map())
@@ -96,10 +97,14 @@ export function TerminalPanel({ workspace, visible = true, showTabs = true }: Te
           terminal.focus()
           bump()
         })
-        .catch((error: unknown) => terminal.writeln(`启动失败：${String(error)}`))
+        .catch((error: unknown) =>
+          terminal.writeln(
+            locale === 'en' ? `Failed to start: ${String(error)}` : `启动失败：${String(error)}`
+          )
+        )
       activate(id)
     },
-    [activate]
+    [activate, locale]
   )
 
   const closeSession = useCallback(
@@ -147,7 +152,9 @@ export function TerminalPanel({ workspace, visible = true, showTabs = true }: Te
     const offExit = window.pi.onTerminalExit(({ id, code }) => {
       const session = [...sessionsRef.current.values()].find((item) => item.id === id)
       if (!session) return
-      session.terminal.writeln(`\r\n[进程退出，代码 ${code}]`)
+      session.terminal.writeln(
+        locale === 'en' ? `\r\n[Process exited with code ${code}]` : `\r\n[进程退出，代码 ${code}]`
+      )
       session.id = ''
     })
     const observer = new ResizeObserver(() => {
@@ -165,7 +172,7 @@ export function TerminalPanel({ workspace, visible = true, showTabs = true }: Te
       offExit()
       observer.disconnect()
     }
-  }, [])
+  }, [locale])
 
   useEffect(
     () => () => {

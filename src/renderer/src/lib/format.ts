@@ -1,3 +1,10 @@
+import type { Locale } from './i18n'
+
+/** 日期时间格式化使用的区域设置，跟随界面语言 */
+export function dateLocale(locale: Locale): string {
+  return locale === 'en' ? 'en-US' : 'zh-CN'
+}
+
 /**
  * token 数量的统一显示规则：万级用 k，百万级用 M。
  * 之前三处各写一份，百万以上有的显示 1200000、有的显示 1200.0k，

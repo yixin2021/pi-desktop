@@ -818,6 +818,8 @@ export interface PiBridge {
   installUpdate(): void
   /** 当前更新状态（渲染进程挂载时取一次） */
   getUpdateState(): Promise<UpdateState>
+  /** 在线插件目录；force 为 true 时跳过缓存 */
+  marketCatalog(force?: boolean): Promise<MarketCatalogResult>
   /** 订阅更新状态变化 */
   onUpdateState(listener: (state: UpdateState) => void): () => void
   /** 列出某个会话派出的子代理运行记录 */
@@ -869,6 +871,26 @@ export interface UpdateState {
   /** 未签名构建：改为下载 dmg 手动安装，不走 Squirrel */
   manual?: boolean
   /** 出错时的说明 */
+  error?: string
+}
+
+/** 插件市场里的一项 pi package */
+export interface MarketPackageInfo {
+  /** 安装源，形如 npm:pi-memory */
+  source: string
+  name: string
+  description: string
+  tags: string[]
+  featured?: boolean
+}
+
+/** 在线插件目录；packages 为空时渲染进程回退到内置精选列表 */
+export interface MarketCatalogResult {
+  packages: MarketPackageInfo[]
+  /** 目录拉取时间（毫秒）；来自本地缓存时是上次成功拉取的时间 */
+  fetchedAt: number | null
+  /** 是否直接命中的本地缓存 */
+  cached: boolean
   error?: string
 }
 

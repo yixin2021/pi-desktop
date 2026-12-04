@@ -4,7 +4,7 @@ import { useAppStore, useWorkspace } from '../store/app-store'
 import { Icon } from './Icon'
 import { SubagentRunSummary, useSessionSubagentRuns, useSubagentRun } from './SubagentSummary'
 import { formatDuration } from '../lib/duration'
-import { formatTokens } from '../lib/format'
+import { dateLocale, formatTokens } from '../lib/format'
 
 /** 轨迹里一条事件归到哪一类，决定颜色和图标 */
 const KIND_META: Record<TraceEvent['kind'], { label: string; icon: string; tone: string }> = {
@@ -501,6 +501,7 @@ function EventDetail({
   onOpenSubagent: (runId: string) => void
 }): ReactElement {
   const [showOutput, setShowOutput] = useState(false)
+  const locale = useAppStore((state) => state.locale)
   const output = tool?.output ?? ''
   const subagentRun = useSubagentRun(event.subagentRunId, event.subagentAgent)
   return (
@@ -546,7 +547,7 @@ function EventDetail({
         <span>轮次</span>
         <span>{`第 ${event.turn} 轮`}</span>
         <span>开始时间</span>
-        <span>{new Date(event.at).toLocaleTimeString('zh-CN')}</span>
+        <span>{new Date(event.at).toLocaleTimeString(dateLocale(locale))}</span>
         <span>耗时</span>
         <span>
           {event.running

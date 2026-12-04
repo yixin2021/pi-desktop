@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type {
   ArchivedSession,
   ChatMode,
+  CompactStrategy,
   McpServerInfo,
   ModelInfo,
   ProviderInfo,
@@ -9,13 +10,14 @@ import type {
   UpdateState
 } from '../../../shared/protocol'
 import type { ThemeMode } from '../store/app-store'
-import { PACKAGE_MARKET } from '../lib/marketplace'
+import { mergeMarketPackages, PACKAGE_MARKET, type MarketPackage } from '../lib/marketplace'
 import { PRESET_MODES, useAppStore, workspaceName } from '../store/app-store'
+import { COMPACT_STRATEGIES } from '../lib/compact-strategies'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { ToolChecklist } from './ToolChecklist'
 import { PiLogo } from './PiLogo'
-import { UpdateNotes } from './UpdateNotes'
+import { UpdateNotesDialog } from './UpdateNotesDialog'
 
 type Tab =
   | 'general'
@@ -225,20 +227,16 @@ function SizeStepper({ value, onChange }: { value: number; onChange: (size: numb
   )
 }
 
-const COMPACT_STRATEGIES = [
-  { id: 'balanced', label: '均衡', hint: '保留目标、约束、决策与未完成任务' },
-  { id: 'decisions', label: '决策优先', hint: '重点保留架构决策与明确要求' },
-  { id: 'code', label: '代码优先', hint: '重点保留路径、符号、命令与错误' },
-  { id: 'recent', label: '最近优先', hint: '更早内容只保留结论' }
-] as const
-
 function ContextTab(): ReactElement {
   const compactSession = useAppStore((state) => state.compactSession)
-  const [strategy, setStrategy] = useState<(typeof COMPACT_STRATEGIES)[number]['id']>('balanced')
+  const [strategy, setStrategy] = useState<CompactStrategy>('balanced')
   const [redactSecrets, setRedactSecrets] = useState(true)
   const [pinned, setPinned] = useState<Array<{ id: string; label: string; text: string }>>([])
   const [label, setLabel] = useState('')
   const [text, setText] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editLabel, setEditLabel] = useState('')
+  const [editText, setEditText] = useState('')
 
   useEffect(() => {
     void window.pi.getSettings().then((settings) => {
@@ -270,6 +268,30 @@ function ContextTab(): ReactElement {
     setText('')
   }
 
+  const startEdit = (item: { id: string; label: string; text: string }): void => {
+    setEditingId(item.id)
+    setEditLabel(item.label)
+    setEditText(item.text)
+  }
+
+  const cancelEdit = (): void => {
+    setEditingId(null)
+    setEditLabel('')
+    setEditText('')
+  }
+
+  const saveEdit = async (): Promise<void> => {
+    const trimmedLabel = editLabel.trim()
+    const trimmedText = editText.trim()
+    if (!editingId || !trimmedLabel || !trimmedText) return
+    await save({
+      pinnedContext: pinned.map((entry) =>
+        entry.id === editingId ? { ...entry, label: trimmedLabel, text: trimmedText } : entry
+      )
+    })
+    cancelEdit()
+  }
+
   return (
     <>
       <SectionHead title="上下文管理" hint="压缩策略、固定上下文与敏感信息过滤" />
@@ -277,7 +299,7 @@ function ContextTab(): ReactElement {
         <div className="settings-row is-column">
           <div className="settings-row-main">
             <div className="settings-row-title">压缩策略</div>
-            <div className="settings-row-sub">手动压缩时使用；固定上下文会附加到摘要要求中</div>
+            <div className="settings-row-sub">手动压缩时按所选策略生成摘要</div>
           </div>
           <div className="context-strategy-grid">
             {COMPACT_STRATEGIES.map((item) => (
@@ -287,6 +309,7 @@ function ContextTab(): ReactElement {
                 className={`context-strategy ${strategy === item.id ? 'is-active' : ''}`}
                 onClick={() => setStrategy(item.id)}
               >
+                <i className="context-strategy-dot" />
                 <strong>{item.label}</strong>
                 <span>{item.hint}</span>
               </button>
@@ -303,50 +326,122 @@ function ContextTab(): ReactElement {
                   void save({ compactRedactSecrets: checked })
                 }}
               />
-              <span>压缩摘要中过滤疑似密钥</span>
+              <span>摘要中过滤疑似密钥（apiKey、token、密码、私钥）</span>
             </label>
+          </div>
+          <div className="context-compact-row">
+            <span className="context-hint">压缩会清除较早对话并写入摘要，当前会话立即可用</span>
             <button
-              className="btn btn-primary"
+              className="settings-button"
               type="button"
               onClick={() => compactSession({ strategy, redactSecrets })}
             >
-              按此策略压缩当前会话
+              压缩当前会话
             </button>
           </div>
         </div>
         <div className="settings-row is-column">
           <div className="settings-row-main">
-            <div className="settings-row-title">固定上下文</div>
-            <div className="settings-row-sub">最多 12 条；每次压缩后重新附加到摘要要求中</div>
-          </div>
-          <div className="context-pin-form">
-            <input value={label} placeholder="名称，例如：项目约束" onChange={(event) => setLabel(event.target.value)} />
-            <textarea
-              value={text}
-              placeholder="需要固定保留的内容"
-              rows={3}
-              onChange={(event) => setText(event.target.value)}
-            />
-            <button type="button" onClick={() => void addPinned()}>
-              添加
-            </button>
+            <div className="settings-row-title">
+              固定上下文
+              <span className="settings-count">{pinned.length}/12</span>
+            </div>
+            <div className="settings-row-sub">每次压缩后重新附加到摘要要求中，适合放项目约束、接口约定等</div>
           </div>
           <div className="context-pin-list">
-            {pinned.length === 0 ? <div className="settings-empty-text">还没有固定上下文</div> : null}
+            {pinned.length === 0 ? (
+              <div className="context-pin-empty">还没有固定上下文</div>
+            ) : null}
             {pinned.map((item) => (
               <div className="context-pin" key={item.id}>
-                <div>
-                  <strong>{item.label}</strong>
-                  <span>{item.text}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void save({ pinnedContext: pinned.filter((entry) => entry.id !== item.id) })}
-                >
-                  删除
-                </button>
+                {editingId === item.id ? (
+                  <>
+                    <div className="context-pin-edit">
+                      <input
+                        value={editLabel}
+                        placeholder="名称，例如：项目约束"
+                        autoFocus
+                        onChange={(event) => setEditLabel(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') void saveEdit()
+                          if (event.key === 'Escape') cancelEdit()
+                        }}
+                      />
+                      <textarea
+                        value={editText}
+                        placeholder="需要固定保留的内容"
+                        rows={3}
+                        onChange={(event) => setEditText(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') cancelEdit()
+                        }}
+                      />
+                      <div className="context-pin-edit-foot">
+                        <span className="context-hint">保存后立即生效，下次压缩会使用新内容</span>
+                        <div className="context-pin-edit-actions">
+                          <button className="settings-ghost" type="button" onClick={cancelEdit}>
+                            取消
+                          </button>
+                          <button
+                            className={`settings-button ${editLabel.trim() && editText.trim() ? '' : 'is-disabled'}`}
+                            type="button"
+                            disabled={!editLabel.trim() || !editText.trim()}
+                            onClick={() => void saveEdit()}
+                          >
+                            保存
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <strong>{item.label}</strong>
+                      <span>{item.text}</span>
+                    </div>
+                    <div className="context-pin-actions">
+                      <button className="settings-ghost" type="button" onClick={() => startEdit(item)}>
+                        编辑
+                      </button>
+                      <button
+                        className="settings-ghost"
+                        type="button"
+                        onClick={() => void save({ pinnedContext: pinned.filter((entry) => entry.id !== item.id) })}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             ))}
+          </div>
+          <div className="context-pin-form">
+            <div className="context-pin-fields">
+              <input
+                value={label}
+                placeholder="名称，例如：项目约束"
+                onChange={(event) => setLabel(event.target.value)}
+              />
+              <textarea
+                value={text}
+                placeholder="需要固定保留的内容"
+                rows={3}
+                onChange={(event) => setText(event.target.value)}
+              />
+            </div>
+            <div className="context-pin-foot">
+              <span className="context-hint">名称用于识别，内容会写进摘要要求</span>
+              <button
+                className={`settings-button ${label.trim() && text.trim() ? '' : 'is-disabled'}`}
+                type="button"
+                disabled={!label.trim() || !text.trim() || pinned.length >= 12}
+                onClick={() => void addPinned()}
+              >
+                添加上下文
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1807,7 +1902,7 @@ function PackageRow({ source }: { source: string }): ReactElement {
   )
 }
 
-function MarketCard({ pkg }: { pkg: (typeof PACKAGE_MARKET)[number] }): ReactElement {
+function MarketCard({ pkg }: { pkg: MarketPackage }): ReactElement {
   const installPackage = useAppStore((state) => state.installPackage)
   const removePackage = useAppStore((state) => state.removePackage)
   const busy = useAppStore((state) => state.settingsBusy)
@@ -2066,8 +2161,30 @@ function PluginManageTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactEle
 /** 插件市场：精选列表 + 搜索，只负责发现和安装 */
 function PluginMarketTab(): ReactElement {
   const [query, setQuery] = useState('')
+  const [remote, setRemote] = useState<MarketPackage[]>([])
+  const [sync, setSync] = useState<{ loading: boolean; error?: string }>({ loading: true })
 
-  const market = PACKAGE_MARKET.filter((pkg) => {
+  const load = useCallback(async (force = false): Promise<void> => {
+    setSync((prev) => ({ ...prev, loading: true, error: undefined }))
+    try {
+      const result = await window.pi.marketCatalog(force)
+      setRemote(result.packages)
+      setSync({ loading: false, error: result.error })
+    } catch (error) {
+      setSync({
+        loading: false,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const catalog = useMemo(() => mergeMarketPackages(PACKAGE_MARKET, remote), [remote])
+
+  const market = catalog.filter((pkg) => {
     if (!query.trim()) return true
     const haystack = `${pkg.name} ${pkg.description} ${pkg.tags.join(' ')}`.toLowerCase()
     return haystack.includes(query.trim().toLowerCase())
@@ -2077,16 +2194,32 @@ function PluginMarketTab(): ReactElement {
     <>
       <SectionHead
         title="插件市场"
-        hint="精选 pi package，一键安装；装好后到「插件管理」里查看和卸载"
+        hint={`已收录 ${catalog.length} 个 pi package，一键安装；装好后到「插件管理」里查看和卸载`}
         action={
-          <input
-            className="settings-input is-search"
-            placeholder="搜索插件 / 标签"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+          <div className="settings-actions">
+            <input
+              className="settings-input is-search"
+              placeholder="搜索插件 / 标签"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <button
+              className="settings-ghost is-icon"
+              type="button"
+              title="刷新在线目录"
+              disabled={sync.loading}
+              onClick={() => void load(true)}
+            >
+              <Icon name="refresh" size={14} />
+            </button>
+          </div>
         }
       />
+
+      {sync.loading ? <div className="settings-muted">正在同步 pi.dev 插件目录…</div> : null}
+      {sync.error ? (
+        <div className="settings-muted">在线目录同步失败，已使用内置精选：{sync.error}</div>
+      ) : null}
 
       <div className="market-grid">
         {market.map((pkg) => (
@@ -2590,6 +2723,7 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
   } | null>(null)
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [busy, setBusy] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
   const [diagnostics, setDiagnostics] = useState<{ path: string | null; error?: string } | null>(null)
 
   useEffect(() => {
@@ -2682,11 +2816,12 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
         ) : null}
         {status === 'idle' ? <div className="about-update-text">检查是否有新版本</div> : null}
 
-        {status === 'available' || status === 'downloaded' ? (
-          <UpdateNotes notes={update?.notes} />
-        ) : null}
-
         <div className="about-update-actions">
+          {update?.notes && (status === 'available' || status === 'downloaded') ? (
+            <button className="btn-ghost" type="button" onClick={() => setNotesOpen(true)}>
+              查看更新内容
+            </button>
+          ) : null}
           {status === 'available' ? (
             <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void download()}>
               {update?.manual ? '下载安装包' : '下载更新'}
@@ -2718,6 +2853,17 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
         {diagnostics?.error ? <div className="about-update-text is-error">{diagnostics.error}</div> : null}
         {diagnostics?.path ? <div className="about-diagnostics-path" title={diagnostics.path}>{diagnostics.path}</div> : null}
       </div>
+      {notesOpen && update ? (
+        <UpdateNotesDialog
+          update={update}
+          busy={busy}
+          onClose={() => setNotesOpen(false)}
+          onPrimary={() => {
+            if (update.status === 'available') void download()
+            else if (update.status === 'downloaded') window.pi.installUpdate()
+          }}
+        />
+      ) : null}
     </div>
   )
 }

@@ -3,7 +3,7 @@ import type { SubagentRun, SubagentRunDetail } from '../../../shared/protocol'
 import { useAppStore, useWorkspace } from '../store/app-store'
 import { Icon } from './Icon'
 import { formatDuration } from '../lib/duration'
-import { formatTokens } from '../lib/format'
+import { dateLocale, formatTokens } from '../lib/format'
 
 function statusOf(run: SubagentRun): { label: string; tone: string } {
   if (run.status === 'ok') return { label: '完成', tone: 'ok' }
@@ -13,6 +13,7 @@ function statusOf(run: SubagentRun): { label: string; tone: string } {
 
 function RunDetail({ detail, loading }: { detail: SubagentRunDetail | null; loading: boolean }): ReactElement {
   const [tab, setTab] = useState<'output' | 'transcript' | 'input'>('output')
+  const locale = useAppStore((state) => state.locale)
   if (loading) {
     return (
       <div className="subagent-detail-empty">
@@ -61,7 +62,7 @@ function RunDetail({ detail, loading }: { detail: SubagentRunDetail | null; load
                   <span className="subagent-line-role">{item.role}</span>
                   {item.at > 0 ? (
                     <span className="subagent-line-time">
-                      {new Date(item.at).toLocaleTimeString('zh-CN')}
+                      {new Date(item.at).toLocaleTimeString(dateLocale(locale))}
                     </span>
                   ) : null}
                 </div>
@@ -84,6 +85,7 @@ function RunDetail({ detail, loading }: { detail: SubagentRunDetail | null; load
 export function SubagentsPanel(): ReactElement {
   const { session, sessionLoading, streaming, messages } = useWorkspace()
   const setMainView = useAppStore((state) => state.setMainView)
+  const locale = useAppStore((state) => state.locale)
   const focusRunId = useAppStore((state) => state.subagentFocusRunId)
   const [runs, setRuns] = useState<SubagentRun[]>([])
   const [loading, setLoading] = useState(true)
@@ -270,7 +272,9 @@ export function SubagentsPanel(): ReactElement {
                     <span className="subagent-summary-code">{`exit ${selected.exitCode}`}</span>
                   ) : null}
                   <span className="subagent-summary-time">
-                    {selected.startedAt > 0 ? new Date(selected.startedAt).toLocaleString('zh-CN') : '—'}
+                    {selected.startedAt > 0
+                      ? new Date(selected.startedAt).toLocaleString(dateLocale(locale))
+                      : '—'}
                   </span>
                 </div>
                 {(() => {

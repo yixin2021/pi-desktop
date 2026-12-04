@@ -6,6 +6,20 @@
  * 2. 主进程 import `createAutoToolDefinitions`，作为 customTools 注册。
  */
 import { Type } from 'typebox'
+import { readFileSync } from 'node:fs'
+
+/** 桌面端语言：工具结果会原样渲染到界面，需要按语言输出 */
+function isEnglish() {
+  try {
+    const path = process.env.PI_DESKTOP_SETTINGS
+    if (!path) return false
+    return JSON.parse(readFileSync(path, 'utf8')).locale === 'en'
+  } catch {
+    return false
+  }
+}
+
+const t = (zh, english) => (isEnglish() ? english : zh)
 
 /** 中文查询补一组英文同义词，用中文搜也能命中英文工具描述 */
 const TOOL_QUERY_ALIASES = [
@@ -32,11 +46,13 @@ const TOOL_QUERY_ALIASES = [
 
 const BUILTIN_NAMES = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'powershell'])
 const SOURCE_LABELS = {
-  builtin: '内置',
-  subagent: '子代理',
-  mcp: 'MCP',
-  extension: '扩展'
+  builtin: ['内置', 'builtin'],
+  subagent: ['子代理', 'subagent'],
+  mcp: ['MCP', 'MCP'],
+  extension: ['扩展', 'extension']
 }
+
+const sourceLabel = (source) => SOURCE_LABELS[source]?.[isEnglish() ? 1 : 0] ?? source
 
 function classify(name) {
   if (String(name).startsWith('mcp__')) return 'mcp'
@@ -140,17 +156,30 @@ export function createAutoToolDefinitions(api) {
           counts.set(source, (counts.get(source) ?? 0) + 1)
         }
         const summary = [...counts.entries()]
-          .map(([source, count]) => `${SOURCE_LABELS[source] ?? source} ${count}`)
+          .map(([source, count]) => `${sourceLabel(source)} ${count}`)
           .join(' · ')
-        return textResult(`没有匹配「${keyword}」的工具。换个关键词再搜；当前工具分类：${summary}`)
+        return textResult(
+          t(
+            `没有匹配「${keyword}」的工具。换个关键词再搜；当前工具分类：${summary}`,
+            `No tools match "${keyword}". Try other keywords; current tool groups: ${summary}`
+          )
+        )
       }
       const lines = []
-      if (already.length > 0) lines.push(`已启用：${already.map((item) => item.name).join(', ')}`)
+      if (already.length > 0)
+        lines.push(
+          t(
+            `已启用：${already.map((item) => item.name).join(', ')}`,
+            `Already enabled: ${already.map((item) => item.name).join(', ')}`
+          )
+        )
       if (available.length > 0) {
-        lines.push('可启用（先用 use_tools 激活，再调用）：')
+        lines.push(
+          t('可启用（先用 use_tools 激活，再调用）：', 'Available (activate with use_tools, then call):')
+        )
         for (const item of available) lines.push(`- ${item.name} — ${summaryLine(item.description)}`)
       } else {
-        lines.push('没有更多未启用的匹配工具。')
+        lines.push(t('没有更多未启用的匹配工具。', 'No other matching tools are left to enable.'))
       }
       return textResult(lines.join('\n'))
     }
@@ -176,7 +205,7 @@ export function createAutoToolDefinitions(api) {
     async execute(_toolCallId, { names }) {
       const list = Array.isArray(names) ? names : String(names ?? '').split(/[,，\s]+/)
       const requested = [...new Set(list.map((name) => String(name).trim()).filter(Boolean))]
-      if (requested.length === 0) throw new Error('names 不能为空')
+      if (requested.length === 0) throw new Error(t('names 不能为空', 'names cannot be empty'))
       const known = new Set(api.getAllTools().map((tool) => tool.name))
       const unknown = requested.filter((name) => !known.has(name))
       const knownNames = requested.filter((name) => known.has(name))
@@ -188,11 +217,25 @@ export function createAutoToolDefinitions(api) {
       const notDeclared = knownNames.filter((name) => !after.includes(name))
       api.onChange?.(after)
       const lines = []
-      if (added.length > 0) lines.push(`已激活：${added.join(', ')}（从下一次模型调用开始可用）`)
-      if (already.length > 0) lines.push(`本来已启用：${already.join(', ')}`)
-      if (notDeclared.length > 0) lines.push(`无法启用：${notDeclared.join(', ')}`)
-      if (unknown.length > 0) lines.push(`没有这个工具：${unknown.join(', ')}（先用 find_tools 搜索确切名字）`)
-      return textResult(lines.join('\n') || '没有变化')
+      if (added.length > 0)
+        lines.push(
+          t(
+            `已激活：${added.join(', ')}（从下一次模型调用开始可用）`,
+            `Activated: ${added.join(', ')} (available from the next model call)`
+          )
+        )
+      if (already.length > 0)
+        lines.push(t(`本来已启用：${already.join(', ')}`, `Already enabled: ${already.join(', ')}`))
+      if (notDeclared.length > 0)
+        lines.push(t(`无法启用：${notDeclared.join(', ')}`, `Could not enable: ${notDeclared.join(', ')}`))
+      if (unknown.length > 0)
+        lines.push(
+          t(
+            `没有这个工具：${unknown.join(', ')}（先用 find_tools 搜索确切名字）`,
+            `No such tool: ${unknown.join(', ')} (search for the exact name with find_tools first)`
+          )
+        )
+      return textResult(lines.join('\n') || t('没有变化', 'No changes'))
     }
   }
 

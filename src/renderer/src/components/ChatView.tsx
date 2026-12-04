@@ -116,10 +116,13 @@ function StatusBar(): ReactElement {
     sessionTokens,
     cacheReadTokens,
     inputTokens,
-    outputTokens
+    outputTokens,
+    streaming
   } = useWorkspace()
   const fetchContextDetails = useAppStore((state) => state.fetchContextDetails)
   const compactSession = useAppStore((state) => state.compactSession)
+  const openSettings = useAppStore((state) => state.openSettings)
+  const pinnedCount = useAppStore((state) => state.settings?.pinnedContext?.length ?? 0)
   const [panel, setPanel] = useState<'usage' | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
 
@@ -207,6 +210,32 @@ function StatusBar(): ReactElement {
               对话消息
             </span>
             <span>~{formatTokens(details?.messageTokens ?? 0)}</span>
+          </div>
+          <div className="status-panel-foot">
+            <button
+              className="status-panel-compact"
+              type="button"
+              disabled={streaming}
+              title={streaming ? '当前回合结束后可压缩' : '压缩当前会话上下文'}
+              onClick={compact}
+            >
+              <Icon name="archive" size={12} />
+              压缩
+            </button>
+            <button
+              className="status-panel-settings"
+              type="button"
+              title={pinnedCount > 0 ? `已固定 ${pinnedCount} 条上下文` : '压缩策略与固定上下文'}
+              onClick={() => {
+                setPanel(null)
+                openSettings('context')
+              }}
+            >
+              <Icon name="settings" size={12} />
+              上下文管理
+              {pinnedCount > 0 ? <span className="status-panel-badge">{pinnedCount}</span> : null}
+              <Icon name="chevron-right" size={11} />
+            </button>
           </div>
         </div>
       ) : null}
