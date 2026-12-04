@@ -548,6 +548,8 @@ let devAutoprompt: string | null = null
 let devAutoApprove = false
 let devAutopromptWorkspace: string | null = null
 let forceNewWorkspace: string | null = null
+/** 项目行 + 请求在目标 host 就绪前只登记一次，避免 init 前发出的命令落错目录 */
+const pendingNewWorkspace = new Set<string>()
 const autopromptSent = new Set<string>()
 /** 工作区切换序号：并发切换时只有最后一次生效，避免 await 期间互相覆盖 */
 let switchSeq = 0
@@ -917,6 +919,12 @@ export const useAppStore = create<AppState>((set, get) => {
             patchSlice(workspace, { session: { ...draftSession, ...persisted, draft: undefined } })
           }
           const current = get().slices[workspace]
+          if (pendingNewWorkspace.delete(workspace)) {
+            forceNewWorkspace = null
+            patchSlice(workspace, { pendingOpenFile: null })
+            get().newSession(workspace)
+            break
+          }
           if (current.session || current.streaming) break
           if (forceNewWorkspace === workspace) {
             forceNewWorkspace = null
@@ -1744,22 +1752,32 @@ export const useAppStore = create<AppState>((set, get) => {
 
     /** 在指定项目里新建会话；项目不同则先切换过去 */
     async createSession({ workspace }) {
-      const alreadyBooted = !!get().slices[workspace]?.booted
+      ensureSlice(workspace)
+      const slice = get().slices[workspace]
+      const booted = slice?.booted === true
+      const hasSessionList = slice?.sessionsLoading === false
       if (get().active !== workspace) await get().switchWorkspace(workspace)
-      // 连点别的项目时 switchWorkspace 会放弃本次切换，这里补一次，
-      // 否则新会话会建在上一个项目里
+      // switchWorkspace may intentionally yield to a later click. The project
+      // plus action is still explicit, so retry this target after that switch
+      // settles instead of creating a draft in whichever project won the race.
       if (get().active !== workspace) {
-        ensureSlice(workspace)
-        set({ active: workspace })
-        if (!get().slices[workspace]?.booted) {
-          patchSlice(workspace, { sessionsLoading: true })
-          startWorkspace(workspace)
-        }
+        await get().switchWorkspace(workspace)
+        if (get().active !== workspace) return
       }
-      // 未启动的 host 拉到会话列表后会自动打开最近一个会话，这里强制改成新建
-      if (!alreadyBooted) forceNewWorkspace = workspace
-      // 显式传目标项目：switchWorkspace 可能因连点被判定过期而没更新 active，
-      // 这时若让 newSession 自己取 active，就会在上一个项目里建会话
+      // Never send new-session before init and the first session list have
+      // completed: an early command can be handled while the host cwd is empty.
+      if (!booted || !hasSessionList) {
+        pendingNewWorkspace.add(workspace)
+        forceNewWorkspace = null
+        if (!booted) {
+          if (get().slices[workspace]?.sessionsLoading !== true) {
+            patchSlice(workspace, { sessionsLoading: true })
+            startWorkspace(workspace)
+          }
+        }
+        return
+      }
+      pendingNewWorkspace.delete(workspace)
       get().newSession(workspace)
     },
 
