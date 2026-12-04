@@ -26,6 +26,8 @@ export interface ModelInfo {
   auth?: boolean
   /** 是否出现在模型选择器中（settings.enabledModels） */
   enabled?: boolean
+  /** 是否来自 models.json 的显式配置；false 表示 SDK 内置/其他来源 */
+  configured?: boolean
 }
 
 export interface SkillInfo {
@@ -167,6 +169,8 @@ export interface SettingsSnapshot {
   cwd: string
   agentDir: string
   models: ModelInfo[]
+  /** models.json 里已配置的供应商（含基础地址与凭据状态，不含 apiKey 明文） */
+  providers: ProviderInfo[]
   currentModel?: ModelInfo
   defaultModel?: { provider: string; modelId: string }
   /** settings.json 里的 enabledModels；undefined 表示全部启用 */
@@ -184,6 +188,19 @@ export interface SettingsSnapshot {
   mcpServers: McpServerInfo[]
   mcpErrors: string[]
   paths: Record<string, string>
+}
+
+export interface ProviderInfo {
+  id: string
+  api: string
+  baseUrl: string
+  /** models.json 中是否写入了 apiKey；不回显明文 */
+  hasApiKey: boolean
+  /** runtime 是否认为该 provider 已配置凭据（models.json 或 auth.json） */
+  auth: boolean
+  modelCount: number
+  /** 该供应商下模型的启用状态：全部启用 / 全部关闭 / 部分启用 */
+  enabled: 'on' | 'off' | 'partial'
 }
 
 export interface PackageInfo {
@@ -533,6 +550,7 @@ export type HostCommand =
   | { type: 'settings-snapshot' }
   | { type: 'set-mcp-enabled'; name: string; enabled: boolean; scope: 'global' | 'project' }
   | { type: 'set-model-enabled'; provider: string; modelId: string; enabled: boolean }
+  | { type: 'set-provider-enabled'; provider: string; enabled: boolean }
   | { type: 'set-default-model'; provider: string; modelId: string }
   | {
       type: 'add-model'
@@ -546,7 +564,27 @@ export type HostCommand =
       api?: string
       apiKey?: string
     }
+  | {
+      type: 'add-provider'
+      provider: string
+      baseUrl: string
+      api: string
+      apiKey?: string
+      models: Array<{
+        id: string
+        name?: string
+        contextWindow?: number
+        maxTokens?: number
+        reasoning?: boolean
+      }>
+    }
   | { type: 'add-skill'; name: string; description: string; body: string }
+  | {
+      type: 'update-provider'
+      provider: string
+      patch: { api?: string; baseUrl?: string; apiKey?: string }
+    }
+  | { type: 'remove-provider'; provider: string }
   | {
       type: 'add-subagent'
       name: string
@@ -659,6 +697,7 @@ export type HostEvent =
       toolName: string
       decision: 'auto' | 'approved' | 'full' | 'blocked'
       detail?: string
+      at: number
     }
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'settings'; snapshot: SettingsSnapshot }

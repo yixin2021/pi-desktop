@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { memo, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useAppStore } from '../store/app-store'
 import type {
   AssistantItem,
@@ -95,6 +95,20 @@ function ThinkingBlock({ text }: { text: string }): ReactElement {
 }
 
 function AssistantMessage({ item, streaming }: { item: AssistantItem; streaming?: boolean }): ReactElement {
+  const quoteText = useAppStore((state) => state.quoteText)
+  const setMainView = useAppStore((state) => state.setMainView)
+  const [copied, setCopied] = useState(false)
+
+  const copy = (): void => {
+    void navigator.clipboard
+      ?.writeText(item.text)
+      .then(() => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1200)
+      })
+      .catch(() => undefined)
+  }
+
   return (
     <div className="msg assistant">
       <div className="assistant-body">
@@ -102,6 +116,22 @@ function AssistantMessage({ item, streaming }: { item: AssistantItem; streaming?
         {item.text.trim() ? <Markdown text={item.text} /> : null}
         {streaming ? <span className="caret" /> : null}
       </div>
+      {item.text.trim() && !streaming ? (
+        <div className="assistant-actions">
+          <button type="button" title="复制回答" onClick={copy}>
+            <Icon name={copied ? 'check' : 'copy'} size={12} />
+            {copied ? '已复制' : '复制'}
+          </button>
+          <button type="button" title="引用到输入框" onClick={() => quoteText(item.text)}>
+            <Icon name="quote" size={12} />
+            引用
+          </button>
+          <button type="button" title="在轨迹中定位" onClick={() => setMainView('trace')}>
+            <Icon name="thought" size={12} />
+            轨迹
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -310,14 +340,14 @@ const CONTEXT_GROUP_ICONS: Record<string, string> = {
   tools: 'wrench'
 }
 
-export function MessageView({ item }: { item: UiItem }): ReactElement {
+export const MessageView = memo(function MessageView({ item }: { item: UiItem }): ReactElement {
   // data-item-id 供轨迹面板「在对话中定位」用，包一层不影响原样式
   return (
     <div className="msg-anchor" data-item-id={item.id}>
       <MessageBody item={item} />
     </div>
   )
-}
+})
 
 function processPreview(item: UiItem): string {
   if (item.kind === 'assistant') return item.text.trim() || item.thinking.replace(/\s+/g, ' ').trim()
@@ -330,7 +360,7 @@ function processPreview(item: UiItem): string {
   return item.toolName
 }
 
-export function ProcessGroup({ items }: { items: UiItem[] }): ReactElement {
+export const ProcessGroup = memo(function ProcessGroup({ items }: { items: UiItem[] }): ReactElement {
   const [expanded, setExpanded] = useState(false)
   const thinkingCount = items.filter((item) => item.kind === 'assistant').length
   const toolCount = items.length - thinkingCount
@@ -372,7 +402,7 @@ export function ProcessGroup({ items }: { items: UiItem[] }): ReactElement {
       ) : null}
     </div>
   )
-}
+})
 
 function MessageBody({ item }: { item: UiItem }): ReactElement {
   switch (item.kind) {

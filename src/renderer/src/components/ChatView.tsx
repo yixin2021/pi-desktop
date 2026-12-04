@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { UiItem } from '../../../shared/protocol'
 import { sessionKey, useAppStore, useWorkspace } from '../store/app-store'
 import { ApprovalCard } from './ApprovalCard'
@@ -6,6 +6,7 @@ import { Composer } from './Composer'
 import { Icon } from './Icon'
 import { MessageView, ProcessGroup } from './MessageView'
 import { MessageRail } from './MessageRail'
+import { MessageSearch } from './MessageSearch'
 import { SubagentStrip } from './SubagentStrip'
 import { PiLogo } from './PiLogo'
 import { formatElapsed } from '../lib/duration'
@@ -118,6 +119,7 @@ function StatusBar(): ReactElement {
     outputTokens
   } = useWorkspace()
   const fetchContextDetails = useAppStore((state) => state.fetchContextDetails)
+  const compactSession = useAppStore((state) => state.compactSession)
   const [panel, setPanel] = useState<'usage' | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
 
@@ -141,6 +143,11 @@ function StatusBar(): ReactElement {
   const toggleUsage = (): void => {
     if (panel !== 'usage') fetchContextDetails()
     setPanel(panel === 'usage' ? null : 'usage')
+  }
+
+  const compact = (): void => {
+    setPanel(null)
+    compactSession()
   }
 
   // 新会话用量全为 0，状态栏只会制造噪音
@@ -176,6 +183,14 @@ function StatusBar(): ReactElement {
           <div className="context-bar">
             <div className="context-bar-fill" style={{ width: `${Math.max(1, percent)}%` }} />
           </div>
+          {percent >= 80 ? (
+            <div className={`context-warning ${percent >= 95 ? 'is-critical' : ''}`}>
+              <span>{percent >= 95 ? '上下文即将用尽' : '上下文占用较高'}</span>
+              <button type="button" onClick={compact}>
+                压缩会话
+              </button>
+            </div>
+          ) : null}
           <div className="status-panel-rows">
             <span>
               <i className="context-dot is-system" />
@@ -219,6 +234,7 @@ export function ChatView(): ReactElement {
   const stickToBottom = useRef(true)
   /** 往上翻历史、离开底部时浮出「跳到最新」 */
   const [showJump, setShowJump] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
 
   /**
    * 正在看的这个会话：滑一下或点一下就算读过了。
@@ -249,6 +265,17 @@ export function ChatView(): ReactElement {
     return () => el.removeEventListener('scroll', onScroll)
   }, [markSessionRead])
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setSearchOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   useLayoutEffect(() => {
     if (!stickToBottom.current) return
     const el = scrollRef.current
@@ -261,7 +288,7 @@ export function ChatView(): ReactElement {
   const visibleMessages = messages
 
   /** 连续的思考 + 工具调用合并成一个可整体展开的过程块；最终回答保持独立 */
-  const groupedMessages = (): Array<{ key: string; item?: UiItem; group?: UiItem[] }> => {
+  const groupedMessages = useMemo((): Array<{ key: string; item?: UiItem; group?: UiItem[] }> => {
     const groups: Array<{ key: string; item?: UiItem; group?: UiItem[] }> = []
     let process: UiItem[] = []
     const flush = (): void => {
@@ -299,7 +326,7 @@ export function ChatView(): ReactElement {
     }
     flush()
     return groups
-  }
+  }, [visibleMessages])
 
   /** 跳到最新：滚到底部并恢复自动跟随 */
   const jumpToLatest = (): void => {
@@ -313,6 +340,12 @@ export function ChatView(): ReactElement {
   return (
     <>
       <div className="chat-area">
+        <MessageSearch
+          messages={visibleMessages}
+          scrollRef={scrollRef}
+          open={searchOpen}
+          onClose={() => setSearchOpen(false)}
+        />
         <MessageRail messages={visibleMessages} scrollRef={scrollRef} />
         <div className="chat-scroll" ref={scrollRef} onPointerDown={markSessionRead} onClick={markSessionRead}>
           <div className="chat-column">
@@ -321,13 +354,13 @@ export function ChatView(): ReactElement {
             ) : empty ? (
               <>
                 <EmptyState />
-                {groupedMessages().map(({ key, item, group }) => (
+                {groupedMessages.map(({ key, item, group }) => (
                   group ? <ProcessGroup key={key} items={group} /> : <MessageView key={key} item={item!} />
                 ))}
               </>
             ) : (
               <>
-                {groupedMessages().map(({ key, item, group }) => (
+                {groupedMessages.map(({ key, item, group }) => (
                   group ? <ProcessGroup key={key} items={group} /> : <MessageView key={key} item={item!} />
                 ))}
                 {streaming ? <LiveMessage /> : null}

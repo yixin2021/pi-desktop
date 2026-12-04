@@ -13,6 +13,8 @@ import { TracePanel } from './components/TracePanel'
 import { SubagentsPanel } from './components/SubagentsPanel'
 import { ArtifactsPanel } from './components/ArtifactsPanel'
 import { UpdateNotice } from './components/UpdateNotice'
+import { CommandPalette } from './components/CommandPalette'
+import { ApprovalDock } from './components/ApprovalDock'
 import { PiLogo } from './components/PiLogo'
 import { collectArtifacts } from './lib/artifacts'
 
@@ -196,6 +198,10 @@ function Welcome(): ReactElement {
 export default function App(): ReactElement {
   const init = useAppStore((state) => state.init)
   const openNewSession = useAppStore((state) => state.openNewSession)
+  const focusComposer = useAppStore((state) => state.focusComposer)
+  const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
+  const toggleSidebar = useAppStore((state) => state.toggleSidebar)
+  const setMainView = useAppStore((state) => state.setMainView)
   const active = useAppStore((state) => state.active)
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
   const initialized = useAppStore((state) => state.initialized)
@@ -206,6 +212,7 @@ export default function App(): ReactElement {
   const attentionCount = useAppStore(
     (state) => new Set([...Object.keys(state.unreadSessions), ...Object.keys(state.pendingApprovalSessions)]).size
   )
+  const [commandOpen, setCommandOpen] = useState(false)
 
   useEffect(() => {
     void init()
@@ -231,14 +238,40 @@ export default function App(): ReactElement {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {
+      const mod = event.metaKey || event.ctrlKey
+      const key = event.key.toLowerCase()
+      if (mod && key === 'k') {
+        event.preventDefault()
+        setCommandOpen((open) => !open)
+      } else if (mod && key === 'n') {
         event.preventDefault()
         openNewSession()
+      } else if (mod && key === 'b') {
+        event.preventDefault()
+        toggleSidebar()
+      } else if (mod && key === 'j') {
+        event.preventDefault()
+        toggleFilePanel()
+      } else if (mod && event.shiftKey && key === 'l') {
+        event.preventDefault()
+        focusComposer()
+      } else if (mod && event.shiftKey && key === '1') {
+        event.preventDefault()
+        setMainView('chat')
+      } else if (mod && event.shiftKey && key === '2') {
+        event.preventDefault()
+        setMainView('trace')
+      } else if (mod && event.shiftKey && key === '3') {
+        event.preventDefault()
+        setMainView('subagents')
+      } else if (mod && event.shiftKey && key === '4') {
+        event.preventDefault()
+        setMainView('artifacts')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openNewSession])
+  }, [openNewSession, focusComposer, toggleFilePanel, toggleSidebar, setMainView])
 
   if (!initialized) return <div className="boot-splash" />
   if (!active)
@@ -248,6 +281,7 @@ export default function App(): ReactElement {
           <Welcome />
         </div>
         <SettingsPanel />
+        <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
         <UpdateNotice />
       </div>
     )
@@ -262,11 +296,20 @@ export default function App(): ReactElement {
           <div className="main-body">
             <div className="chat-main">
               {mainView === 'trace' ? (
-                <TracePanel />
+                <>
+                  <TracePanel />
+                  <ApprovalDock />
+                </>
               ) : mainView === 'subagents' ? (
-                <SubagentsPanel />
+                <>
+                  <SubagentsPanel />
+                  <ApprovalDock />
+                </>
               ) : mainView === 'artifacts' ? (
-                <ArtifactsPanel />
+                <>
+                  <ArtifactsPanel />
+                  <ApprovalDock />
+                </>
               ) : (
                 <ChatView />
               )}
@@ -279,6 +322,7 @@ export default function App(): ReactElement {
       <SettingsPanel />
       <ToolsDialog />
       <UpdateNotice />
+      <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   )
 }

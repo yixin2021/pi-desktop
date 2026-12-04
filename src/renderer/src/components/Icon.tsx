@@ -216,6 +216,13 @@ const paths: Record<string, ReactElement> = {
       <circle cx="2.9" cy="11.6" r="1" fill="currentColor" stroke="none" />
     </>
   ),
+  // 设置里的快捷键页
+  command: lucide(
+    <>
+      <path d="M9 6V5a2 2 0 1 1 2 2H8a2 2 0 1 0 2 2v8a2 2 0 1 0 2-2H8" />
+      <path d="M15 6V5a2 2 0 1 1 2 2h-3a2 2 0 1 0 2 2v8a2 2 0 1 0 2-2h-7" />
+    </>
+  ),
   // 侧栏收起 / 展开：与 macOS 侧栏按钮同形
   sidebar: lucide(
     <>

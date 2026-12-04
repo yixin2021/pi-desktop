@@ -35,6 +35,8 @@ export function SessionTargetBar(): ReactElement | null {
   const isScratch = !!project && !!scratchWorkspace && project === scratchWorkspace
   const isRepo = !!git?.repo && !isScratch
   const branch = target.newBranch.trim() || target.branch || git?.branch || ''
+  const gitStatus: string[] = []
+  if (git?.dirty) gitStatus.push(`${git.changedFiles ?? 0} 个改动`)
   // 已经聊起来就不再需要选择落点
   const conversationStarted = streaming || messages.some((item) => item.kind !== 'notice')
 
@@ -182,11 +184,12 @@ export function SessionTargetBar(): ReactElement | null {
               <button
                 className={`target-item ${open === 'branch' ? 'is-open' : ''}`}
                 type="button"
-                title={branch ? `分支 ${branch}` : '选择分支'}
+                title={branch ? `分支 ${branch}${gitStatus.length ? ` · ${gitStatus.join(' · ')}` : ''}` : '选择分支'}
                 onClick={() => setOpen(open === 'branch' ? null : 'branch')}
               >
                 <Icon name="git-branch" size={13} />
                 <span className="target-item-text">{branch || '分支'}</span>
+                {git?.dirty ? <span className="target-branch-dirty" title={`${git.changedFiles ?? 0} 个未提交改动`} /> : null}
               </button>
               {open === 'branch' ? (
                 <div className="target-menu is-branch">

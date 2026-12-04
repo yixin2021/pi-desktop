@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { UpdateState } from '../../../shared/protocol'
 import { useAppStore } from '../store/app-store'
 import { Icon } from './Icon'
+import { UpdateNotes } from './UpdateNotes'
 
 /**
  * 启动后自动检查更新的左下角提醒。
@@ -80,6 +81,9 @@ export function UpdateNotice(): ReactElement | null {
           <span>当前版本</span>
           <span className="mono"> v{state.currentVersion}</span>
         </div>
+      ) : null}
+      {status === 'available' || status === 'downloaded' ? (
+        <UpdateNotes notes={state.notes} compact />
       ) : null}
       {status === 'downloading' ? (
         <>

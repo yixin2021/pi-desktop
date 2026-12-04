@@ -254,6 +254,8 @@ interface AppState {
   composerDraft: string
   /** 输入框里挂着的引用（项目文件 / 本机文件 / 图片 / 对话片段） */
   composerRefs: ComposerRef[]
+  /** 每个会话各自的草稿与引用：切换会话时先存后取，避免误点丢掉输入 */
+  composerDrafts: Record<string, { text: string; refs: ComposerRef[] }>
   composerFocusToken: number
   editingMessage: { id: string; text: string; entryId?: string } | null
   suppressRunEnd: boolean
@@ -283,6 +285,8 @@ interface AppState {
   markSessionUnread: (workspace: string, file: string) => void
   clearSessionUnread: (workspace: string, file: string) => void
   sendPrompt: (text: string) => void
+  /** 让输入框获得焦点；命令面板用 */
+  focusComposer: () => void
   /** 删除一条排队消息 */
   removeQueuedPrompt: (id: string) => void
   /** 把排队消息放回输入框继续编辑（从队列里取出） */
@@ -315,6 +319,7 @@ interface AppState {
   refreshSettings: () => void
   setMcpEnabled: (name: string, enabled: boolean, scope: 'global' | 'project') => void
   setModelEnabled: (provider: string, modelId: string, enabled: boolean) => void
+  setProviderEnabled: (provider: string, enabled: boolean) => void
   setSkillManual: (path: string, manual: boolean) => void
   addModel: (input: {
     provider: string
@@ -327,6 +332,21 @@ interface AppState {
     api?: string
     apiKey?: string
   }) => void
+  addProvider: (input: {
+    provider: string
+    baseUrl: string
+    api: string
+    apiKey?: string
+    models: Array<{
+      id: string
+      name?: string
+      contextWindow?: number
+      maxTokens?: number
+      reasoning?: boolean
+    }>
+  }) => void
+  updateProvider: (provider: string, patch: { api?: string; baseUrl?: string; apiKey?: string }) => void
+  removeProvider: (provider: string) => void
   addSkill: (input: { name: string; description: string; body: string }) => void
   addSubagent: (input: {
     name: string
@@ -534,10 +554,10 @@ function appendTrace(item: ToolItem, next: ToolTraceEvent): ToolTraceEvent[] {
 }
 
 /** 文件面板默认宽度与可拖拽范围 */
-export const DEFAULT_FILE_PANEL_WIDTH = 560
+export const DEFAULT_FILE_PANEL_WIDTH = 420
 export const MIN_FILE_PANEL_WIDTH = 320
 /** 至少给对话区留这么多，避免拖到把输入框挤成只剩图标 */
-export const FILE_PANEL_MIN_CHAT = 620
+export const FILE_PANEL_MIN_CHAT = 720
 const DEFAULT_SIDEBAR_WIDTH = 280
 const MIN_SIDEBAR_WIDTH = 200
 const MAX_SIDEBAR_WIDTH = 520
@@ -644,6 +664,54 @@ export const useAppStore = create<AppState>((set, get) => {
   const ensureSlice = (workspace: string): void => {
     if (get().slices[workspace]) return
     set((state) => ({ slices: { ...state.slices, [workspace]: emptySlice() } }))
+  }
+
+  /**
+   * 草稿按会话保存：同一个输入框在切换会话时先存后取。
+   * 新会话还没有落盘文件，先用 #new 占位，拿到真实 id 后再迁移。
+   */
+  const draftKeyOf = (workspace: string, id: string | null | undefined): string =>
+    `${workspace}\u0000${id ?? '#new'}`
+
+  const writeDraft = (text: string, refs: ComposerRef[]): void => {
+    const workspace = get().active
+    const session = workspace ? get().slices[workspace]?.session : null
+    const key = workspace ? draftKeyOf(workspace, session?.file ?? session?.id) : null
+    set((state) => ({
+      composerDraft: text,
+      composerRefs: refs,
+      ...(key
+        ? { composerDrafts: { ...state.composerDrafts, [key]: { text, refs } } }
+        : {})
+    }))
+  }
+
+  /** 切走前保存当前会话的输入，切回时恢复 */
+  const saveDraft = (): void => {
+    const workspace = get().active
+    if (!workspace) return
+    writeDraft(get().composerDraft, get().composerRefs)
+  }
+
+  const restoreDraft = (workspace: string, slice: WsSlice | undefined): void => {
+    const session = slice?.session
+    const draft = get().composerDrafts[draftKeyOf(workspace, session?.file ?? session?.id)]
+    set({ composerDraft: draft?.text ?? '', composerRefs: draft?.refs ?? [] })
+  }
+
+  const restoreDraftFor = (workspace: string, file: string | null): void => {
+    const draft = get().composerDrafts[draftKeyOf(workspace, file)]
+    set({ composerDraft: draft?.text ?? '', composerRefs: draft?.refs ?? [] })
+  }
+
+  const saveDraftFor = (workspace: string, id: string | null | undefined): void => {
+    const key = draftKeyOf(workspace, id)
+    set((state) => ({
+      composerDrafts: {
+        ...state.composerDrafts,
+        [key]: { text: get().composerDraft, refs: get().composerRefs }
+      }
+    }))
   }
 
   /** 把输入框里的文本+引用整理成 host 需要的 prompt 命令 */
@@ -794,6 +862,7 @@ export const useAppStore = create<AppState>((set, get) => {
     treeError: null,
     composerDraft: '',
     composerRefs: [],
+    composerDrafts: {},
     composerFocusToken: 0,
     editingMessage: null,
     suppressRunEnd: false,
@@ -824,7 +893,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0
       const maxWidth = Math.max(
         MIN_FILE_PANEL_WIDTH,
-        window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT
+        Math.min(DEFAULT_FILE_PANEL_WIDTH, window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT)
       )
       set({
         theme: settings.theme,
@@ -970,6 +1039,21 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         }
         case 'session': {
+          // 新会话落盘后，把「#new」占位的草稿迁移到真实会话键下
+          const previousId = slice.session?.file ?? slice.session?.id ?? null
+          const nextId = event.session?.file ?? event.session?.id ?? null
+          if (nextId && nextId !== previousId) {
+            const from = draftKeyOf(workspace, previousId)
+            const to = draftKeyOf(workspace, nextId)
+            const pending = get().composerDrafts[from]
+            if (pending) {
+              set((state) => {
+                const drafts = { ...state.composerDrafts, [to]: pending }
+                if (from !== to) delete drafts[from]
+                return { composerDrafts: drafts }
+              })
+            }
+          }
           // 新建会话在首条消息发出前只是草稿，不进侧栏；dispatchPrompt 会在发出时插入
           if (event.session) {
             const key = event.session.file ?? event.session.id
@@ -1365,8 +1449,8 @@ export const useAppStore = create<AppState>((set, get) => {
                     ...item,
                     trace: appendTrace(item, {
                       phase: event.decision === 'approved' || event.decision === 'auto' || event.decision === 'full' ? 'decision' : 'end',
-                      at: Date.now(),
-                      offsetMs: Math.max(0, Date.now() - item.startedAt),
+                      at: event.at,
+                      offsetMs: Math.max(0, event.at - item.startedAt),
                       detail:
                         event.detail ??
                         (event.decision === 'auto'
@@ -1595,6 +1679,8 @@ export const useAppStore = create<AppState>((set, get) => {
       // 快速连点多个项目时，只有最后一次切换应该落地
       const seq = ++switchSeq
       ensureSlice(workspace)
+      // 先记住当前会话还没发出去的输入，切过去后再取目标会话的草稿
+      saveDraft()
       // 默认工作区不属于任何项目，不进入项目列表，侧栏单独一组展示
       const isScratch = workspace === current.scratchWorkspace
       const recent = isScratch
@@ -1612,7 +1698,8 @@ export const useAppStore = create<AppState>((set, get) => {
         startWorkspace(workspace)
       }
       // 切项目等于换一批会话，轨迹视图也跟着回对话
-      set({ editingMessage: null, composerDraft: '', composerRefs: [], mainView: 'chat' })
+      set({ editingMessage: null, mainView: 'chat' })
+      restoreDraft(workspace, get().slices[workspace])
       // 文件区（树/预览/标签页）是全局状态：切项目必须清空，否则会残留上一个项目的树。
       // 面板没打开时也要清，否则下次打开会先渲染旧项目的文件列表。
       const wasPanelOpen = get().filePanelOpen
@@ -1663,7 +1750,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     /** ⌘N / 侧栏「新建会话」：按输入框上方的选择新建 */
     async openNewSession() {
-      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
+      set({ editingMessage: null })
       const ok = await get().applySessionTarget()
       if (ok) {
         // 工作树/新分支只用一次，避免下次误建
@@ -1765,6 +1852,10 @@ export const useAppStore = create<AppState>((set, get) => {
     newSession(target) {
       const workspace = target ?? get().active
       if (!workspace) return
+      // 先把旧会话的输入存到它自己的键下。新建会话本身用 #new 占位，
+      // 这里不能把待创建的 #new 草稿当成旧会话存起来。
+      const previous = get().slices[workspace]?.session
+      if (previous) saveDraftFor(workspace, previous.file ?? previous.id)
       // 上一个会话如果还是没落盘的草稿，换会话后就不该继续留在侧栏
       set((state) => ({
         allSessions: state.allSessions.filter(
@@ -1775,11 +1866,18 @@ export const useAppStore = create<AppState>((set, get) => {
       // 否则界面顶部还显示上一个项目
       set({
         editingMessage: null,
-        composerDraft: '',
-        composerRefs: [],
         mainView: 'chat',
         ...(target ? { active: target } : {})
       })
+      // 新建会话从空白输入开始；旧会话的草稿已经按会话键存好
+      set({ composerDraft: '', composerRefs: [] })
+      if (!previous) {
+        set((state) => {
+          const drafts = { ...state.composerDrafts }
+          delete drafts[draftKeyOf(workspace, null)]
+          return { composerDrafts: drafts }
+        })
+      }
       const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
       patchSlice(workspace, {
         session: null,
@@ -1879,13 +1977,16 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = get().active
       if (!workspace) return
       if (get().slices[workspace]?.streaming) return
+      // 换会话前先存当前输入，再恢复目标会话的草稿
+      saveDraft()
       // 打开历史会话意味着放弃未落盘的新会话草稿
       set((state) => ({
         allSessions: state.allSessions.filter((item) => !(item.draft && item.cwd === workspace))
       }))
       // 轨迹是「看这个会话」的临时视图，换会话就回到对话，
       // 否则会拿上一个会话的轨迹页去配新会话的内容
-      set({ editingMessage: null, composerDraft: '', composerRefs: [], mainView: 'chat' })
+      set({ editingMessage: null, mainView: 'chat' })
+      restoreDraftFor(workspace, file)
       patchSlice(workspace, {
         approvals: [],
         modeId: undefined,
@@ -1972,7 +2073,8 @@ export const useAppStore = create<AppState>((set, get) => {
             itemId: userItem.id
           })
         }))
-        set({ editingMessage: null, composerDraft: '', composerRefs: [] })
+        set({ editingMessage: null })
+        writeDraft('', [])
         window.pi.send(workspace, {
           type: 'prompt',
           ...payload,
@@ -1988,10 +2090,10 @@ export const useAppStore = create<AppState>((set, get) => {
             { id: nextId('q'), text: trimmed, refs, at: Date.now() }
           ]
         }))
-        set({ composerDraft: '', composerRefs: [] })
+        writeDraft('', [])
         return
       }
-      if (refs.length > 0) set({ composerRefs: [] })
+      if (refs.length > 0) writeDraft(get().composerDraft, [])
       dispatchPrompt(workspace, trimmed, refs)
     },
 
@@ -2011,11 +2113,8 @@ export const useAppStore = create<AppState>((set, get) => {
       updateSlice(workspace, (s) => ({
         queuedPrompts: s.queuedPrompts.filter((entry) => entry.id !== id)
       }))
-      set({
-        composerDraft: item.text,
-        composerRefs: item.refs,
-        composerFocusToken: get().composerFocusToken + 1
-      })
+      writeDraft(item.text, item.refs)
+      set({ composerFocusToken: get().composerFocusToken + 1 })
     },
 
     sendQueuedPromptNow(id) {
@@ -2055,7 +2154,10 @@ export const useAppStore = create<AppState>((set, get) => {
       // 上限按窗口宽度算：扣掉左侧栏，再至少给对话区留出 FILE_PANEL_MIN_CHAT。
       // 侧栏宽度直接量 DOM：窄窗口下 CSS 会把它从 280 收到 240，硬编码会算错。
       const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0
-      const max = Math.max(MIN_FILE_PANEL_WIDTH, window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT)
+      const max = Math.max(
+        MIN_FILE_PANEL_WIDTH,
+        Math.min(DEFAULT_FILE_PANEL_WIDTH, window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT)
+      )
       const next = Math.round(Math.min(Math.max(width, MIN_FILE_PANEL_WIDTH), max))
       set({ filePanelWidth: next })
       // 拖动过程中不写盘，松手才持久化
@@ -2182,7 +2284,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setComposerDraft(text) {
-      set({ composerDraft: text })
+      writeDraft(text, get().composerRefs)
     },
 
     referenceFiles(paths) {
@@ -2199,23 +2301,19 @@ export const useAppStore = create<AppState>((set, get) => {
         next.push({ id, kind: 'file', label: basename(relPath), relPath })
       }
       if (next.length === 0) return
-      set({
-        composerRefs: [...existing, ...next],
-        composerFocusToken: get().composerFocusToken + 1
-      })
+      writeDraft(get().composerDraft, [...existing, ...next])
+      set({ composerFocusToken: get().composerFocusToken + 1 })
     },
 
     referenceSubagent(name, label) {
       const id = `subagent:${name}`
       const existing = get().composerRefs
       if (existing.some((ref) => ref.id === id)) return
-      set({
-        composerRefs: [
-          ...existing,
-          { id, kind: 'subagent', label: label || name, subagent: name }
-        ],
-        composerFocusToken: get().composerFocusToken + 1
-      })
+      writeDraft(get().composerDraft, [
+        ...existing,
+        { id, kind: 'subagent', label: label || name, subagent: name }
+      ])
+      set({ composerFocusToken: get().composerFocusToken + 1 })
     },
 
     addRefFiles(files) {
@@ -2239,19 +2337,20 @@ export const useAppStore = create<AppState>((set, get) => {
         })
       }
       if (next.length === 0) return
-      set({
-        composerRefs: [...existing, ...next],
-        composerFocusToken: get().composerFocusToken + 1
-      })
+      writeDraft(get().composerDraft, [...existing, ...next])
+      set({ composerFocusToken: get().composerFocusToken + 1 })
     },
 
     removeRef(id) {
-      set({ composerRefs: get().composerRefs.filter((ref) => ref.id !== id) })
+      writeDraft(
+        get().composerDraft,
+        get().composerRefs.filter((ref) => ref.id !== id)
+      )
     },
 
     clearRefs() {
       if (get().composerRefs.length === 0) return
-      set({ composerRefs: [] })
+      writeDraft(get().composerDraft, [])
     },
 
     async pickRefFiles() {
@@ -2263,18 +2362,16 @@ export const useAppStore = create<AppState>((set, get) => {
       const trimmed = String(text ?? '').trim()
       if (!trimmed) return
       const id = `quote:${Date.now()}-${++idCounter}`
-      set({
-        composerRefs: [
-          ...get().composerRefs,
-          {
-            id,
-            kind: 'quote',
-            label: trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed,
-            quote: trimmed
-          }
-        ],
-        composerFocusToken: get().composerFocusToken + 1
-      })
+      writeDraft(get().composerDraft, [
+        ...get().composerRefs,
+        {
+          id,
+          kind: 'quote',
+          label: trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed,
+          quote: trimmed
+        }
+      ])
+      set({ composerFocusToken: get().composerFocusToken + 1 })
     },
 
     editUserMessage(itemId) {
@@ -2295,14 +2392,14 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       set({
         editingMessage: { id: item.id, text: item.text, entryId: item.entryId },
-        composerDraft: item.text,
-        composerRefs: item.refs ?? [],
         composerFocusToken: get().composerFocusToken + 1
       })
+      writeDraft(item.text, item.refs ?? [])
     },
 
     cancelEdit() {
-      set({ editingMessage: null, composerDraft: '', composerRefs: [] })
+      set({ editingMessage: null })
+      writeDraft('', [])
     },
 
     loadTree(path) {
@@ -2393,6 +2490,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
     abort() {
       send({ type: 'abort' })
+    },
+
+    focusComposer() {
+      set({ mainView: 'chat', composerFocusToken: get().composerFocusToken + 1 })
     },
 
     decide(requestId, decision, workspace) {
@@ -2648,6 +2749,12 @@ export const useAppStore = create<AppState>((set, get) => {
       window.pi.send(workspace, { type: 'set-model-enabled', provider, modelId, enabled })
     },
 
+    setProviderEnabled(provider, enabled) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'set-provider-enabled', provider, enabled })
+    },
+
     setSkillManual(path, manual) {
       const workspace = get().active
       if (!workspace) return
@@ -2659,6 +2766,27 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!workspace) return
       set({ settingsBusy: true })
       window.pi.send(workspace, { type: 'add-model', ...input })
+    },
+
+    addProvider(input) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'add-provider', ...input })
+    },
+
+    updateProvider(provider, patch) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'update-provider', provider, patch })
+    },
+
+    removeProvider(provider) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ settingsBusy: true })
+      window.pi.send(workspace, { type: 'remove-provider', provider })
     },
 
     addSkill(input) {

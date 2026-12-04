@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react'
 import type { UiItem } from '../../../shared/protocol'
 import { Icon } from './Icon'
 
@@ -52,24 +52,86 @@ export function MessageRail({
   const turns = useMemo(() => splitTurns(messages), [messages])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
+  /** 每个锚点相对滚动容器的位置；消息只在变化时重算，滚动时不再逐个测量 */
+  const offsetsRef = useRef<Map<string, number>>(new Map())
+  const frameRef = useRef(0)
+  const measureFrame = useRef(0)
+
+  // 消息变化后重算一次锚点位置。长会话里滚动只查这张表，避免每帧 O(n) 的 DOM 测量
+  useEffect(() => {
+    const scroller = scrollRef.current
+    if (!scroller || turns.length === 0) return
+    const measure = (): void => {
+      if (measureFrame.current) return
+      measureFrame.current = window.requestAnimationFrame(() => {
+        measureFrame.current = 0
+        measureNow()
+      })
+    }
+    const measureNow = (): void => {
+      const viewportTop = scroller.getBoundingClientRect().top
+      const scrollTop = scroller.scrollTop
+      const offsets = new Map<string, number>()
+      for (const turn of turns) {
+        const el = scroller.querySelector<HTMLElement>(anchorOf(turn.id))
+        // 存成相对滚动内容顶部的绝对位置，滚动时直接和 scrollTop 比较
+        if (el) offsets.set(turn.id, el.getBoundingClientRect().top - viewportTop + scrollTop)
+      }
+      offsetsRef.current = offsets
+    }
+    measureNow()
+    // 图片、代码高亮、折叠块会在稍后改变高度，稳定后再补测一次
+    const settle = window.setTimeout(measure, 320)
+    // 流式输出时内容高度一直在变：合并成 150ms 一次，避免每帧重测所有锚点
+    let debounce = 0
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(debounce)
+      debounce = window.setTimeout(measure, 150)
+    })
+    observer.observe(scroller)
+    // 流式输出时内容高度在变，观察内容容器才能及时更新锚点表
+    const content = scroller.firstElementChild
+    if (content) observer.observe(content)
+    return () => {
+      window.clearTimeout(settle)
+      window.clearTimeout(debounce)
+      if (measureFrame.current) window.cancelAnimationFrame(measureFrame.current)
+      measureFrame.current = 0
+      observer.disconnect()
+    }
+  }, [scrollRef, turns])
 
   // 滚动时把「当前看到的那一轮」标出来：取最后一条已经滚过顶部基准线的
   useEffect(() => {
     const scroller = scrollRef.current
     if (!scroller || turns.length === 0) return
     const onScroll = (): void => {
-      const base = scroller.getBoundingClientRect().top + 64
+      if (frameRef.current) return
+      frameRef.current = window.requestAnimationFrame(() => {
+        frameRef.current = 0
+        updateActive()
+      })
+    }
+    const updateActive = (): void => {
+      const line = scroller.scrollTop + 64
+      const offsets = offsetsRef.current
+      if (offsets.size === 0) return
       let current = turns[0].id
       for (const turn of turns) {
-        const el = scroller.querySelector<HTMLElement>(anchorOf(turn.id))
-        if (!el) continue
-        if (el.getBoundingClientRect().top <= base) current = turn.id
+        const top = offsets.get(turn.id)
+        if (top === undefined) continue
+        if (top <= line) current = turn.id
+        else break
       }
       setActiveId(current)
     }
-    onScroll()
+    updateActive()
     scroller.addEventListener('scroll', onScroll, { passive: true })
-    return () => scroller.removeEventListener('scroll', onScroll)
+    return () => {
+      scroller.removeEventListener('scroll', onScroll)
+      if (frameRef.current) window.cancelAnimationFrame(frameRef.current)
+      frameRef.current = 0
+    }
   }, [scrollRef, turns])
 
   const jump = (id: string): void => {

@@ -18,7 +18,14 @@ function summarize(toolName: string, args: unknown): string {
   return JSON.stringify(args).slice(0, 120)
 }
 
-export function ApprovalCard({ request }: { request: ApprovalRequest }): ReactElement {
+export function ApprovalCard({
+  request,
+  compact = false
+}: {
+  request: ApprovalRequest
+  /** 停靠区空间有限：参数默认收起、按钮收成一行 */
+  compact?: boolean
+}): ReactElement {
   const decide = useAppStore((state) => state.decide)
   const active = useAppStore((state) => state.active)
   const [expanded, setExpanded] = useState(false)
@@ -26,7 +33,7 @@ export function ApprovalCard({ request }: { request: ApprovalRequest }): ReactEl
   const preview = summarize(request.toolName, request.args)
 
   return (
-    <div className="approval-card">
+    <div className={`approval-card ${compact ? 'is-compact' : ''}`}>
       <div className="approval-head">
         <span className="approval-badge">
           <span className="approval-badge-icon">

@@ -844,6 +844,29 @@ async function setModelEnabled(provider, modelId, enabled) {
   return next
 }
 
+async function setProviderEnabled(provider, enabled) {
+  const settingsManager = session?.settingsManager
+  if (!settingsManager) throw new Error('没有活动会话')
+  const current = settingsManager.getEnabledModels()
+  const simple = Array.isArray(current) && current.every((pattern) => !String(pattern).includes('*'))
+  const allEnabled = new Set(expandEnabledModels(current))
+  let next
+  if (enabled) {
+    for (const model of models) {
+      if (model.provider === provider) allEnabled.add(`${model.provider}/${model.id}`)
+    }
+  } else {
+    for (const model of models) {
+      if (model.provider === provider) allEnabled.delete(`${model.provider}/${model.id}`)
+    }
+  }
+  if (allEnabled.size === 0) throw new Error('至少保留一个可用模型')
+  next = allEnabled.size >= models.length ? undefined : [...allEnabled]
+  settingsManager.setEnabledModels(next)
+  await settingsManager.flush()
+  return next
+}
+
 async function setDefaultModel(provider, modelId) {
   const settingsManager = session?.settingsManager
   if (!settingsManager) throw new Error('没有活动会话')
@@ -1215,6 +1238,51 @@ async function addModelEntry(command) {
   writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
 
   // 重建模型运行时，让新模型进入列表（已有会话需新建后使用）
+  runtime = null
+  await ensureRuntime()
+}
+
+async function addProviderEntry(command) {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const file = join(agentDir, 'models.json')
+  const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{\n  "providers": {}\n}\n'
+  const data = JSON.parse(raw)
+  data.providers = data.providers ?? {}
+
+  const providerId = String(command.provider ?? '').trim()
+  if (!/^[A-Za-z0-9._-]+$/.test(providerId)) throw new Error('provider 只能包含字母、数字、点、下划线和短横线')
+  if (data.providers[providerId]) throw new Error('这个供应商已经存在')
+
+  const baseUrl = String(command.baseUrl ?? '').trim()
+  if (!baseUrl) throw new Error('新 provider 需要 baseUrl')
+  const models = Array.isArray(command.models) ? command.models : []
+  if (models.length === 0) throw new Error('至少添加一个模型')
+
+  const seen = new Set()
+  const entries = models.map((model) => {
+    const id = String(model?.id ?? '').trim()
+    if (!id) throw new Error('模型 id 不能为空')
+    if (seen.has(id)) throw new Error(`模型 ${id} 重复`)
+    seen.add(id)
+    return {
+      id,
+      name: String(model?.name ?? '').trim() || id,
+      ...(Number(model?.contextWindow) > 0 ? { contextWindow: Number(model.contextWindow) } : {}),
+      ...(Number(model?.maxTokens) > 0 ? { maxTokens: Number(model.maxTokens) } : {}),
+      ...(model?.reasoning !== undefined ? { reasoning: !!model.reasoning } : {}),
+      input: ['text']
+    }
+  })
+
+  data.providers[providerId] = {
+    api: String(command.api ?? '').trim() || 'openai-completions',
+    baseUrl,
+    ...(command.apiKey ? { apiKey: String(command.apiKey) } : {}),
+    models: entries
+  }
+  writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
   runtime = null
   await ensureRuntime()
 }
@@ -2419,6 +2487,49 @@ async function updateModelEntry(command) {
   await ensureRuntime()
 }
 
+async function updateProviderEntry(command) {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const file = join(agentDir, 'models.json')
+  if (!existsSync(file)) throw new Error('还没有 models.json')
+  const raw = readFileSync(file, 'utf8')
+  const data = JSON.parse(raw)
+  const providerId = String(command.provider ?? '').trim()
+  const provider = data?.providers?.[providerId]
+  if (!provider) throw new Error('没有找到这个供应商')
+  const patch = command.patch && typeof command.patch === 'object' ? command.patch : {}
+  if (typeof patch.api === 'string' && patch.api.trim()) provider.api = patch.api.trim()
+  if (typeof patch.baseUrl === 'string' && patch.baseUrl.trim()) provider.baseUrl = patch.baseUrl.trim()
+  if (typeof patch.apiKey === 'string') {
+    const key = patch.apiKey.trim()
+    if (key) provider.apiKey = key
+    else delete provider.apiKey
+  }
+  writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+  runtime = null
+  await ensureRuntime()
+}
+
+async function removeProviderEntry(command) {
+  const { getAgentDir } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const file = join(agentDir, 'models.json')
+  if (!existsSync(file)) throw new Error('还没有 models.json')
+  const raw = readFileSync(file, 'utf8')
+  const data = JSON.parse(raw)
+  const providerId = String(command.provider ?? '').trim()
+  const provider = data?.providers?.[providerId]
+  if (!provider) throw new Error('没有找到这个供应商')
+  const modelCount = Array.isArray(provider.models) ? provider.models.length : 0
+  if (modelCount > 0) throw new Error('请先删除该供应商下的模型')
+  delete data.providers[providerId]
+  writeFileSync(`${file}.bak-${Date.now()}`, raw, 'utf8')
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+  runtime = null
+  await ensureRuntime()
+}
+
 function findSkillRoot(input) {
   try {
     const info = statSync(input)
@@ -2700,13 +2811,88 @@ async function buildSettingsSnapshot() {
       ? { provider: settingsJson.defaultProvider, modelId: settingsJson.defaultModel }
       : null
 
+  const modelsJson = readJsonFile(join(agentDir, 'models.json')) ?? {}
+  const providerEntries = modelsJson?.providers && typeof modelsJson.providers === 'object'
+    ? modelsJson.providers
+    : {}
+  const providers = Object.entries(providerEntries).map(([id, raw]) => {
+    const entry = raw && typeof raw === 'object' ? raw : {}
+    const modelIds = Array.isArray(entry.models)
+      ? entry.models.map((model) => ({ ...model, provider: id })).filter((model) => model.id)
+      : []
+    const runtimeForProvider = modelsWithAuth.filter((model) => model.provider === id)
+    const groupedModels = runtimeForProvider.length > 0 ? runtimeForProvider : modelIds
+    const enabledCount = groupedModels.filter((model) => isModelEnabled(model, enabledPatterns())).length
+    let auth
+    try {
+      auth = runtime?.hasConfiguredAuth?.(id)
+    } catch {
+      auth = undefined
+    }
+    return {
+      id,
+      api: typeof entry.api === 'string' ? entry.api : 'openai-completions',
+      baseUrl: typeof entry.baseUrl === 'string' ? entry.baseUrl : '',
+      hasApiKey: typeof entry.apiKey === 'string' && entry.apiKey.length > 0,
+      auth: !!auth,
+      modelCount: groupedModels.length,
+      enabled: groupedModels.length === 0 || enabledCount === 0
+        ? 'off'
+        : enabledCount === groupedModels.length
+          ? 'on'
+          : 'partial'
+    }
+  })
+  for (const provider of new Set(modelsWithAuth.map((model) => model.provider))) {
+    if (providers.some((item) => item.id === provider)) continue
+    const groupedModels = modelsWithAuth.filter((model) => model.provider === provider)
+    const enabledCount = groupedModels.filter((model) => isModelEnabled(model, enabledPatterns())).length
+    providers.push({
+      id: provider,
+      api: 'sdk',
+      baseUrl: '',
+      hasApiKey: false,
+      auth: groupedModels.some((model) => model.auth !== false),
+      modelCount: groupedModels.length,
+      enabled: enabledCount === 0 ? 'off' : enabledCount === groupedModels.length ? 'on' : 'partial'
+    })
+  }
+  providers.sort((left, right) => left.id.localeCompare(right.id))
+
+  const configuredModelKeys = new Set(
+    Object.entries(providerEntries).flatMap(([provider, raw]) =>
+      Array.isArray(raw?.models)
+        ? raw.models.map((model) => `${provider}/${model?.id ?? ''}`)
+        : []
+    )
+  )
+  const settingsModels = modelsWithAuth.map((model) => ({
+    ...model,
+    enabled: isModelEnabled(model, enabledPatterns()),
+    configured: configuredModelKeys.has(`${model.provider}/${model.id}`)
+  }))
+  for (const [provider, raw] of Object.entries(providerEntries)) {
+    for (const model of Array.isArray(raw?.models) ? raw.models : []) {
+      const key = `${provider}/${model?.id ?? ''}`
+      if (!model?.id || settingsModels.some((item) => `${item.provider}/${item.id}` === key)) continue
+      settingsModels.push({
+        provider,
+        id: model.id,
+        name: typeof model.name === 'string' && model.name.trim() ? model.name.trim() : model.id,
+        reasoning: !!model.reasoning,
+        contextWindow: Number(model.contextWindow) || 0,
+        maxTokens: Number(model.maxTokens) || 0,
+        enabled: isModelEnabled({ provider, id: model.id, name: model.name }, enabledPatterns()),
+        configured: true
+      })
+    }
+  }
+
   return {
     cwd: cwd ?? '',
     agentDir,
-    models: modelsWithAuth.map((model) => ({
-      ...model,
-      enabled: isModelEnabled(model, enabledPatterns())
-    })),
+    models: settingsModels,
+    providers,
     enabledModels: enabledPatterns() ?? undefined,
     currentModel: toModelInfo(session?.model) ?? undefined,
     defaultModel: preferredDefaultModel ?? settingsDefault ?? undefined,
@@ -2852,7 +3038,14 @@ function attachSession(agentSession) {
     const toolName = toolCall?.name ?? ''
     const blocked = guardToolCall(toolName, context.args)
     if (blocked) {
-      send({ type: 'tool-permission', toolCallId: toolCall.id, toolName, decision: 'blocked', detail: blocked })
+      send({
+        type: 'tool-permission',
+        toolCallId: toolCall.id,
+        toolName,
+        decision: 'blocked',
+        detail: blocked,
+        at: Date.now()
+      })
       send({ type: 'notice', level: 'warn', text: blocked })
       return { block: true, reason: blocked }
     }
@@ -2862,7 +3055,8 @@ function attachSession(agentSession) {
         type: 'tool-permission',
         toolCallId: toolCall.id,
         toolName,
-        decision: permissionMode === 'full' ? 'full' : 'auto'
+        decision: permissionMode === 'full' ? 'full' : 'auto',
+        at: Date.now()
       })
       return undefined
     }
@@ -2872,7 +3066,8 @@ function attachSession(agentSession) {
       toolCallId: toolCall.id,
       toolName,
       decision: approval?.block ? 'blocked' : 'approved',
-      ...(approval?.reason ? { detail: approval.reason } : {})
+      ...(approval?.reason ? { detail: approval.reason } : {}),
+      at: Date.now()
     })
     return approval
   }
@@ -3108,7 +3303,6 @@ async function startPiSession({
 
   const agentDir = getAgentDir()
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
-  settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 5 } })
   settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 5 } })
   const sessionManager = providedManager ?? (file ? SessionManager.open(file) : SessionManager.create(cwd))
 
@@ -3363,6 +3557,12 @@ async function handlePi(command) {
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }
+    case 'set-provider-enabled': {
+      await setProviderEnabled(command.provider, !!command.enabled)
+      send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
     case 'set-default-model': {
       await setDefaultModel(command.provider, command.modelId)
       send({ type: 'status', model: selectedModel ?? undefined })
@@ -3384,6 +3584,24 @@ async function handlePi(command) {
       await addModelEntry(command)
       send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
       send({ type: 'notice', level: 'info', text: `已添加模型 ${command.provider}/${command.id}，新会话生效` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'add-provider': {
+      await addProviderEntry(command)
+      send({ type: 'notice', level: 'info', text: `已添加供应商 ${command.provider}（${command.models?.length ?? 0} 个模型）` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'update-provider': {
+      await updateProviderEntry(command)
+      send({ type: 'notice', level: 'info', text: `已更新供应商 ${command.provider}` })
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      break
+    }
+    case 'remove-provider': {
+      await removeProviderEntry(command)
+      send({ type: 'notice', level: 'info', text: `已删除供应商 ${command.provider}` })
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }

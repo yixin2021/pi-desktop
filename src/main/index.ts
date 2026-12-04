@@ -521,6 +521,37 @@ function registerIpc(): void {
     node: process.versions.node,
     pi: bundledPiVersion()
   }))
+
+  ipcMain.handle('pi:export-diagnostics', async () => {
+    const dir = join(app.getPath('userData'), 'logs')
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, `pi-desktop-diagnostics-${Date.now()}.txt`)
+    const lines: string[] = [
+      `generatedAt: ${new Date().toISOString()}`,
+      `version: ${app.getVersion()}`,
+      `electron: ${process.versions.electron}`,
+      `node: ${process.versions.node}`,
+      `platform: ${process.platform} ${process.arch}`,
+      `userData: ${app.getPath('userData')}`,
+      `workspaces: ${getSettings().recentWorkspaces.length}`,
+      `runningConversations: ${activeRuns.size}`
+    ]
+    const agentLog = join(dir, 'agent-host.log')
+    if (existsSync(agentLog)) {
+      try {
+        const tail = readFileSync(agentLog, 'utf8').split('\n').slice(-200).join('\n')
+        lines.push('', '--- agent-host.log (last 200 lines) ---', tail)
+      } catch (error) {
+        lines.push('', `agent-host.log read failed: ${String(error)}`)
+      }
+    }
+    try {
+      writeFileSync(path, lines.join('\n'), 'utf8')
+      return { path }
+    } catch (error) {
+      return { path: null, error: String(error) }
+    }
+  })
 }
 
 /**
