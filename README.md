@@ -6,7 +6,7 @@
 tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
 terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
 
-Latest release: **[v20261204105902.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204105902.0.0)** (macOS arm64, unsigned).
+Latest release: **[v20261204153701.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204153701.0.0)** (macOS arm64, unsigned).
 
 ![Pi Desktop](docs/screenshots/en-home-20261204105902.png)
 
@@ -22,7 +22,7 @@ used only for focus and send.
 
 ## Download
 
-Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204105902.0.0),
+Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204153701.0.0),
 open it and drag **Pi Desktop** into `Applications`.
 
 The build is unsigned, so macOS will refuse the first launch. Either right-click the app and choose
