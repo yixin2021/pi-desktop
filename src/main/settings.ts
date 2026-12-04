@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SCRATCH_WORKSPACE as SCRATCH, type DesktopSettings } from '../shared/protocol'
+import { SCRATCH_WORKSPACE as SCRATCH, type DesktopSettings, type PinnedContext } from '../shared/protocol'
 
 const DEFAULTS: DesktopSettings = {
   workspace: null,
@@ -118,6 +118,32 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
     const width = Number(next.sidebarWidth)
     if (!Number.isFinite(width) || width < 200 || width > 520) delete next.sidebarWidth
     else next.sidebarWidth = Math.round(width)
+  }
+  if (next.terminalHeight !== undefined) {
+    const height = Number(next.terminalHeight)
+    if (!Number.isFinite(height) || height < 140 || height > 520) delete next.terminalHeight
+    else next.terminalHeight = Math.round(height)
+  }
+  if (next.compactRedactSecrets !== undefined && typeof next.compactRedactSecrets !== 'boolean') {
+    delete next.compactRedactSecrets
+  }
+  if (next.pinnedContext !== undefined) {
+    if (!Array.isArray(next.pinnedContext)) delete next.pinnedContext
+    else {
+      next.pinnedContext = next.pinnedContext
+        .filter((item): item is PinnedContext => {
+          if (!item || typeof item !== 'object') return false
+          return (
+            typeof item.id === 'string' &&
+            Boolean(item.id.trim()) &&
+            typeof item.label === 'string' &&
+            Boolean(item.label.trim()) &&
+            typeof item.text === 'string' &&
+            Boolean(item.text.trim())
+          )
+        })
+        .slice(0, 12)
+    }
   }
   cached = next
   try {

@@ -27,6 +27,7 @@ type Tab =
   | 'plugin-manage'
   | 'plugin-market'
   | 'mcp'
+  | 'context'
   | 'archive'
   | 'about'
 
@@ -38,6 +39,7 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'skills', label: '技能', icon: 'book' },
   { id: 'subagents', label: '子代理', icon: 'users' },
   { id: 'mcp', label: 'MCP', icon: 'plug' },
+  { id: 'context', label: '上下文', icon: 'database' },
   { id: 'archive', label: '归档', icon: 'archive' },
   { id: 'about', label: '关于', icon: 'info' }
 ]
@@ -220,6 +222,135 @@ function SizeStepper({ value, onChange }: { value: number; onChange: (size: numb
         +
       </button>
     </div>
+  )
+}
+
+const COMPACT_STRATEGIES = [
+  { id: 'balanced', label: '均衡', hint: '保留目标、约束、决策与未完成任务' },
+  { id: 'decisions', label: '决策优先', hint: '重点保留架构决策与明确要求' },
+  { id: 'code', label: '代码优先', hint: '重点保留路径、符号、命令与错误' },
+  { id: 'recent', label: '最近优先', hint: '更早内容只保留结论' }
+] as const
+
+function ContextTab(): ReactElement {
+  const compactSession = useAppStore((state) => state.compactSession)
+  const [strategy, setStrategy] = useState<(typeof COMPACT_STRATEGIES)[number]['id']>('balanced')
+  const [redactSecrets, setRedactSecrets] = useState(true)
+  const [pinned, setPinned] = useState<Array<{ id: string; label: string; text: string }>>([])
+  const [label, setLabel] = useState('')
+  const [text, setText] = useState('')
+
+  useEffect(() => {
+    void window.pi.getSettings().then((settings) => {
+      setRedactSecrets(settings.compactRedactSecrets ?? true)
+      setPinned(settings.pinnedContext ?? [])
+    })
+  }, [])
+
+  const save = async (patch: {
+    pinnedContext?: Array<{ id: string; label: string; text: string }>
+    compactRedactSecrets?: boolean
+  }): Promise<void> => {
+    const settings = await window.pi.updateSettings(patch)
+    setRedactSecrets(settings.compactRedactSecrets ?? true)
+    setPinned(settings.pinnedContext ?? [])
+  }
+
+  const addPinned = async (): Promise<void> => {
+    const trimmedLabel = label.trim()
+    const trimmedText = text.trim()
+    if (!trimmedLabel || !trimmedText) return
+    await save({
+      pinnedContext: [
+        ...pinned,
+        { id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, label: trimmedLabel, text: trimmedText }
+      ].slice(0, 12)
+    })
+    setLabel('')
+    setText('')
+  }
+
+  return (
+    <>
+      <SectionHead title="上下文管理" hint="压缩策略、固定上下文与敏感信息过滤" />
+      <div className="settings-list">
+        <div className="settings-row is-column">
+          <div className="settings-row-main">
+            <div className="settings-row-title">压缩策略</div>
+            <div className="settings-row-sub">手动压缩时使用；固定上下文会附加到摘要要求中</div>
+          </div>
+          <div className="context-strategy-grid">
+            {COMPACT_STRATEGIES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`context-strategy ${strategy === item.id ? 'is-active' : ''}`}
+                onClick={() => setStrategy(item.id)}
+              >
+                <strong>{item.label}</strong>
+                <span>{item.hint}</span>
+              </button>
+            ))}
+          </div>
+          <div className="context-actions">
+            <label className="settings-switch">
+              <input
+                type="checkbox"
+                checked={redactSecrets}
+                onChange={(event) => {
+                  const checked = event.target.checked
+                  setRedactSecrets(checked)
+                  void save({ compactRedactSecrets: checked })
+                }}
+              />
+              <span>压缩摘要中过滤疑似密钥</span>
+            </label>
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={() => compactSession({ strategy, redactSecrets })}
+            >
+              按此策略压缩当前会话
+            </button>
+          </div>
+        </div>
+        <div className="settings-row is-column">
+          <div className="settings-row-main">
+            <div className="settings-row-title">固定上下文</div>
+            <div className="settings-row-sub">最多 12 条；每次压缩后重新附加到摘要要求中</div>
+          </div>
+          <div className="context-pin-form">
+            <input value={label} placeholder="名称，例如：项目约束" onChange={(event) => setLabel(event.target.value)} />
+            <textarea
+              value={text}
+              placeholder="需要固定保留的内容"
+              rows={3}
+              onChange={(event) => setText(event.target.value)}
+            />
+            <button type="button" onClick={() => void addPinned()}>
+              添加
+            </button>
+          </div>
+          <div className="context-pin-list">
+            {pinned.length === 0 ? <div className="settings-empty-text">还没有固定上下文</div> : null}
+            {pinned.map((item) => (
+              <div className="context-pin" key={item.id}>
+                <div>
+                  <strong>{item.label}</strong>
+                  <span>{item.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void save({ pinnedContext: pinned.filter((entry) => entry.id !== item.id) })}
+                >
+                  删除
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -2700,6 +2831,7 @@ export function SettingsPanel(): ReactElement | null {
                   {tab === 'plugin-manage' ? <PluginManageTab snapshot={settings} /> : null}
                   {tab === 'plugin-market' ? <PluginMarketTab /> : null}
                   {tab === 'mcp' ? <McpTab snapshot={settings} /> : null}
+                  {tab === 'context' ? <ContextTab /> : null}
                   {tab === 'archive' ? <ArchiveTab /> : null}
                   {tab === 'about' ? <AboutTab snapshot={settings} /> : null}
                 </>

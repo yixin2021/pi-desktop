@@ -53,7 +53,6 @@ export function Sidebar(): ReactElement {
   const setSidebarMode = useAppStore((state) => state.setSidebarMode)
   const setSidebarWidth = useAppStore((state) => state.setSidebarWidth)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
-
   const status = useAppStore(
     useShallow((state) => {
       const map: Record<string, boolean> = {}
@@ -562,204 +561,204 @@ export function Sidebar(): ReactElement {
         </button>
       </div>
 
-      <div className="sidebar-actions">
-        <button className="new-chat" onClick={openNewSession} type="button">
-          <Icon name="plus" size={15} />
-          <span>新建会话</span>
-        </button>
-        <div
-          className={`workspace-add-row ${sidebarMode === 'flat' ? 'is-flat' : ''}`}
-          role="button"
-          tabIndex={0}
-          title={sidebarMode === 'flat' ? '已打开项目的会话，按最近修改排序' : '打开项目目录'}
-          onClick={() => {
-            if (sidebarMode !== 'flat') void chooseWorkspace()
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              if (sidebarMode !== 'flat') void chooseWorkspace()
-            }
-          }}
-        >
-          <span>{sidebarMode === 'flat' ? '最近' : '项目'}</span>
-          <button
-            className={`ws-action ${searchOpen ? 'is-active' : ''}`}
-            type="button"
-            title="搜索会话"
-            onClick={(event) => {
-              event.stopPropagation()
-              if (searchOpen) closeSearch()
-              else setSearchOpen(true)
-            }}
-          >
-            <Icon name="search" size={15} />
-          </button>
-          <button
-            className={`ws-action ${sidebarMode === 'flat' ? 'is-active' : ''}`}
-            type="button"
-            title={sidebarMode === 'flat' ? '切换为按项目显示' : '切换为合并显示'}
-            onClick={(event) => {
-              event.stopPropagation()
-              setSidebarMode(sidebarMode === 'flat' ? 'grouped' : 'flat')
-            }}
-          >
-            <Icon name={sidebarMode === 'flat' ? 'layers' : 'list'} size={15} />
-          </button>
-          <button
-            className="ws-action"
-            type="button"
-            title="打开项目"
-            onClick={(event) => {
-              event.stopPropagation()
-              void chooseWorkspace()
-            }}
-          >
+        <div className="sidebar-actions">
+          <button className="new-chat" onClick={openNewSession} type="button">
             <Icon name="plus" size={15} />
+            <span>新建会话</span>
           </button>
-        </div>
-        {searchOpen ? (
           <div
-            className="sidebar-search"
-            onBlur={(event) => {
-              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
-              closeSearch()
+            className={`workspace-add-row ${sidebarMode === 'flat' ? 'is-flat' : ''}`}
+            role="button"
+            tabIndex={0}
+            title={sidebarMode === 'flat' ? '已打开项目的会话，按最近修改排序' : '打开项目目录'}
+            onClick={() => {
+              if (sidebarMode !== 'flat') void chooseWorkspace()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                if (sidebarMode !== 'flat') void chooseWorkspace()
+              }
             }}
           >
-            <Icon name="search" size={14} />
-            <input
-              autoFocus
-              value={search}
-              placeholder="搜索会话"
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') closeSearch()
+            <span>{sidebarMode === 'flat' ? '最近' : '项目'}</span>
+            <button
+              className={`ws-action ${searchOpen ? 'is-active' : ''}`}
+              type="button"
+              title="搜索会话"
+              onClick={(event) => {
+                event.stopPropagation()
+                if (searchOpen) closeSearch()
+                else setSearchOpen(true)
               }}
-            />
-            {search ? (
-              <button type="button" title="清除" onClick={() => setSearch('')}>
-                <Icon name="x" size={12} />
-              </button>
-            ) : null}
+            >
+              <Icon name="search" size={15} />
+            </button>
+            <button
+              className={`ws-action ${sidebarMode === 'flat' ? 'is-active' : ''}`}
+              type="button"
+              title={sidebarMode === 'flat' ? '切换为按项目显示' : '切换为合并显示'}
+              onClick={(event) => {
+                event.stopPropagation()
+                setSidebarMode(sidebarMode === 'flat' ? 'grouped' : 'flat')
+              }}
+            >
+              <Icon name={sidebarMode === 'flat' ? 'layers' : 'list'} size={15} />
+            </button>
+            <button
+              className="ws-action"
+              type="button"
+              title="打开项目"
+              onClick={(event) => {
+                event.stopPropagation()
+                void chooseWorkspace()
+              }}
+            >
+              <Icon name="plus" size={15} />
+            </button>
           </div>
-        ) : null}
-      </div>
-
-      <div className="sidebar-scroll">
-        {searchOpen && query ? (
-          <div
-            className="search-results"
-            /* 点击结果时保持输入框焦点，避免失焦先收起导致点击落空 */
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            {results.length > 0 ? (
-              results.map((item) => (
-                <button
-                  key={item.file ?? item.id}
-                  className="search-result"
-                  type="button"
-                  onClick={() => void openSearchResult(item)}
-                  onContextMenu={(event) => openMenu(event, item)}
-                  title={item.firstMessage ?? item.name ?? ''}
-                >
-                  <Icon name="message" size={13} />
-                  <span className="search-result-main">
-                    <span className="search-result-title">{sessionTitle(item)}</span>
-                    <span className="search-result-meta">
-                      {workspaceLabel(item.cwd, scratchWorkspace)} · {relativeTime(item.modified)}
-                    </span>
-                  </span>
+          {searchOpen ? (
+            <div
+              className="sidebar-search"
+              onBlur={(event) => {
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                closeSearch()
+              }}
+            >
+              <Icon name="search" size={14} />
+              <input
+                autoFocus
+                value={search}
+                placeholder="搜索会话"
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') closeSearch()
+                }}
+              />
+              {search ? (
+                <button type="button" title="清除" onClick={() => setSearch('')}>
+                  <Icon name="x" size={12} />
                 </button>
-              ))
-            ) : (
-              <div className="session-sublist-empty">没有匹配的会话</div>
-            )}
-          </div>
-        ) : null}
-        {(!searchOpen || !query) && sidebarMode === 'flat' ? (
-          <div className="flat-sessions">
-            {flatSessions.length > 0 ? (
-              flatSessions.map((item) => {
-                const running = runningSessions[sessionKey(item.cwd, item.file ?? item.id)] === true
-                return (
-                  <div key={item.file ?? item.id} className="flat-session">
-                    <button
-                      className="flat-session-main"
-                      type="button"
-                      onClick={() => openSessionInProject(item)}
-                      onContextMenu={(event) => openMenu(event, item)}
-                      title={sessionTitle(item)}
-                    >
-                      <span className="flat-session-title">{sessionTitle(item)}</span>
-                      <span className="flat-session-meta">
-                        {running ? <span className="flat-running-dot" title="正在运行" /> : null}
-                        {relativeTime(item.modified)}
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="sidebar-scroll">
+          {searchOpen && query ? (
+            <div
+              className="search-results"
+              /* 点击结果时保持输入框焦点，避免失焦先收起导致点击落空 */
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              {results.length > 0 ? (
+                results.map((item) => (
+                  <button
+                    key={item.file ?? item.id}
+                    className="search-result"
+                    type="button"
+                    onClick={() => void openSearchResult(item)}
+                    onContextMenu={(event) => openMenu(event, item)}
+                    title={item.firstMessage ?? item.name ?? ''}
+                  >
+                    <Icon name="message" size={13} />
+                    <span className="search-result-main">
+                      <span className="search-result-title">{sessionTitle(item)}</span>
+                      <span className="search-result-meta">
+                        {workspaceLabel(item.cwd, scratchWorkspace)} · {relativeTime(item.modified)}
                       </span>
-                    </button>
-                    {item.file ? (
-                      <span className="flat-session-actions">
-                        <button
-                          className="session-action"
-                          type="button"
-                          title="归档"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            requestArchive(item.file!, sessionTitle(item), running)
-                          }}
-                        >
-                          <Icon name="archive" size={13} />
-                        </button>
-                        <button
-                          className="session-action"
-                          type="button"
-                          title="更多"
-                          onClick={(event) => {
-                            const rect = event.currentTarget.getBoundingClientRect()
-                            setMenu({
-                              x: rect.left,
-                              y: rect.bottom + 4,
-                              file: item.file!,
-                              name: item.name ?? '',
-                              title: sessionTitle(item)
-                            })
-                          }}
-                        >
-                          <Icon name="more" size={13} />
-                        </button>
-                      </span>
-                    ) : null}
-                  </div>
-                )
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="session-sublist-empty">没有匹配的会话</div>
+              )}
+            </div>
+          ) : null}
+          {(!searchOpen || !query) && sidebarMode === 'flat' ? (
+            <div className="flat-sessions">
+              {flatSessions.length > 0 ? (
+                flatSessions.map((item) => {
+                  const running = runningSessions[sessionKey(item.cwd, item.file ?? item.id)] === true
+                  return (
+                    <div key={item.file ?? item.id} className="flat-session">
+                      <button
+                        className="flat-session-main"
+                        type="button"
+                        onClick={() => openSessionInProject(item)}
+                        onContextMenu={(event) => openMenu(event, item)}
+                        title={sessionTitle(item)}
+                      >
+                        <span className="flat-session-title">{sessionTitle(item)}</span>
+                        <span className="flat-session-meta">
+                          {running ? <span className="flat-running-dot" title="正在运行" /> : null}
+                          {relativeTime(item.modified)}
+                        </span>
+                      </button>
+                      {item.file ? (
+                        <span className="flat-session-actions">
+                          <button
+                            className="session-action"
+                            type="button"
+                            title="归档"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              requestArchive(item.file!, sessionTitle(item), running)
+                            }}
+                          >
+                            <Icon name="archive" size={13} />
+                          </button>
+                          <button
+                            className="session-action"
+                            type="button"
+                            title="更多"
+                            onClick={(event) => {
+                              const rect = event.currentTarget.getBoundingClientRect()
+                              setMenu({
+                                x: rect.left,
+                                y: rect.bottom + 4,
+                                file: item.file!,
+                                name: item.name ?? '',
+                                title: sessionTitle(item)
+                              })
+                            }}
+                          >
+                            <Icon name="more" size={13} />
+                          </button>
+                        </span>
+                      ) : null}
+                    </div>
+                  )
+                })
+              ) : sessionsLoaded ? (
+                <div className="session-sublist-empty">还没有会话</div>
+              ) : (
+                <div className="session-skeleton" aria-busy="true" aria-label="会话加载中">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              )}
+            </div>
+          ) : null}
+          {(!searchOpen || !query) && sidebarMode === 'grouped' &&
+            recentWorkspaces.map((path, index) =>
+              renderWorkspaceGroup(path, {
+                scratch: false,
+                index,
+                dragging: drag?.path === path,
+                dropBefore: dropIndex === index,
+                dropAfter: dropIndex === index + 1 && index === recentWorkspaces.length - 1
               })
-            ) : sessionsLoaded ? (
-              <div className="session-sublist-empty">还没有会话</div>
-            ) : (
-              <div className="session-skeleton" aria-busy="true" aria-label="会话加载中">
-                <span />
-                <span />
-                <span />
-              </div>
             )}
-          </div>
-        ) : null}
-        {(!searchOpen || !query) && sidebarMode === 'grouped' &&
-          recentWorkspaces.map((path, index) =>
-            renderWorkspaceGroup(path, {
-              scratch: false,
-              index,
-              dragging: drag?.path === path,
-              dropBefore: dropIndex === index,
-              dropAfter: dropIndex === index + 1 && index === recentWorkspaces.length - 1
-            })
-          )}
-        {(!searchOpen || !query) && sidebarMode === 'grouped' && recentWorkspaces.length === 0 ? (
-          <div className="workspace-empty">还没有项目</div>
-        ) : null}
-        {/* 默认工作区不属于任何项目，固定排在项目列表最后 */}
-        {(!searchOpen || !query) && sidebarMode === 'grouped' && scratchWorkspace ? (
-          renderWorkspaceGroup(scratchWorkspace, { scratch: true })
-        ) : null}
-      </div>
+          {(!searchOpen || !query) && sidebarMode === 'grouped' && recentWorkspaces.length === 0 ? (
+            <div className="workspace-empty">还没有项目</div>
+          ) : null}
+          {/* 默认工作区不属于任何项目，固定排在项目列表最后 */}
+          {(!searchOpen || !query) && sidebarMode === 'grouped' && scratchWorkspace ? (
+            renderWorkspaceGroup(scratchWorkspace, { scratch: true })
+          ) : null}
+        </div>
 
       {menu ? (
         <div

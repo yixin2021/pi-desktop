@@ -23,6 +23,12 @@ type Emit = (state: UpdateState) => void
 let emit: Emit | null = null
 let wired = false
 
+const en = (): boolean => getSettings().locale === 'en'
+
+function text(zh: string, english: string): string {
+  return en() ? english : zh
+}
+
 /** 当前状态缓存，渲染进程晚挂载时能立刻拿到 */
 let current: UpdateState = { status: 'idle', currentVersion: app.getVersion() }
 
@@ -81,9 +87,9 @@ function updateRepo(): { owner: string; repo: string } | null {
  */
 async function downloadInstaller(): Promise<void> {
   const repo = updateRepo()
-  if (!repo) throw new Error('缺少更新源配置（app-update.yml）')
+  if (!repo) throw new Error(text('缺少更新源配置（app-update.yml）', 'Missing update source configuration (app-update.yml)'))
   const name = pendingFiles.find((file) => file.url.endsWith('.dmg'))?.url
-  if (!name) throw new Error('这个版本没有提供 dmg 安装包')
+  if (!name) throw new Error(text('这个版本没有提供 dmg 安装包', 'This release has no DMG installer'))
   const url = `https://github.com/${repo.owner}/${repo.repo}/releases/latest/download/${encodeURIComponent(name)}`
   const dir = app.getPath('downloads')
   mkdirSync(dir, { recursive: true })
@@ -93,7 +99,7 @@ async function downloadInstaller(): Promise<void> {
 
   const response = await net.fetch(url)
   if (!response.ok || !response.body) {
-    throw new Error(`下载安装包失败：HTTP ${response.status}`)
+    throw new Error(text(`下载安装包失败：HTTP ${response.status}`, `Download failed: HTTP ${response.status}`))
   }
   const total = Number(response.headers.get('content-length')) || pendingFiles.find((f) => f.url === name)?.size || 0
   const version = pendingVersion ?? undefined
@@ -148,7 +154,7 @@ async function openInstallerAndQuit(): Promise<void> {
     publish({
       status: 'error',
       currentVersion: app.getVersion(),
-      error: '安装包不存在，请重新下载'
+      error: text('安装包不存在，请重新下载', 'Installer missing, please download again'),
     })
     return
   }
@@ -249,14 +255,15 @@ export function initUpdater(onChange: Emit): void {
 /** electron-updater 的报错偏技术化，转成能看懂的一句话 */
 function humanizeError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
+  const localized = (zh: string, english: string): string => (en() ? english : zh)
   if (/net::|ENOTFOUND|ETIMEDOUT|ECONNREFUSED/i.test(text)) {
-    return '网络不可用，检查更新失败'
+    return localized('网络不可用，检查更新失败', 'Network unavailable; update check failed')
   }
   if (/404|latest-mac\.yml/i.test(text)) {
-    return '还没有发布版本，或发布信息不完整'
+    return localized('还没有发布版本，或发布信息不完整', 'No published release or incomplete release metadata')
   }
   if (/code signature|not signed/i.test(text)) {
-    return '应用未签名，系统拒绝安装这次更新'
+    return localized('应用未签名，系统拒绝安装这次更新', 'App is unsigned; macOS rejected this update')
   }
   return text
 }
@@ -267,7 +274,16 @@ export async function checkForUpdates(): Promise<UpdateState> {
     const state: UpdateState = {
       status: 'error',
       currentVersion: app.getVersion(),
-      error: '开发模式下不检查更新'
+      error: text('开发模式下不检查更新', 'Update checks are disabled in development'),
+    }
+    publish(state)
+    return state
+  }
+  if (!updateRepo()) {
+    const state: UpdateState = {
+      status: 'error',
+      currentVersion: app.getVersion(),
+      error: text('缺少更新源配置，无法检查更新', 'Missing update source configuration')
     }
     publish(state)
     return state

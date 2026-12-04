@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useAppStore } from '../store/app-store'
+import { useAppStore, workspaceName } from '../store/app-store'
 import { Icon } from './Icon'
 
 interface Command {
@@ -8,8 +8,53 @@ interface Command {
   label: string
   hint: string
   icon: string
+  group: string
   shortcut?: string
   run: () => void
+}
+
+interface MessageHit {
+  id: string
+  workspace: string
+  sessionFile: string | null
+  sessionTitle: string
+  text: string
+}
+
+type PaletteScope = 'all' | 'commands' | 'sessions' | 'messages' | 'files' | 'models' | 'skills' | 'plugins' | 'settings'
+
+const SCOPES: Array<{ id: PaletteScope; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'commands', label: '命令' },
+  { id: 'sessions', label: '会话' },
+  { id: 'messages', label: '消息' },
+  { id: 'files', label: '文件' },
+  { id: 'models', label: '模型' },
+  { id: 'skills', label: '技能' },
+  { id: 'plugins', label: '插件' },
+  { id: 'settings', label: '设置' }
+]
+
+const MAX_GROUP_ITEMS = 8
+
+function snippetOf(text: string, needle: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const index = needle ? flat.toLowerCase().indexOf(needle.toLowerCase()) : -1
+  if (index < 0) return flat.slice(0, 100)
+  const start = Math.max(0, index - 24)
+  const end = Math.min(flat.length, index + needle.length + 56)
+  return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
+}
+
+function messageText(item: { kind: string; text?: string; toolName?: string; output?: string }): string {
+  if (item.kind === 'user' || item.kind === 'assistant' || item.kind === 'notice') return item.text ?? ''
+  if (item.kind === 'tool') return `${item.toolName ?? ''} ${item.output ?? ''}`
+  return ''
+}
+
+function matches(command: Command, needle: string): boolean {
+  if (!needle) return true
+  return `${command.label} ${command.hint} ${command.group} ${command.id}`.toLowerCase().includes(needle)
 }
 
 export function CommandPalette({
@@ -23,6 +68,32 @@ export function CommandPalette({
     state.active ? state.slices[state.active]?.session ?? null : null
   )
   const settingsOpen = useAppStore((state) => state.settingsOpen)
+  const allSessions = useAppStore((state) => state.allSessions)
+  const files = useAppStore((state) => state.files)
+  const settings = useAppStore((state) => state.settings)
+  const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<PaletteScope>('all')
+  const needle = query.trim().toLowerCase()
+  const messageHits = useMemo<MessageHit[]>(() => {
+    if (!needle) return []
+    const state = useAppStore.getState()
+    const hits: MessageHit[] = []
+    for (const [workspace, slice] of Object.entries(state.slices)) {
+      for (const item of slice.messages) {
+        const text = messageText(item as { kind: string; text?: string; toolName?: string; output?: string })
+        if (!text.toLowerCase().includes(needle)) continue
+        hits.push({
+          id: item.id,
+          workspace,
+          sessionFile: slice.session?.file ?? null,
+          sessionTitle: slice.session?.name ?? '当前会话',
+          text
+        })
+        if (hits.length >= 100) return hits
+      }
+    }
+    return hits
+  }, [needle])
   const runningSessions = useAppStore(
     useShallow((state) => {
       const keys: string[] = []
@@ -33,7 +104,6 @@ export function CommandPalette({
       return keys
     })
   )
-  const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
@@ -45,6 +115,7 @@ export function CommandPalette({
         label: '新建会话',
         hint: '在当前或默认工作区开始新会话',
         icon: 'plus',
+        group: '操作',
         shortcut: '⌘N',
         run: () => void state.openNewSession()
       },
@@ -53,6 +124,7 @@ export function CommandPalette({
         label: '聚焦输入框',
         hint: '回到对话输入框',
         icon: 'message',
+        group: '操作',
         run: () => state.focusComposer()
       },
       {
@@ -60,6 +132,7 @@ export function CommandPalette({
         label: '切换到对话',
         hint: '显示主对话视图',
         icon: 'message',
+        group: '视图',
         run: () => state.setMainView('chat')
       },
       {
@@ -67,6 +140,7 @@ export function CommandPalette({
         label: '切换到轨迹',
         hint: '查看本会话执行轨迹',
         icon: 'thought',
+        group: '视图',
         run: () => state.setMainView('trace')
       },
       {
@@ -74,6 +148,7 @@ export function CommandPalette({
         label: '切换到产物',
         hint: '查看本会话改动文件',
         icon: 'box',
+        group: '视图',
         run: () => state.setMainView('artifacts')
       },
       {
@@ -81,6 +156,7 @@ export function CommandPalette({
         label: '切换到子代理',
         hint: '查看子代理运行状态',
         icon: 'users',
+        group: '视图',
         run: () => state.setMainView('subagents')
       },
       {
@@ -88,6 +164,7 @@ export function CommandPalette({
         label: '切换文件面板',
         hint: '打开或关闭右侧文件面板',
         icon: 'sidebar',
+        group: '视图',
         run: () => state.toggleFilePanel()
       },
       {
@@ -95,6 +172,7 @@ export function CommandPalette({
         label: '切换会话栏',
         hint: '收起或展开左侧会话栏',
         icon: 'sidebar',
+        group: '视图',
         run: () => state.toggleSidebar()
       },
       {
@@ -102,7 +180,25 @@ export function CommandPalette({
         label: '打开设置',
         hint: '模型、技能、插件与关于',
         icon: 'gear',
+        group: '设置',
         run: () => (settingsOpen ? state.closeSettings() : state.openSettings())
+      },
+      {
+        id: 'terminal',
+        label: '打开内置终端',
+        hint: '在当前工作区打开终端面板',
+        icon: 'terminal',
+        group: '视图',
+        shortcut: '⌘`',
+        run: () => state.toggleTerminal()
+      },
+      {
+        id: 'context',
+        label: '管理上下文',
+        hint: '压缩策略、固定上下文与敏感信息过滤',
+        icon: 'database',
+        group: '设置',
+        run: () => state.openSettings('context')
       }
     ]
     if (currentSession?.file && !currentSession.draft) {
@@ -113,6 +209,7 @@ export function CommandPalette({
           label: '从当前会话创建分支',
           hint: '把当前轮次分叉成新会话',
           icon: 'git-branch',
+          group: '会话',
           run: () => state.branchSessionFromFile(currentSession.file!)
         },
         {
@@ -122,22 +219,153 @@ export function CommandPalette({
             ? '当前会话仍在运行，归档会停止工作'
             : '从会话列表移出',
           icon: 'archive',
+          group: '会话',
           run: () => state.archiveSession(currentSession.file!)
         }
       )
     }
+
+    let sessionLimit = scope === 'sessions' ? 40 : MAX_GROUP_ITEMS
+    if (scope === 'all' || scope === 'sessions') {
+      for (const session of allSessions.slice(0, 80)) {
+        if (sessionLimit <= 0) break
+      const label = session.name || session.firstMessage || '未命名会话'
+      if (!`${label} ${session.id}`.toLowerCase().includes(needle)) continue
+      const workspace = session.cwd
+      const file = session.file ?? session.id
+      items.push({
+        id: `session:${workspace}:${file}`,
+        label: session.name || snippetOf(label, needle),
+        hint: `${workspaceName(workspace)} · 会话`,
+        icon: 'message',
+        group: '会话',
+        run: () => {
+          if (workspace !== state.active) void state.switchWorkspace(workspace)
+          if (session.file) state.openSessionAndRead(workspace, session.file)
+        }
+      })
+        sessionLimit -= 1
+      }
+    }
+
+    if (scope === 'all' || scope === 'files') {
+      for (const file of files.slice(0, 120)) {
+        if (!`${file.path} ${file.name}`.toLowerCase().includes(needle)) continue
+        items.push({
+          id: `file:${file.path}`,
+          label: file.name,
+          hint: file.path,
+          icon: 'file',
+          group: '文件',
+          run: () => {
+            state.toggleFilePanel()
+            state.openFilePanel(file.path)
+            state.activateFile(file.path)
+          }
+        })
+        if (items.filter((item) => item.group === '文件').length >= (scope === 'files' ? 40 : MAX_GROUP_ITEMS)) break
+      }
+    }
+
+    if (scope === 'all' || scope === 'models') {
+      for (const model of settings?.models ?? []) {
+        if (!`${model.provider} ${model.id} ${model.name}`.toLowerCase().includes(needle)) continue
+        items.push({
+          id: `model:${model.provider}:${model.id}`,
+          label: model.name || model.id,
+          hint: `${model.provider}/${model.id}`,
+          icon: 'cpu',
+          group: '模型',
+          run: () => state.setModel(model)
+        })
+        if (items.filter((item) => item.group === '模型').length >= (scope === 'models' ? 40 : MAX_GROUP_ITEMS)) break
+      }
+    }
+
+    if (scope === 'all' || scope === 'skills') {
+      for (const skill of settings?.skills ?? []) {
+        if (!`${skill.name} ${skill.description}`.toLowerCase().includes(needle)) continue
+        items.push({
+          id: `skill:${skill.path}`,
+          label: skill.name,
+          hint: skill.description || '技能',
+          icon: 'book',
+          group: '技能',
+          run: () => state.setComposerDraft(`/skill:${skill.name} `)
+        })
+        if (items.filter((item) => item.group === '技能').length >= (scope === 'skills' ? 40 : MAX_GROUP_ITEMS)) break
+      }
+    }
+
+    if (scope === 'all' || scope === 'plugins') {
+      for (const plugin of settings?.packages ?? []) {
+        if (!`${plugin.source}`.toLowerCase().includes(needle)) continue
+        items.push({
+          id: `plugin:${plugin.source}`,
+          label: plugin.source,
+          hint: plugin.enabled ? '插件已启用' : '插件已停用',
+          icon: 'box',
+          group: '插件',
+          run: () => state.openSettings('plugin-manage')
+        })
+        if (items.filter((item) => item.group === '插件').length >= (scope === 'plugins' ? 40 : MAX_GROUP_ITEMS)) break
+      }
+    }
+
+    const settingTargets: Array<{ id: string; label: string; hint: string; tab: string }> = [
+      { id: 'settings-general', label: '通用设置', hint: '主题、语言、字体', tab: 'general' },
+      { id: 'settings-shortcuts', label: '快捷键', hint: '查看全部快捷键', tab: 'shortcuts' },
+      { id: 'settings-modes', label: '模式管理', hint: '聊天模式与工具集', tab: 'modes' },
+      { id: 'settings-models', label: '模型设置', hint: '供应商与模型配置', tab: 'models' },
+      { id: 'settings-skills', label: '技能设置', hint: '安装与管理技能', tab: 'skills' },
+      { id: 'settings-subagents', label: '子代理设置', hint: '子代理 profile 与并发', tab: 'subagents' },
+      { id: 'settings-mcp', label: 'MCP 设置', hint: 'MCP server 配置', tab: 'mcp' },
+      { id: 'settings-context', label: '上下文设置', hint: '压缩策略与固定上下文', tab: 'context' },
+      { id: 'settings-archive', label: '归档会话', hint: '恢复或删除归档会话', tab: 'archive' },
+      { id: 'settings-about', label: '关于', hint: '版本与更新', tab: 'about' }
+    ]
+    if (scope === 'all' || scope === 'settings') {
+      for (const target of settingTargets) {
+        if (!`${target.label} ${target.hint}`.toLowerCase().includes(needle)) continue
+        items.push({
+          id: target.id,
+          label: target.label,
+          hint: target.hint,
+          icon: 'gear',
+          group: '设置',
+          run: () => state.openSettings(target.tab)
+        })
+      }
+    }
+
+    if (scope === 'all' || scope === 'messages') {
+      for (const hit of messageHits.slice(0, scope === 'messages' ? 40 : MAX_GROUP_ITEMS)) {
+        items.push({
+          id: `message:${hit.workspace}:${hit.id}`,
+          label: snippetOf(hit.text, needle),
+          hint: `${hit.sessionTitle} · ${workspaceName(hit.workspace)}`,
+          icon: 'search',
+          group: '消息',
+          run: () => {
+            if (hit.workspace !== state.active) void state.switchWorkspace(hit.workspace)
+            if (hit.sessionFile) state.openSessionAndRead(hit.workspace, hit.sessionFile)
+            state.setMainView('chat')
+          }
+        })
+      }
+    }
     return items
-  }, [currentSession, settingsOpen, runningSessions])
+  }, [currentSession, settingsOpen, runningSessions, allSessions, files, settings, messageHits, needle, scope])
 
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
     if (!needle) return commands
-    return commands.filter((item) => `${item.label} ${item.hint} ${item.id}`.toLowerCase().includes(needle))
-  }, [commands, query])
+    return commands.filter((item) => matches(item, needle))
+  }, [commands, needle])
 
   useEffect(() => {
     if (!open) return
     setQuery('')
+    setScope('all')
     setSelected(0)
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
     return () => window.clearTimeout(timer)
@@ -165,7 +393,7 @@ export function CommandPalette({
           <input
             ref={inputRef}
             value={query}
-            placeholder="输入命令…"
+            placeholder="搜索会话、消息、文件、命令、模型、技能、插件、设置…"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'ArrowDown') {
@@ -185,6 +413,18 @@ export function CommandPalette({
           />
           <span className="command-esc">ESC</span>
         </div>
+        <div className="command-scopes">
+          {SCOPES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={scope === item.id ? 'is-active' : ''}
+              onClick={() => setScope(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         <div className="command-list">
           {filtered.length > 0 ? (
             filtered.map((command, index) => (
@@ -198,7 +438,10 @@ export function CommandPalette({
                 <span className="command-icon"><Icon name={command.icon} size={15} /></span>
                 <span className="command-copy">
                   <span className="command-label">{command.label}</span>
-                  <span className="command-hint">{command.hint}</span>
+                  <span className="command-hint">
+                    <span className="command-group">{command.group}</span>
+                    {command.hint}
+                  </span>
                 </span>
                 {command.shortcut ? <span className="command-shortcut">{command.shortcut}</span> : null}
               </button>

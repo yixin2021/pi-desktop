@@ -59,6 +59,19 @@ const send = (event, callback) => {
   if (process.connected) process.send(event, callback)
 }
 
+function readDesktopSettings() {
+  try {
+    const path = process.env.PI_DESKTOP_SETTINGS
+    if (!path) return {}
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
+let lastCompactStrategy = 'balanced'
+let lastCompactSkipResult = false
+
 /** 硬拦截：命中即拒绝，不给审批机会 */
 const BLOCKED_COMMAND_PATTERNS = [
   [/\brm\s+(-[^\s]+\s+)*-?[a-zA-Z]*[rf][a-zA-Z]*\s+\/(?:\s|$)/, '递归删除根目录'],
@@ -2935,6 +2948,8 @@ async function buildSettingsSnapshot() {
     activeTools: session?.getActiveToolNames?.() ?? [],
     mcpServers: mcp.servers,
     mcpErrors: mcp.errors,
+    pinnedContext: readDesktopSettings().pinnedContext ?? [],
+    compactRedactSecrets: readDesktopSettings().compactRedactSecrets ?? true,
     paths: {
       agentDir,
       settings: join(agentDir, 'settings.json'),
@@ -3198,6 +3213,15 @@ function attachSession(agentSession) {
       case 'compaction_end':
         send({ type: 'notice', level: 'info', text: event.aborted ? '上下文压缩已取消' : '上下文已压缩' })
         send({ type: 'status', context: contextInfo() })
+        if (event.result?.summary && !event.aborted && !lastCompactSkipResult) {
+          send({
+            type: 'compact-result',
+            strategy: lastCompactStrategy,
+            tokensBefore: event.result.tokensBefore ?? 0,
+            estimatedTokensAfter: event.result.estimatedTokensAfter,
+            summary: event.result.summary
+          })
+        }
         break
       case 'auto_retry_start':
         send({
@@ -3687,8 +3711,27 @@ async function handlePi(command) {
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }
-    case 'compact':
-      await session?.compact?.()
+    case 'compact': {
+      if (!session) throw new Error('没有活动会话')
+      const strategy = command.strategy ?? 'balanced'
+      lastCompactStrategy = strategy
+      lastCompactSkipResult = command.skipResultAugmentation === true
+      const presets = {
+        balanced: '保留目标、约束、已做决策与未完成任务。',
+        decisions: '重点保留架构决策、用户明确要求和拒绝过的方案。',
+        code: '重点保留文件路径、函数与类名、命令、错误信息与代码结论。',
+        recent: '重点保留最近几轮对话和当前待办，更早内容只保留结论。'
+      }
+      const instructions = [
+        presets[strategy] ?? presets.balanced,
+        command.customInstructions ?? '',
+        command.redactSecrets === false ? '' : '摘要中不要输出 apiKey、token、密码或私钥。'
+      ]
+        .filter(Boolean)
+        .join('\n')
+      await session.compact(instructions)
+      break
+    }
       break
     case 'shutdown':
       disposeSession()
@@ -3855,6 +3898,8 @@ async function handleMock(command) {
           activeTools: [],
           mcpServers: [],
           mcpErrors: [],
+          pinnedContext: [],
+          compactRedactSecrets: true,
           paths: {}
         }
       })
