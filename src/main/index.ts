@@ -1,4 +1,5 @@
 import { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, screen, shell } from 'electron'
+import * as pty from 'node-pty'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type {
@@ -57,6 +58,11 @@ function broadcast(workspace: string, event: HostEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('pi:event', { workspace, event })
   }
+}
+
+function clampTerminalSize(value: unknown, fallback: number, min: number, max: number): number {
+  const size = Number(value)
+  return Number.isFinite(size) ? Math.min(max, Math.max(min, Math.round(size))) : fallback
 }
 
 function windowBoundsFromSettings(): { x?: number; y?: number; width: number; height: number } {
@@ -421,6 +427,105 @@ function registerIpc(): void {
 
   ipcMain.handle('pi:open-external', async (_event, url: string) => {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
+  })
+
+  const terminals = new Map<
+    string,
+    { term: pty.IPty; workspace: string; lastDataAt: number; lastDataBytes: number }
+  >()
+  const terminalBuffers = new Map<string, Buffer>()
+  const terminalTimers = new Map<string, NodeJS.Timeout>()
+  const flushTerminalData = (id: string, force = false): void => {
+    const entry = terminals.get(id)
+    if (!entry || !mainWindow || mainWindow.isDestroyed()) return
+    const now = Date.now()
+    if (!force && now - entry.lastDataAt < 16) return
+    const buffer = terminalBuffers.get(id) ?? Buffer.alloc(0)
+    const data = buffer.slice(entry.lastDataBytes).toString('utf8')
+    entry.lastDataAt = now
+    if (data) {
+      entry.lastDataBytes = buffer.length
+      mainWindow.webContents.send('pi:terminal-data', { id, data })
+    }
+    const timer = terminalTimers.get(id)
+    if (timer) {
+      clearTimeout(timer)
+      terminalTimers.delete(id)
+    }
+  }
+
+  ipcMain.handle(
+    'pi:terminal-start',
+    async (
+      _event,
+      input: { workspace?: unknown; cols?: unknown; rows?: unknown }
+    ): Promise<string> => {
+      const workspace = input?.workspace
+      if (typeof workspace !== 'string' || !isExistingWorkspace(workspace)) {
+        throw new Error('工作区不存在')
+      }
+      const id = `term-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const shellPath = process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : '/bin/sh')
+      const isLoginShell = process.platform !== 'win32' && /sh$/.test(shellPath)
+      const term = pty.spawn(shellPath, isLoginShell ? ['-l'] : [], {
+        name: 'xterm-256color',
+        cwd: workspace,
+        cols: clampTerminalSize(input?.cols, 80, 20, 300),
+        rows: clampTerminalSize(input?.rows, 24, 5, 120),
+        env: { ...process.env, TERM: 'xterm-256color' } as Record<string, string>
+      })
+      terminals.set(id, { term, workspace, lastDataAt: 0, lastDataBytes: 0 })
+      terminalBuffers.set(id, Buffer.alloc(0))
+      term.onData((data) => {
+        const buffer = Buffer.concat([terminalBuffers.get(id) ?? Buffer.alloc(0), Buffer.from(data, 'utf8')])
+        if (buffer.length > 2_000_000) {
+          terminalBuffers.set(id, buffer.slice(buffer.length - 500_000))
+          for (const entry of terminals.values()) entry.lastDataBytes = Math.min(entry.lastDataBytes, buffer.length)
+        } else {
+          terminalBuffers.set(id, buffer)
+        }
+        if (!terminalTimers.has(id)) {
+          terminalTimers.set(
+            id,
+            setTimeout(() => flushTerminalData(id, true), 16)
+          )
+        }
+      })
+      term.onExit(({ exitCode }) => {
+        terminals.delete(id)
+        terminalBuffers.delete(id)
+        const timer = terminalTimers.get(id)
+        if (timer) clearTimeout(timer)
+        terminalTimers.delete(id)
+        mainWindow?.webContents.send('pi:terminal-exit', { id, code: exitCode })
+      })
+      return id
+    }
+  )
+
+  ipcMain.on('pi:terminal-write', (_event, input: { id?: unknown; data?: unknown }) => {
+    if (typeof input?.id !== 'string' || typeof input.data !== 'string') return
+    terminals.get(input.id)?.term.write(input.data)
+  })
+
+  ipcMain.on('pi:terminal-resize', (_event, input: { id?: unknown; cols?: unknown; rows?: unknown }) => {
+    if (typeof input?.id !== 'string') return
+    terminals.get(input.id)?.term.resize(
+      clampTerminalSize(input.cols, 80, 20, 300),
+      clampTerminalSize(input.rows, 24, 5, 120)
+    )
+  })
+
+  ipcMain.on('pi:terminal-stop', (_event, id: unknown) => {
+    if (typeof id !== 'string') return
+    const entry = terminals.get(id)
+    if (!entry) return
+    entry.term.kill()
+    terminals.delete(id)
+    terminalBuffers.delete(id)
+    const timer = terminalTimers.get(id)
+    if (timer) clearTimeout(timer)
+    terminalTimers.delete(id)
   })
 
   ipcMain.handle('pi:git-info', async (_event, path: string) => {

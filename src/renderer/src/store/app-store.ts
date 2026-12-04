@@ -8,6 +8,7 @@ import type {
   ContextDetails,
   DirEntry,
   ContextInfo,
+  CompactStrategy,
   DesktopSettings,
   HostCommand,
   HostEvent,
@@ -57,6 +58,44 @@ export interface SessionTarget {
   newBranch: string
   /** 是否为新分支创建 git 工作树 */
   worktree: boolean
+}
+
+/** 右侧边栏可关闭的标签：文件树或单个文件 */
+export type SidePanelTabTarget =
+  | { kind: 'files' }
+  | { kind: 'file'; path: string }
+  | { kind: 'terminal'; id: string }
+
+export interface SidePanelTerminalTab {
+  id: string
+  label: string
+  /** 终端进程固定运行的工作区 */
+  workspace: string
+  /** 所属会话的面板键，用于按会话隔离终端标签 */
+  owner: string
+}
+
+/** 单个会话的右侧边栏状态：每个会话各自打开自己的文件/终端标签 */
+export interface SidePanelState {
+  open: boolean
+  view: 'home' | 'files' | 'terminal'
+  filesTabOpen: boolean
+  openFiles: string[]
+  activeFile: string | null
+  activeTerminalId: string | null
+}
+
+/** 会话面板键：workspace + 会话文件（未落盘的新会话用 #new） */
+export const panelKeyOf = (workspace: string, id: string | null | undefined): string =>
+  `${workspace}\u0000${id ?? '#new'}`
+
+const EMPTY_PANEL: SidePanelState = {
+  open: false,
+  view: 'home',
+  filesTabOpen: false,
+  openFiles: [],
+  activeFile: null,
+  activeTerminalId: null
 }
 
 const EMPTY_TARGET: SessionTarget = { branch: '', newBranch: '', worktree: false }
@@ -239,13 +278,17 @@ interface AppState {
   files: WorkspaceFile[]
   dirPath: string
   dirEntries: DirEntry[]
-  filePanelOpen: boolean
+  /** 每个会话各自的右侧边栏状态 */
+  panels: Record<string, SidePanelState>
+  /** 右侧边栏的终端标签，每个标签对应一个独立终端会话 */
+  terminalTabs: SidePanelTerminalTab[]
+  terminalSeq: number
+  /** 内置终端面板高度（像素） */
+  terminalHeight: number
   /** 主区域当前显示：对话 / 执行轨迹 / 本会话产物 */
   mainView: 'chat' | 'trace' | 'subagents' | 'artifacts'
   /** 从轨迹跳到子代理面板时要选中的那次运行 */
   subagentFocusRunId: string | null
-  openFiles: string[]
-  activeFile: string | null
   filePreviews: Record<string, FilePreview>
   filePreviewLoading: Record<string, boolean>
   treeEntries: Record<string, DirEntry[]>
@@ -391,6 +434,26 @@ interface AppState {
   listFiles: (query?: string) => void
   listDir: (path?: string) => void
   toggleFilePanel: () => void
+  toggleTerminal: () => void
+  openSidePanel: (view?: 'home' | 'files' | 'terminal') => void
+  closeSidePanel: () => void
+  setSidePanelView: (view: 'home' | 'files' | 'terminal') => void
+  closeSidePanelTab: (tab: SidePanelTabTarget) => void
+  openTerminalTab: () => void
+  activateTerminalTab: (id: string) => void
+  closeTerminalTab: (id: string) => void
+  /** 当前会话的侧边栏键（workspace + 会话文件） */
+  panelKey: () => string
+  /** 当前会话的侧边栏状态 */
+  panelState: () => SidePanelState
+  /** 当前会话可见的终端标签 */
+  sessionTerminalTabs: () => SidePanelTerminalTab[]
+  /** 更新当前会话的侧边栏状态 */
+  updatePanel: (patch: Partial<SidePanelState>) => void
+  /** 更新指定会话的侧边栏状态 */
+  updatePanelFor: (owner: string, patch: Partial<SidePanelState>) => void
+  /** 拖拽调整终端面板高度；commit 为 true 时写入设置 */
+  setTerminalHeight: (height: number, commit?: boolean) => void
   /** 拖拽调整文件面板宽度；commit 为 true 时写入设置 */
   setFilePanelWidth: (width: number, commit?: boolean) => void
   /** 切换打开文件用的编辑器（'system' 表示系统默认程序） */
@@ -433,7 +496,11 @@ interface AppState {
   fetchContextDetails: () => void
   requestSettings: () => void
   retrySessions: () => void
-  compactSession: () => void
+  compactSession: (options?: {
+    strategy?: CompactStrategy
+    customInstructions?: string
+    redactSecrets?: boolean
+  }) => void
   branchSession: (entryId?: string) => void
 }
 
@@ -444,6 +511,14 @@ const nextId = (prefix: string): string => `${prefix}-${Date.now()}-${++idCounte
 
 /** 轨迹事件最多保留多少条，超了丢最早的，避免长会话把内存吃满 */
 const MAX_TRACE_EVENTS = 800
+
+function redactCompactSecrets(text: string): string {
+  return text
+    .replace(/sk-[A-Za-z0-9_-]{16,}/g, 'sk-[redacted]')
+    .replace(/\b(AKIA|ASIA)[A-Z0-9]{12,}\b/g, '$1[redacted]')
+    .replace(/(gh[pousr]_[A-Za-z0-9_]{16,})/g, '[redacted]')
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[redacted private key]')
+}
 
 const traceId = (): string => `tr-${Date.now()}-${++idCounter}`
 
@@ -556,6 +631,9 @@ function appendTrace(item: ToolItem, next: ToolTraceEvent): ToolTraceEvent[] {
 /** 文件面板默认宽度与可拖拽范围 */
 export const DEFAULT_FILE_PANEL_WIDTH = 420
 export const MIN_FILE_PANEL_WIDTH = 320
+export const DEFAULT_TERMINAL_HEIGHT = 180
+export const MIN_TERMINAL_HEIGHT = 140
+export const MAX_TERMINAL_HEIGHT = 520
 /** 至少给对话区留这么多，避免拖到把输入框挤成只剩图标 */
 export const FILE_PANEL_MIN_CHAT = 720
 const DEFAULT_SIDEBAR_WIDTH = 280
@@ -714,6 +792,61 @@ export const useAppStore = create<AppState>((set, get) => {
     }))
   }
 
+  /** 草稿会话落盘后，把草稿和侧边栏/终端从占位键迁移到真实会话键 */
+  const migrateDraftSession = (
+    workspace: string,
+    previous: SessionMeta | null,
+    next: SessionMeta | null
+  ): void => {
+    const previousId = previous?.file ?? previous?.id ?? null
+    const nextId = next?.file ?? next?.id ?? null
+    if (!nextId || nextId === previousId) return
+    // 两个已有会话之间切换时各自保留自己的侧边栏，不能互相覆盖
+    if (previous && !previous.draft && previousId !== null) return
+    const fromDraft = draftKeyOf(workspace, previousId)
+    const toDraft = draftKeyOf(workspace, nextId)
+    if (fromDraft !== toDraft) {
+      set((state) => {
+        const pending = state.composerDrafts[fromDraft]
+        if (!pending) return {}
+        const drafts = { ...state.composerDrafts, [toDraft]: pending }
+        delete drafts[fromDraft]
+        return { composerDrafts: drafts }
+      })
+    }
+    const fromPanel = panelKeyOf(workspace, previousId)
+    const toPanel = panelKeyOf(workspace, nextId)
+    if (fromPanel === toPanel) return
+    set((state) => {
+      const panels = { ...state.panels }
+      if (panels[fromPanel]) {
+        panels[toPanel] = panels[fromPanel]
+        delete panels[fromPanel]
+      }
+      return {
+        panels,
+        terminalTabs: state.terminalTabs.map((tab) =>
+          tab.owner === fromPanel ? { ...tab, owner: toPanel } : tab
+        )
+      }
+    })
+  }
+
+  /** 丢弃未落盘的草稿会话时，连同它的侧边栏状态和终端一起清掉 */
+  const discardDraftPanel = (workspace: string, session: SessionMeta | null): void => {
+    // session 为 null 表示当前还没有活动会话（#new 占位），同样不该带进下一个会话
+    if (session && !session.draft) return
+    const key = panelKeyOf(workspace, session?.file ?? session?.id ?? null)
+    set((state) => {
+      const panels = { ...state.panels }
+      delete panels[key]
+      return {
+        panels,
+        terminalTabs: state.terminalTabs.filter((tab) => tab.owner !== key)
+      }
+    })
+  }
+
   /** 把输入框里的文本+引用整理成 host 需要的 prompt 命令 */
   const buildPrompt = (
     text: string,
@@ -841,7 +974,10 @@ export const useAppStore = create<AppState>((set, get) => {
     files: [],
     dirPath: '',
     dirEntries: [],
-    filePanelOpen: false,
+    panels: {},
+    terminalTabs: [],
+    terminalSeq: 0,
+    terminalHeight: DEFAULT_TERMINAL_HEIGHT,
     filePanelWidth: DEFAULT_FILE_PANEL_WIDTH,
     fileOpener: 'system',
     uiFontFamily: '',
@@ -853,8 +989,6 @@ export const useAppStore = create<AppState>((set, get) => {
     sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
     mainView: 'chat' as const,
     subagentFocusRunId: null,
-    openFiles: [],
-    activeFile: null,
     filePreviews: {},
     filePreviewLoading: {},
     treeEntries: {},
@@ -893,7 +1027,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0
       const maxWidth = Math.max(
         MIN_FILE_PANEL_WIDTH,
-        Math.min(DEFAULT_FILE_PANEL_WIDTH, window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT)
+        window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT
       )
       set({
         theme: settings.theme,
@@ -910,6 +1044,9 @@ export const useAppStore = create<AppState>((set, get) => {
         sidebarCollapsed: settings.sidebarCollapsed ?? false,
         sidebarWidth: Math.round(
           Math.min(Math.max(settings.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH), MAX_SIDEBAR_WIDTH)
+        ),
+        terminalHeight: Math.round(
+          Math.min(Math.max(settings.terminalHeight ?? DEFAULT_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT), MAX_TERMINAL_HEIGHT)
         ),
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
         currentModeId: settings.defaultModeId ?? 'auto',
@@ -933,7 +1070,7 @@ export const useAppStore = create<AppState>((set, get) => {
       })
       // 窗口变小后，原来的面板宽度可能把对话区挤没，跟着重新钳制一次
       window.addEventListener('resize', () => {
-        if (!get().filePanelOpen) return
+        if (!get().panelState().open) return
         get().setFilePanelWidth(get().filePanelWidth)
       })
       window.pi.onEvent(({ workspace: ws, event }) => get().handleEvent(ws, event))
@@ -1040,20 +1177,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         case 'session': {
           // 新会话落盘后，把「#new」占位的草稿迁移到真实会话键下
-          const previousId = slice.session?.file ?? slice.session?.id ?? null
-          const nextId = event.session?.file ?? event.session?.id ?? null
-          if (nextId && nextId !== previousId) {
-            const from = draftKeyOf(workspace, previousId)
-            const to = draftKeyOf(workspace, nextId)
-            const pending = get().composerDrafts[from]
-            if (pending) {
-              set((state) => {
-                const drafts = { ...state.composerDrafts, [to]: pending }
-                if (from !== to) delete drafts[from]
-                return { composerDrafts: drafts }
-              })
-            }
-          }
+          migrateDraftSession(workspace, slice.session, event.session)
           // 新建会话在首条消息发出前只是草稿，不进侧栏；dispatchPrompt 会在发出时插入
           if (event.session) {
             const key = event.session.file ?? event.session.id
@@ -1192,6 +1316,8 @@ export const useAppStore = create<AppState>((set, get) => {
           patchSlice(workspace, { contextDetails: event.details })
           break
         case 'session-meta':
+          // 草稿会话写盘后先以 session-meta 上报，这里同样迁移侧边栏
+          migrateDraftSession(workspace, get().slices[workspace]?.session ?? null, event.session)
           patchSlice(workspace, { session: event.session })
           if (event.session) {
             set({ allSessions: mergeSessionMeta(get().allSessions, event.session) })
@@ -1649,6 +1775,29 @@ export const useAppStore = create<AppState>((set, get) => {
           patchSlice(workspace, patch)
           break
         }
+        case 'compact-result': {
+          const state = get()
+          const pinned = state.settings?.pinnedContext ?? []
+          const redact = state.settings?.compactRedactSecrets ?? true
+          const summary = redact ? redactCompactSecrets(event.summary) : event.summary
+          const pinnedText = pinned.map((item) => `${item.label}:\n${item.text}`).join('\n\n')
+          const customInstructions = [
+            summary ? `上一轮压缩摘要：\n${summary}` : '',
+            pinnedText ? `必须保留的固定上下文：\n${pinnedText}` : ''
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+          if (customInstructions) {
+            window.pi.send(workspace, {
+              type: 'compact',
+              strategy: event.strategy,
+              customInstructions,
+              redactSecrets: false,
+              skipResultAugmentation: true
+            })
+          }
+          break
+        }
         case 'error':
           set({
             settingsBusy: false,
@@ -1700,19 +1849,18 @@ export const useAppStore = create<AppState>((set, get) => {
       // 切项目等于换一批会话，轨迹视图也跟着回对话
       set({ editingMessage: null, mainView: 'chat' })
       restoreDraft(workspace, get().slices[workspace])
-      // 文件区（树/预览/标签页）是全局状态：切项目必须清空，否则会残留上一个项目的树。
-      // 面板没打开时也要清，否则下次打开会先渲染旧项目的文件列表。
-      const wasPanelOpen = get().filePanelOpen
+      // 文件预览缓存和目录树属于当前项目：切项目必须清空，否则会残留上一个项目的树。
+      // 侧边栏的打开状态与标签按会话保存在 panels 里，不受这里影响。
+      const panel = get().panelState()
+      const wasPanelOpen = panel.open
       set({
-        activeFile: null,
-        openFiles: [],
         filePreviews: {},
         filePreviewLoading: {},
         treeEntries: {},
         treeLoading: {},
         treeError: null
       })
-      if (wasPanelOpen) get().loadTree('')
+      if (wasPanelOpen && panel.view === 'files') get().loadTree('')
     },
 
     async closeWorkspace(workspace) {
@@ -1723,11 +1871,17 @@ export const useAppStore = create<AppState>((set, get) => {
       delete slices[workspace]
       const wasActive = state.active === workspace
       const next = recent[0] ?? null
+      const prefix = `${workspace}\u0000`
       set({
         recentWorkspaces: recent,
         slices,
         // 关掉的项目里未落盘的草稿已经没有对应 host，不能继续挂在侧栏
         allSessions: state.allSessions.filter((item) => !(item.draft && item.cwd === workspace)),
+        // 项目关掉后它的终端和侧边栏状态都不再需要保留
+        terminalTabs: state.terminalTabs.filter((tab) => tab.workspace !== workspace),
+        panels: Object.fromEntries(
+          Object.entries(state.panels).filter(([key]) => !key.startsWith(prefix))
+        ),
         active: wasActive ? null : state.active
       })
       if (wasActive && next) await get().switchWorkspace(next)
@@ -1856,6 +2010,7 @@ export const useAppStore = create<AppState>((set, get) => {
       // 这里不能把待创建的 #new 草稿当成旧会话存起来。
       const previous = get().slices[workspace]?.session
       if (previous) saveDraftFor(workspace, previous.file ?? previous.id)
+      discardDraftPanel(workspace, previous)
       // 上一个会话如果还是没落盘的草稿，换会话后就不该继续留在侧栏
       set((state) => ({
         allSessions: state.allSessions.filter(
@@ -1871,6 +2026,12 @@ export const useAppStore = create<AppState>((set, get) => {
       })
       // 新建会话从空白输入开始；旧会话的草稿已经按会话键存好
       set({ composerDraft: '', composerRefs: [] })
+      // 新会话的侧边栏也从空白开始，不继承上一个新会话的标签
+      set((state) => {
+        const panels = { ...state.panels }
+        delete panels[panelKeyOf(workspace, null)]
+        return { panels }
+      })
       if (!previous) {
         set((state) => {
           const drafts = { ...state.composerDrafts }
@@ -1979,6 +2140,9 @@ export const useAppStore = create<AppState>((set, get) => {
       if (get().slices[workspace]?.streaming) return
       // 换会话前先存当前输入，再恢复目标会话的草稿
       saveDraft()
+      // 当前是全新会话占位时，它的侧边栏不能被带进要打开的历史会话
+      const current = get().slices[workspace]?.session
+      if (!current || current.draft) discardDraftPanel(workspace, current ?? null)
       // 打开历史会话意味着放弃未落盘的新会话草稿
       set((state) => ({
         allSessions: state.allSessions.filter((item) => !(item.draft && item.cwd === workspace))
@@ -2145,9 +2309,218 @@ export const useAppStore = create<AppState>((set, get) => {
       if (workspace) window.pi.send(workspace, { type: 'list-dir', path })
     },
 
+    panelKey() {
+      const workspace = get().active
+      if (!workspace) return ''
+      const session = get().slices[workspace]?.session
+      return panelKeyOf(workspace, session?.file ?? session?.id)
+    },
+
+    panelState() {
+      const key = get().panelKey()
+      return (key && get().panels[key]) || EMPTY_PANEL
+    },
+
+    sessionTerminalTabs() {
+      const key = get().panelKey()
+      if (!key) return []
+      return get().terminalTabs.filter((tab) => tab.owner === key)
+    },
+
+    updatePanel(patch) {
+      const key = get().panelKey()
+      if (!key) return
+      get().updatePanelFor(key, patch)
+    },
+
+    updatePanelFor(owner, patch) {
+      set((state) => ({
+        panels: {
+          ...state.panels,
+          [owner]: { ...(state.panels[owner] ?? EMPTY_PANEL), ...patch }
+        }
+      }))
+    },
+
     toggleFilePanel() {
-      if (get().filePanelOpen) get().closeFilePanel()
-      else get().openFilePanel()
+      const panel = get().panelState()
+      if (panel.open) {
+        get().closeSidePanel()
+        return
+      }
+      // 重新打开时保留当前会话上次的视图，避免总是回到新建标签页
+      if (panel.view === 'terminal') {
+        if (!get().sessionTerminalTabs().length) {
+          get().openTerminalTab()
+          return
+        }
+        get().updatePanel({ open: true })
+        return
+      }
+      get().updatePanel({ open: true })
+      if (panel.view === 'files' && get().treeEntries[''] === undefined) {
+        get().loadTree('')
+      }
+    },
+
+    toggleTerminal() {
+      const panel = get().panelState()
+      if (panel.open && panel.view === 'terminal') {
+        get().closeSidePanel()
+        return
+      }
+      get().openSidePanel('terminal')
+    },
+
+    openSidePanel(view = 'home') {
+      if (view === 'home') {
+        get().updatePanel({ open: true, view: 'home' })
+        return
+      }
+      if (view === 'terminal') {
+        if (!get().sessionTerminalTabs().length) {
+          get().openTerminalTab()
+          return
+        }
+        get().updatePanel({ open: true, view: 'terminal' })
+        return
+      }
+      get().updatePanel({ open: true, view: 'files', filesTabOpen: true, activeFile: null })
+      if (get().treeEntries[''] === undefined) get().loadTree('')
+    },
+
+    closeSidePanel() {
+      get().updatePanel({ open: false })
+    },
+
+    setSidePanelView(view) {
+      get().openSidePanel(view)
+    },
+
+    openTerminalTab() {
+      const workspace = get().active
+      if (!workspace) return
+      const state = get()
+      const owner = get().panelKey()
+      const terminalSeq = state.terminalSeq + 1
+      // 标签序号按当前会话内已有终端递增，避免不同会话互相把序号顶高
+      const nextNumber =
+        state.terminalTabs
+          .filter((tab) => tab.owner === owner)
+          .reduce((max, tab) => {
+            const matched = /^终端 (\d+)$/.exec(tab.label)
+            return matched ? Math.max(max, Number(matched[1])) : max
+          }, 0) + 1
+      const terminal: SidePanelTerminalTab = {
+        id: `terminal-tab-${Date.now()}-${terminalSeq}`,
+        label: `终端 ${nextNumber}`,
+        workspace,
+        owner
+      }
+      set({
+        terminalTabs: [...state.terminalTabs, terminal],
+        terminalSeq
+      })
+      get().updatePanel({ open: true, view: 'terminal', activeTerminalId: terminal.id })
+    },
+
+    activateTerminalTab(id) {
+      const tab = get().terminalTabs.find((item) => item.id === id)
+      if (!tab) return
+      if (tab.owner !== get().panelKey()) return
+      get().updatePanel({ open: true, view: 'terminal', activeTerminalId: id })
+    },
+
+    closeTerminalTab(id) {
+      const state = get()
+      const tab = state.terminalTabs.find((item) => item.id === id)
+      if (!tab) return
+      const siblings = state.terminalTabs.filter((item) => item.owner === tab.owner)
+      const index = siblings.findIndex((item) => item.id === id)
+      const terminalTabs = state.terminalTabs.filter((item) => item.id !== id)
+      set({ terminalTabs })
+      const panel = state.panels[tab.owner] ?? EMPTY_PANEL
+      if (panel.activeTerminalId !== id) return
+      const rest = siblings.filter((item) => item.id !== id)
+      const next = rest[index] ?? rest[index - 1] ?? null
+      if (next) {
+        state.updatePanelFor(tab.owner, { activeTerminalId: next.id, view: 'terminal' })
+        return
+      }
+      const activeFile = panel.openFiles[0] ?? null
+      const view = activeFile || panel.filesTabOpen ? 'files' : 'home'
+      state.updatePanelFor(tab.owner, { activeTerminalId: null, activeFile, view })
+    },
+
+    closeSidePanelTab(tab) {
+      const state = get()
+      const panel = state.panelState()
+      const owner = state.panelKey()
+      const tabs: Array<SidePanelTabTarget | { kind: 'terminal'; id: string }> = [
+        ...(panel.filesTabOpen ? [{ kind: 'files' as const }] : []),
+        ...panel.openFiles.map((path) => ({ kind: 'file' as const, path })),
+        ...state.sessionTerminalTabs().map((item) => ({ kind: 'terminal' as const, id: item.id }))
+      ]
+      const index = tabs.findIndex((item) => {
+        if (item.kind !== tab.kind) return false
+        if (item.kind === 'file' && tab.kind === 'file') return item.path === tab.path
+        if (item.kind === 'terminal' && tab.kind === 'terminal') return item.id === tab.id
+        return true
+      })
+      if (index < 0) return
+
+      const isActive =
+        tab.kind === 'files'
+        ? panel.view === 'files' && !panel.activeFile
+        : tab.kind === 'file'
+          ? panel.view === 'files' && panel.activeFile === tab.path
+          : panel.view === 'terminal' && panel.activeTerminalId === tab.id
+
+      const openFiles =
+        tab.kind === 'file' ? panel.openFiles.filter((path) => path !== tab.path) : panel.openFiles
+      const filePreviews = { ...state.filePreviews }
+      const filePreviewLoading = { ...state.filePreviewLoading }
+      if (tab.kind === 'file') {
+        delete filePreviews[tab.path]
+        delete filePreviewLoading[tab.path]
+      }
+
+      let filesTabOpen = panel.filesTabOpen
+      if (tab.kind === 'files') filesTabOpen = false
+
+      let view = panel.view
+      let activeFile = panel.activeFile
+      let activeTerminalId = panel.activeTerminalId
+      if (isActive) {
+        const rest = tabs.filter((_, itemIndex) => itemIndex !== index)
+        const next = rest[index] ?? rest[index - 1] ?? null
+        activeFile = null
+        activeTerminalId = null
+        if (!next) view = 'home'
+        else if (next.kind === 'terminal') {
+          view = 'terminal'
+          activeTerminalId = next.id
+        } else if (next.kind === 'files') {
+          view = 'files'
+          filesTabOpen = true
+        } else {
+          view = 'files'
+          activeFile = next.path
+        }
+      }
+
+      if (tab.kind === 'terminal') {
+        set({ terminalTabs: state.terminalTabs.filter((item) => item.id !== tab.id) })
+      }
+
+      set({ filePreviews, filePreviewLoading })
+      state.updatePanelFor(owner, { filesTabOpen, activeTerminalId, view, activeFile, openFiles })
+    },
+
+    setTerminalHeight(height, commit) {
+      const next = Math.round(Math.min(Math.max(height, MIN_TERMINAL_HEIGHT), MAX_TERMINAL_HEIGHT))
+      set({ terminalHeight: next })
+      if (commit) void window.pi.updateSettings({ terminalHeight: next })
     },
 
     setFilePanelWidth(width, commit) {
@@ -2156,7 +2529,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0
       const max = Math.max(
         MIN_FILE_PANEL_WIDTH,
-        Math.min(DEFAULT_FILE_PANEL_WIDTH, window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT)
+        window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT
       )
       const next = Math.round(Math.min(Math.max(width, MIN_FILE_PANEL_WIDTH), max))
       set({ filePanelWidth: next })
@@ -2229,46 +2602,46 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = get().active
       if (!workspace) return
       if (!path) {
-        set({ filePanelOpen: true, activeFile: null })
+        get().updatePanel({ open: true, filesTabOpen: true, activeFile: null, view: 'files' })
+        get().setSidePanelView('files')
         if (get().treeEntries[''] === undefined) get().loadTree('')
         else get().refreshTree()
         return
       }
       const key = fileKey(workspace, path)
-      set((state) => ({
-        filePanelOpen: true,
+      const state = get()
+      state.updatePanel({
+        open: true,
+        filesTabOpen: true,
+        view: 'files',
         activeFile: key,
-        openFiles: state.openFiles.includes(key) ? state.openFiles : [...state.openFiles, key],
+        openFiles: [key]
+      })
+      set({
         filePreviewLoading: state.filePreviews[key]
           ? state.filePreviewLoading
           : { ...state.filePreviewLoading, [key]: true }
-      }))
+      })
       if (!get().filePreviews[key]) {
         window.pi.send(workspace, { type: 'read-file', path })
       }
     },
 
     closeFilePanel() {
-      set({ filePanelOpen: false })
+      get().closeSidePanel()
     },
 
     activateFile(path) {
-      set({ activeFile: path })
+      const panel = get().panelState()
+      get().updatePanel({
+        view: 'files',
+        activeFile: path,
+        openFiles: panel.openFiles.includes(path) ? panel.openFiles : [path]
+      })
     },
 
     closeFile(path) {
-      const state = get()
-      const index = state.openFiles.indexOf(path)
-      const openFiles = state.openFiles.filter((item) => item !== path)
-      let activeFile = state.activeFile
-      if (activeFile === path) {
-        activeFile = openFiles[Math.min(index, openFiles.length - 1)] ?? null
-      }
-      const filePreviews = { ...state.filePreviews }
-      delete filePreviews[path]
-      const filePreviewLoading = { ...state.filePreviewLoading }
-      delete filePreviewLoading[path]
-      set({ openFiles, activeFile, filePreviews, filePreviewLoading })
+      get().closeSidePanelTab({ kind: 'file', path })
     },
 
     reloadFile(path) {
@@ -2279,7 +2652,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     showTree() {
-      set({ activeFile: null })
+      get().updatePanel({ filesTabOpen: true, view: 'files', activeFile: null })
       if (get().treeEntries[''] === undefined) get().loadTree('')
     },
 
@@ -2434,7 +2807,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const changed = new Set((files ?? []).map((file) => fileKey(workspace, file.path)))
 
       // 本轮改动过、且当前正开着的文件：丢掉缓存重新读
-      const open = get().openFiles
+      const open = get().panelState().openFiles
       const stale = open.filter((path) => changed.has(path))
       if (stale.length > 0) {
         set((state) => {
@@ -2478,9 +2851,17 @@ export const useAppStore = create<AppState>((set, get) => {
       window.pi.send(workspace, { type: 'list-sessions' })
     },
 
-    compactSession() {
+    compactSession(options) {
       const workspace = get().active
-      if (workspace) window.pi.send(workspace, { type: 'compact' })
+      if (!workspace) return
+      const state = get()
+      const redactSecrets = options?.redactSecrets ?? state.settings?.compactRedactSecrets ?? true
+      window.pi.send(workspace, {
+        type: 'compact',
+        strategy: options?.strategy ?? 'balanced',
+        customInstructions: options?.customInstructions,
+        redactSecrets
+      })
     },
 
     branchSession(entryId) {
@@ -2581,10 +2962,15 @@ export const useAppStore = create<AppState>((set, get) => {
     archiveSession(file) {
       const workspace = get().active
       if (!workspace || !file) return
-      const owner =
-        Object.entries(get().slices).find(([, slice]) => slice.session?.file === file)?.[0] ?? workspace
+      const ownerEntry = Object.entries(get().slices).find(([, slice]) => slice.session?.file === file)
+      const owner = ownerEntry?.[0] ?? workspace
+      const panelKey = panelKeyOf(owner, file)
       set((state) => ({
         allSessions: state.allSessions.filter((item) => item.file !== file),
+        panels: Object.fromEntries(
+          Object.entries(state.panels).filter(([key]) => key !== panelKey)
+        ),
+        terminalTabs: state.terminalTabs.filter((tab) => tab.owner !== panelKey),
         slices: Object.fromEntries(
           Object.entries(state.slices).map(([key, slice]) => [
             key,
@@ -2612,10 +2998,15 @@ export const useAppStore = create<AppState>((set, get) => {
     deleteSessionFile(file) {
       const workspace = get().active
       if (!workspace || !file) return
-      const owner =
-        Object.entries(get().slices).find(([, slice]) => slice.session?.file === file)?.[0] ?? workspace
+      const ownerEntry = Object.entries(get().slices).find(([, slice]) => slice.session?.file === file)
+      const owner = ownerEntry?.[0] ?? workspace
+      const panelKey = panelKeyOf(owner, file)
       set((state) => ({
         allSessions: state.allSessions.filter((item) => item.file !== file),
+        panels: Object.fromEntries(
+          Object.entries(state.panels).filter(([key]) => key !== panelKey)
+        ),
+        terminalTabs: state.terminalTabs.filter((tab) => tab.owner !== panelKey),
         slices: Object.fromEntries(
           Object.entries(state.slices).map(([key, slice]) => [
             key,

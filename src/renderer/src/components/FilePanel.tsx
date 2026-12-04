@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useAppStore, DEFAULT_FILE_PANEL_WIDTH } from '../store/app-store'
 import { FileViewer } from './FileViewer'
 import { Icon } from './Icon'
+import { TerminalPanel } from './TerminalPanel'
 
 interface TreeMenu {
   x: number
@@ -13,9 +14,25 @@ interface TreeMenu {
 }
 
 export function FilePanel(): ReactElement | null {
-  const open = useAppStore((state) => state.filePanelOpen)
-  const openFiles = useAppStore((state) => state.openFiles)
-  const activeFile = useAppStore((state) => state.activeFile)
+  // 侧边栏状态按会话保存：切换会话时各自保留自己的标签和视图
+  const panel = useAppStore((state) => state.panelState())
+  const open = panel.open
+  const sidePanelView = panel.view
+  const setSidePanelView = useAppStore((state) => state.setSidePanelView)
+  const filesTabOpen = panel.filesTabOpen
+  const allTerminalTabs = useAppStore((state) => state.terminalTabs)
+  const owner = useAppStore((state) => state.panelKey())
+  const terminalTabs = useMemo(
+    () => allTerminalTabs.filter((tab) => tab.owner === owner),
+    [allTerminalTabs, owner]
+  )
+  const activeTerminalId = panel.activeTerminalId
+  const closeSidePanelTab = useAppStore((state) => state.closeSidePanelTab)
+  const openTerminalTab = useAppStore((state) => state.openTerminalTab)
+  const activateTerminalTab = useAppStore((state) => state.activateTerminalTab)
+  const closeTerminalTab = useAppStore((state) => state.closeTerminalTab)
+  const openFiles = panel.openFiles
+  const activeFile = panel.activeFile
   const previews = useAppStore((state) => state.filePreviews)
   const previewLoading = useAppStore((state) => state.filePreviewLoading)
   const treeEntries = useAppStore((state) => state.treeEntries)
@@ -25,8 +42,6 @@ export function FilePanel(): ReactElement | null {
   const activateFile = useAppStore((state) => state.activateFile)
   const closeFile = useAppStore((state) => state.closeFile)
   const reloadFile = useAppStore((state) => state.reloadFile)
-  const showTree = useAppStore((state) => state.showTree)
-  const close = useAppStore((state) => state.closeFilePanel)
   const loadTree = useAppStore((state) => state.loadTree)
   const refreshTree = useAppStore((state) => state.refreshTree)
   const referenceFiles = useAppStore((state) => state.referenceFiles)
@@ -42,6 +57,11 @@ export function FilePanel(): ReactElement | null {
   const menuRef = useRef<HTMLDivElement | null>(null)
   /** 拖拽调整宽度中 */
   const [resizing, setResizing] = useState(false)
+
+  // 目录树的展开状态属于某个项目，切换项目后收起，避免同名路径串到别的项目
+  useEffect(() => {
+    setExpanded(new Set())
+  }, [workspace])
 
   // 拖拽调宽：从面板左边缘往左拖是变宽，所以用窗口右边界减鼠标位置
   useEffect(() => {
@@ -79,8 +99,8 @@ export function FilePanel(): ReactElement | null {
   }, [fullscreen])
 
   useEffect(() => {
-    if (!open) setFullscreen(false)
-  }, [open])
+    if (!open || sidePanelView !== 'files') setFullscreen(false)
+  }, [open, sidePanelView])
 
   useEffect(() => {
     if (!menu) return
@@ -100,11 +120,16 @@ export function FilePanel(): ReactElement | null {
   }, [menu])
 
   useEffect(() => {
-    if (!open || activeFile !== null) return
+    if (!open || sidePanelView !== 'files' || activeFile !== null) return
     if (treeEntries[''] === undefined && !treeLoading['']) loadTree('')
-  }, [open, activeFile, treeEntries, treeLoading, loadTree])
+  }, [open, sidePanelView, activeFile, treeEntries, treeLoading, loadTree])
 
-  if (!open) return null
+  // 切回会话时预览缓存可能已被项目切换清空，这里按需重新读取当前文件
+  useEffect(() => {
+    if (!open || sidePanelView !== 'files' || !activeFile) return
+    if (previews[activeFile] || previewLoading[activeFile]) return
+    reloadFile(activeFile)
+  }, [open, sidePanelView, activeFile, previews, previewLoading, reloadFile])
 
   const preview = activeFile ? previews[activeFile] : undefined
   const loading = activeFile ? !!previewLoading[activeFile] : false
@@ -115,6 +140,9 @@ export function FilePanel(): ReactElement | null {
   }
   // 选区靠近面板顶部时把浮层放到下方，避免压住标签栏
   const selectionBelow = !!selection && selection.y < 120
+  const isHome = sidePanelView === 'home'
+  const hasTabs = filesTabOpen || openFiles.length > 0 || terminalTabs.length > 0
+  const showHeader = !isHome || hasTabs
 
   const toggleDir = (path: string): void => {
     setExpanded((prev) => {
@@ -224,7 +252,9 @@ export function FilePanel(): ReactElement | null {
 
   return (
     <aside
-      className={`file-panel ${fullscreen ? 'is-fullscreen' : ''} ${resizing ? 'is-resizing' : ''}`}
+      className={`file-panel ${fullscreen ? 'is-fullscreen' : ''} ${
+        resizing ? 'is-resizing' : ''
+      } ${open ? '' : 'is-hidden'}`}
       style={fullscreen ? undefined : { width: `${width}px` }}
     >
       {/* 拖拽把手：贴左边缘，全屏时不需要 */}
@@ -241,100 +271,176 @@ export function FilePanel(): ReactElement | null {
           onDoubleClick={() => setFilePanelWidth(DEFAULT_FILE_PANEL_WIDTH, true)}
         />
       )}
-      <header className="file-panel-head">
-        <div className="file-panel-tabs">
-          <button
-            className={`file-tab ${activeFile === null ? 'is-active' : ''}`}
-            type="button"
-            onClick={showTree}
-          >
-            文件
-          </button>
-          {openFiles.map((path) => (
-            <div key={path} className={`file-tab ${activeFile === path ? 'is-active' : ''}`} title={path}>
-              <button className="file-tab-label" type="button" onClick={() => activateFile(path)}>
-                {path.split('/').pop()}
-              </button>
-              <button
-                className="file-tab-close"
-                type="button"
-                title="关闭"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  closeFile(path)
-                }}
+      {showHeader ? (
+        <header className="file-panel-head">
+          <div className="file-panel-tabs">
+            {filesTabOpen ? (
+              <div className={`file-tab ${sidePanelView === 'files' && !activeFile ? 'is-active' : ''}`}>
+                <button className="file-tab-label" type="button" onClick={() => setSidePanelView('files')}>
+                  <Icon name="folder" size={12} />
+                  文件
+                </button>
+                <button
+                  className="file-tab-close"
+                  type="button"
+                  title="关闭文件标签"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    closeSidePanelTab({ kind: 'files' })
+                  }}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </div>
+            ) : null}
+            {openFiles.map((path) => (
+              <div
+                key={path}
+                className={`file-tab ${sidePanelView === 'files' && activeFile === path ? 'is-active' : ''}`}
+                title={path}
               >
-                <Icon name="x" size={10} />
+                <button className="file-tab-label" type="button" onClick={() => activateFile(path)}>
+                  <Icon name="file" size={12} />
+                  {path.split('/').pop()}
+                </button>
+                <button
+                  className="file-tab-close"
+                  type="button"
+                  title="关闭文件标签"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    closeFile(path)
+                  }}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </div>
+            ))}
+            {terminalTabs.map((tab) => (
+              <div
+                key={tab.id}
+                className={`file-tab ${sidePanelView === 'terminal' && activeTerminalId === tab.id ? 'is-active' : ''}`}
+              >
+                <button className="file-tab-label" type="button" onClick={() => activateTerminalTab(tab.id)}>
+                  <Icon name="terminal" size={12} />
+                  {tab.label}
+                </button>
+                <button
+                  className="file-tab-close"
+                  type="button"
+                  title="关闭终端标签"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    closeTerminalTab(tab.id)
+                  }}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </div>
+            ))}
+            <button
+              className={`file-tab-add ${isHome ? 'is-active' : ''}`}
+              type="button"
+              title="新建标签页"
+              onClick={() => setSidePanelView('home')}
+            >
+              <Icon name="plus" size={13} />
+            </button>
+          </div>
+          <div className="file-panel-actions">
+            {/* 当前文件交给设置里的默认编辑器 */}
+            {sidePanelView === 'files' && activeFile ? (
+              <button
+                className="icon-button"
+                type="button"
+                title="用编辑器打开"
+                onClick={() => void window.pi.openPath(absolutePath(activeFile))}
+              >
+                <Icon name="external" size={14} />
               </button>
-            </div>
-          ))}
-        </div>
-        <div className="file-panel-actions">
-          {/* 当前文件交给设置里的默认编辑器 */}
-          {activeFile ? (
-            <button
-              className="icon-button"
-              type="button"
-              title="用编辑器打开"
-              onClick={() => void window.pi.openPath(absolutePath(activeFile))}
-            >
-              <Icon name="external" size={14} />
-            </button>
-          ) : null}
-          <button
-            className="icon-button"
-            type="button"
-            title="刷新"
-            onClick={() => (activeFile ? reloadFile(activeFile) : refreshTree())}
-          >
-            <Icon name="refresh" size={14} />
-          </button>
-          {/* 全屏只对文件有意义：目录树本身就是列表，没有全屏的必要 */}
-          {activeFile ? (
-            <button
-              className={`icon-button ${fullscreen ? 'is-active' : ''}`}
-              type="button"
-              title={fullscreen ? '退出全屏' : '全屏查看'}
-              onClick={() => setFullscreen(!fullscreen)}
-            >
-              <Icon name={fullscreen ? 'collapse' : 'expand'} size={14} />
-            </button>
-          ) : null}
-          <button className="icon-button" type="button" title="关闭" onClick={close}>
-            <Icon name="x" size={14} />
-          </button>
-        </div>
-      </header>
+            ) : null}
+            {sidePanelView === 'files' ? (
+              <button
+                className="icon-button"
+                type="button"
+                title="刷新"
+                onClick={() => (activeFile ? reloadFile(activeFile) : refreshTree())}
+              >
+                <Icon name="refresh" size={14} />
+              </button>
+            ) : null}
+            {/* 全屏只对文件有意义：目录树本身就是列表，没有全屏的必要 */}
+            {sidePanelView === 'files' && activeFile ? (
+              <button
+                className={`icon-button ${fullscreen ? 'is-active' : ''}`}
+                type="button"
+                title={fullscreen ? '退出全屏' : '全屏查看'}
+                onClick={() => setFullscreen(!fullscreen)}
+              >
+                <Icon name={fullscreen ? 'collapse' : 'expand'} size={14} />
+              </button>
+            ) : null}
+          </div>
+        </header>
+      ) : null}
 
-      {activeFile ? (
-        <div className="file-panel-body">
-          {loading ? (
-            <div className="file-panel-empty">
-              <span className="spinner" />
-              读取中…
-            </div>
-          ) : !preview ? (
-            <div className="file-panel-empty">点击对话中的文件查看内容</div>
-          ) : preview.error ? (
-            <div className="file-panel-empty is-error">{preview.error}</div>
-          ) : (
-            <FileViewer preview={preview} path={activeFile} onSelectText={onSelectText} />
-          )}
+      {/* 所有会话的终端都保持挂载：切换会话或项目时进程不中断，切回来原样恢复 */}
+      {allTerminalTabs.map((tab) => {
+        const visible =
+          open &&
+          sidePanelView === 'terminal' &&
+          activeTerminalId === tab.id &&
+          tab.owner === owner
+        return (
+          <div key={tab.id} className="side-panel-terminal" hidden={!visible}>
+            <TerminalPanel visible={visible} showTabs={false} workspace={tab.workspace} />
+          </div>
+        )
+      })}
+      {isHome ? (
+        <div className="side-panel-home">
+          <div className="side-panel-cards">
+            <button className="side-panel-card" type="button" onClick={() => setSidePanelView('files')}>
+              <Icon name="folder" size={18} />
+              <span>文件</span>
+            </button>
+            <button className="side-panel-card" type="button" onClick={openTerminalTab}>
+              <Icon name="terminal" size={18} />
+              <span>终端</span>
+            </button>
+          </div>
         </div>
-      ) : (
-        <div className="file-panel-body">
-          {treeLoading[''] && (treeEntries[''] ?? []).length === 0 ? (
-            <div className="file-panel-empty">
-              <span className="spinner" />
-              读取中…
-            </div>
-          ) : treeEntries[''] !== undefined && treeEntries[''].length === 0 ? (
-            <div className="file-panel-empty">目录为空</div>
-          ) : (
-            <div className="tree-list">{renderEntries('', 0)}</div>
-          )}
-        </div>
-      )}
+      ) : sidePanelView === 'files' ? (
+        activeFile ? (
+          <div className="file-panel-body">
+            {loading ? (
+              <div className="file-panel-empty">
+                <span className="spinner" />
+                读取中…
+              </div>
+            ) : !preview ? (
+              <div className="file-panel-empty">点击对话中的文件查看内容</div>
+            ) : preview.error ? (
+              <div className="file-panel-empty is-error">{preview.error}</div>
+            ) : (
+              <FileViewer preview={preview} path={activeFile} onSelectText={onSelectText} />
+            )}
+          </div>
+        ) : (
+          <div className="file-panel-body">
+            {treeLoading[''] && (treeEntries[''] ?? []).length === 0 ? (
+              <div className="file-panel-empty">
+                <span className="spinner" />
+                读取中…
+              </div>
+            ) : treeEntries[''] !== undefined && treeEntries[''].length === 0 ? (
+              <div className="file-panel-empty">目录为空</div>
+            ) : (
+              <div className="tree-list">{renderEntries('', 0)}</div>
+            )}
+          </div>
+        )
+      ) : null}
       {selection ? (
         <div
           className={`selection-quote panel-quote ${selectionBelow ? 'is-below' : ''}`}

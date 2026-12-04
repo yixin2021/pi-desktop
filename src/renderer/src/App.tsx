@@ -22,7 +22,7 @@ function Header(): ReactElement {
   const active = useAppStore((state) => state.active)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
-  const filePanelOpen = useAppStore((state) => state.filePanelOpen)
+  const filePanelOpen = useAppStore((state) => state.panelState().open)
   const { session, messages, streaming } = useWorkspace()
   const mainView = useAppStore((state) => state.mainView)
   const setMainView = useAppStore((state) => state.setMainView)
@@ -133,7 +133,7 @@ function Header(): ReactElement {
         <button
           className={`icon-button ${filePanelOpen ? 'is-active' : ''}`}
           type="button"
-          title="文件与目录"
+          title="打开右侧边栏"
           onClick={toggleFilePanel}
         >
           <Icon name="sidebar" size={18} />
@@ -200,6 +200,7 @@ export default function App(): ReactElement {
   const openNewSession = useAppStore((state) => state.openNewSession)
   const focusComposer = useAppStore((state) => state.focusComposer)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
+  const openSidePanel = useAppStore((state) => state.openSidePanel)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
   const setMainView = useAppStore((state) => state.setMainView)
   const active = useAppStore((state) => state.active)
@@ -251,7 +252,7 @@ export default function App(): ReactElement {
         toggleSidebar()
       } else if (mod && key === 'j') {
         event.preventDefault()
-        toggleFilePanel()
+        openSidePanel('home')
       } else if (mod && event.shiftKey && key === 'l') {
         event.preventDefault()
         focusComposer()
@@ -267,11 +268,14 @@ export default function App(): ReactElement {
       } else if (mod && event.shiftKey && key === '4') {
         event.preventDefault()
         setMainView('artifacts')
+      } else if (mod && key === '`') {
+        event.preventDefault()
+        openSidePanel('terminal')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openNewSession, focusComposer, toggleFilePanel, toggleSidebar, setMainView])
+  }, [openNewSession, focusComposer, openSidePanel, toggleFilePanel, toggleSidebar, setMainView])
 
   if (!initialized) return <div className="boot-splash" />
   if (!active)
@@ -314,7 +318,7 @@ export default function App(): ReactElement {
                 <ChatView />
               )}
             </div>
-            <FilePanel key={active ?? 'none'} />
+            <FilePanel />
           </div>
         </main>
       </div>

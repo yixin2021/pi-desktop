@@ -13,8 +13,8 @@
  * 早期版本按 changelog 名字匹配把它删掉，直接让 agent 起不来。
  */
 const { execFileSync } = require('node:child_process')
-const { readdirSync, statSync, rmSync } = require('node:fs')
-const { join, extname } = require('node:path')
+const { chmodSync, readdirSync, statSync, rmSync } = require('node:fs')
+const { join, extname, resolve } = require('node:path')
 
 /**
  * 目录名命中这些就整目录删掉：只放测试与覆盖率报告。
@@ -33,6 +33,17 @@ function shouldDropFile(name) {
 
 let removedBytes = 0
 let removedFiles = 0
+
+function ensurePtyHelper(appOutDir) {
+  if (process.platform === 'win32') return
+  const dir = resolve(appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', 'node-pty', 'prebuilds', `${process.platform}-${process.arch}`)
+  const helper = join(dir, 'spawn-helper')
+  try {
+    if (statSync(helper).isFile()) chmodSync(helper, 0o755)
+  } catch {
+    // node-pty 使用 other 提供的构建时可能不含该文件，跳过即可
+  }
+}
 
 function dirSize(dir) {
   let total = 0
@@ -101,6 +112,7 @@ exports.default = async function afterPack(context) {
 
   const before = dirSize(unpacked)
   walk(unpacked)
+  ensurePtyHelper(appOutDir)
   const after = dirSize(unpacked)
 
   console.log(

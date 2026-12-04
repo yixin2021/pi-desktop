@@ -21,6 +21,30 @@ const bridge: PiBridge = {
     const envelope: CommandEnvelope = { workspace, command }
     ipcRenderer.send('pi:send', envelope)
   },
+  terminalStart(input: { workspace: string; cols: number; rows: number }): Promise<string> {
+    return ipcRenderer.invoke('pi:terminal-start', input)
+  },
+  terminalWrite(id: string, data: string): void {
+    ipcRenderer.send('pi:terminal-write', { id, data })
+  },
+  terminalResize(id: string, cols: number, rows: number): void {
+    ipcRenderer.send('pi:terminal-resize', { id, cols, rows })
+  },
+  terminalStop(id: string): void {
+    ipcRenderer.send('pi:terminal-stop', { id })
+  },
+  onTerminalData(listener: (input: { id: string; data: string }) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { id: string; data: string }): void =>
+      listener(payload)
+    ipcRenderer.on('pi:terminal-data', handler)
+    return () => ipcRenderer.removeListener('pi:terminal-data', handler)
+  },
+  onTerminalExit(listener: (input: { id: string; code: number }) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { id: string; code: number }): void =>
+      listener(payload)
+    ipcRenderer.on('pi:terminal-exit', handler)
+    return () => ipcRenderer.removeListener('pi:terminal-exit', handler)
+  },
   onEvent(listener: (envelope: HostEnvelope) => void): () => void {
     const handler = (_event: Electron.IpcRendererEvent, payload: HostEnvelope): void => listener(payload)
     ipcRenderer.on('pi:event', handler)

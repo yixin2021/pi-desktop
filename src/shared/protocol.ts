@@ -55,6 +55,16 @@ export interface ContextDetails {
   messageTokens: number
 }
 
+/** 压缩上下文时保留的侧重点；传给 pi SDK 的 compact(customInstructions) */
+export type CompactStrategy = 'balanced' | 'decisions' | 'code' | 'recent'
+
+/** 需要在压缩摘要中固定保留的上下文片段 */
+export interface PinnedContext {
+  id: string
+  label: string
+  text: string
+}
+
 export interface WorkspaceFile {
   path: string
   name: string
@@ -188,6 +198,8 @@ export interface SettingsSnapshot {
   mcpServers: McpServerInfo[]
   mcpErrors: string[]
   paths: Record<string, string>
+  pinnedContext?: PinnedContext[]
+  compactRedactSecrets?: boolean
 }
 
 export interface ProviderInfo {
@@ -541,6 +553,14 @@ export type HostCommand =
   | { type: 'read-file'; path: string }
   | { type: 'list-tree'; path?: string }
   | { type: 'context-details' }
+  | {
+      type: 'compact'
+      strategy?: CompactStrategy
+      customInstructions?: string
+      redactSecrets?: boolean
+      /** 内部二次压缩：把脱敏摘要与固定上下文写回后，不再产生新的 compact-result */
+      skipResultAugmentation?: boolean
+    }
   | { type: 'abort' }
   | { type: 'set-model'; provider: string; modelId: string }
   | { type: 'set-thinking'; level: ThinkingLevel }
@@ -641,7 +661,6 @@ export type HostCommand =
   | { type: 'unarchive-session'; file: string }
   | { type: 'delete-archived'; file: string }
   | { type: 'delete-archived-batch'; files: string[] }
-  | { type: 'compact' }
   | { type: 'shutdown' }
 
 export type HostEvent =
@@ -711,6 +730,13 @@ export type HostEvent =
   | { type: 'tree-entries'; path: string; entries: DirEntry[] }
   | { type: 'context-details'; details: ContextDetails }
   | {
+      type: 'compact-result'
+      strategy: CompactStrategy
+      tokensBefore: number
+      estimatedTokensAfter?: number
+      summary: string
+    }
+  | {
       type: 'status'
       model?: ModelInfo
       thinking?: ThinkingLevel
@@ -735,6 +761,12 @@ export interface HostEnvelope {
 export interface PiBridge {
   send(workspace: string, command: HostCommand): void
   onEvent(listener: (envelope: HostEnvelope) => void): () => void
+  terminalStart(input: { workspace: string; cols: number; rows: number }): Promise<string>
+  terminalWrite(id: string, data: string): void
+  terminalResize(id: string, cols: number, rows: number): void
+  terminalStop(id: string): void
+  onTerminalData(listener: (input: { id: string; data: string }) => void): () => void
+  onTerminalExit(listener: (input: { id: string; code: number }) => void): () => void
   pickWorkspace(): Promise<string | null>
   closeWorkspace(workspace: string): Promise<void>
   openPath(path: string): Promise<string | null>
@@ -904,4 +936,10 @@ export interface DesktopSettings {
   sidebarCollapsed?: boolean
   /** 左侧会话栏宽度（像素） */
   sidebarWidth?: number
+  /** 底部终端面板高度（像素） */
+  terminalHeight?: number
+  /** 压缩上下文时固定保留的片段 */
+  pinnedContext?: PinnedContext[]
+  /** 压缩摘要中是否要求过滤疑似密钥 */
+  compactRedactSecrets?: boolean
 }

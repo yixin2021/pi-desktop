@@ -45,7 +45,8 @@ export class AgentSupervisor {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: '1',
-        PI_OFFLINE: '1'
+        PI_OFFLINE: '1',
+        PI_DESKTOP_SETTINGS: join(app.getPath('userData'), 'settings.json')
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     })

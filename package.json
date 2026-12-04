@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "20261204165216.0.0",
+  "version": "20261204194023.0.0",
   "private": true,
   "description": "A macOS desktop client for the pi coding agent",
   "main": "out/main/index.js",
@@ -20,13 +20,17 @@
     "smoke": "ELECTRON_RUN_AS_NODE=1 electron scripts/pi-smoke.mjs",
     "icon": "electron scripts/make-icon.cjs build/icon.png && bash scripts/build-icns.sh",
     "dist": "electron-vite build && electron-builder --mac",
-    "dist:dir": "electron-vite build && electron-builder --mac --dir"
+    "dist:dir": "electron-vite build && electron-builder --mac --dir",
+    "postinstall": "node scripts/postinstall.cjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.8.0",
     "@earendil-works/pi-ai": "1.8.0",
     "@earendil-works/pi-coding-agent": "1.8.0",
-    "electron-updater": "^6.8.11"
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron-updater": "^6.8.11",
+    "node-pty": "^1.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
