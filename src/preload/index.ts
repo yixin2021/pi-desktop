@@ -85,6 +85,9 @@ const bridge: PiBridge = {
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }> {
     return ipcRenderer.invoke('pi:app-info')
   },
+  exportDiagnostics(): Promise<{ path: string | null; error?: string }> {
+    return ipcRenderer.invoke('pi:export-diagnostics')
+  },
   notify(input: NotifyInput): void {
     ipcRenderer.send('pi:notify', input)
   },

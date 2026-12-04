@@ -257,9 +257,8 @@ export function ChatView(): ReactElement {
 
   const loading = !booted || sessionLoading || (sessionsLoading && messages.length === 0)
   // 只有提示、没有对话内容时仍算空会话，欢迎卡片要保留
-  const empty = !loading && !streaming && !messages.some((item) => item.kind !== 'notice' && item.kind !== 'context')
-  // 空会话首屏不展示上下文清单，发出第一条消息后再出现
-  const visibleMessages = empty ? messages.filter((item) => item.kind !== 'context') : messages
+  const empty = !loading && !streaming && !messages.some((item) => item.kind !== 'notice')
+  const visibleMessages = messages
 
   /** 连续的思考 + 工具调用合并成一个可整体展开的过程块；最终回答保持独立 */
   const groupedMessages = (): Array<{ key: string; item?: UiItem; group?: UiItem[] }> => {

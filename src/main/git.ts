@@ -90,8 +90,30 @@ export async function readGitInfo(path: string): Promise<GitRepoInfo> {
         .filter(Boolean)
     : []
   if (branch && !branches.includes(branch)) branches.unshift(branch)
+  const statusResult = await runGit(path, ['status', '--porcelain'])
+  const changedFiles = statusResult.ok
+    ? statusResult.stdout.split('\n').filter((line) => line.trim()).length
+    : undefined
+  const upstreamResult = await runGit(path, ['rev-list', '--left-right', '--count', '@{upstream}...HEAD'])
+  let ahead: number | undefined
+  let behind: number | undefined
+  if (upstreamResult.ok) {
+    const [behindText, aheadText] = upstreamResult.stdout.trim().split(/\s+/)
+    behind = Number.isFinite(Number(behindText)) ? Number(behindText) : undefined
+    ahead = Number.isFinite(Number(aheadText)) ? Number(aheadText) : undefined
+  }
 
-  return { repo: true, branch, branches, root }
+  return {
+    repo: true,
+    branch,
+    branches,
+    root,
+    worktree: existsSync(join(root, '.git')) && !statSync(join(root, '.git')).isDirectory(),
+    dirty: changedFiles !== undefined ? changedFiles > 0 : undefined,
+    changedFiles,
+    ahead,
+    behind
+  }
 }
 
 /** 由仓库目录推导工作树目录：<仓库父目录>/<仓库名>-<分支安全名> */

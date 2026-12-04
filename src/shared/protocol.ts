@@ -104,6 +104,13 @@ export interface GitRepoInfo {
   root?: string
   /** 工作区是否是 git 工作树（.git 是文件） */
   worktree?: boolean
+  /** 工作区是否有未提交修改 */
+  dirty?: boolean
+  /** 当前工作区变更文件数 */
+  changedFiles?: number
+  /** 相对默认上游的 ahead / behind 数量 */
+  ahead?: number
+  behind?: number
   /** 失败原因（例如 git 不可用） */
   error?: string
 }
@@ -452,19 +459,7 @@ export interface NoticeItem {
   at: number
 }
 
-/** 会话启动时实际注入的上下文；按类型拆成多条，各占一条消息 */
-export interface ContextItem {
-  kind: 'context'
-  id: string
-  at: number
-  group: 'instructions' | 'skills' | 'prompts' | 'extensions' | 'tools'
-  /** 该条消息要列出的条目 */
-  items: string[]
-  /** 提示词类上下文：展开后直接显示正文 */
-  blocks?: Array<{ title: string; body: string }>
-}
-
-/** 会话启动时实际注入的上下文（由宿主上报，用于顶部说明卡片） */
+/** 会话启动时实际注入的上下文（由宿主上报） */
 export interface ContextInjection {
   /** 系统提示、AGENTS.md 这类提示词上下文，带正文供 UI 展示 */
   instructions: Array<{ name: string; content: string }>
@@ -474,7 +469,7 @@ export interface ContextInjection {
   tools: string[]
 }
 
-export type UiItem = UserItem | AssistantItem | ToolItem | TurnItem | NoticeItem | ContextItem
+export type UiItem = UserItem | AssistantItem | ToolItem | TurnItem | NoticeItem
 
 export interface ApprovalRequest {
   requestId: string
@@ -658,6 +653,13 @@ export type HostEvent =
     }
   | ({ type: 'approval-required' } & Omit<ApprovalRequest, 'at'>)
   | { type: 'approval-resolved'; requestId: string; decision: 'once' | 'always' | 'deny' }
+  | {
+      type: 'tool-permission'
+      toolCallId: string
+      toolName: string
+      decision: 'auto' | 'approved' | 'full' | 'blocked'
+      detail?: string
+    }
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'settings'; snapshot: SettingsSnapshot }
   | { type: 'package-updates'; updates: PackageUpdateInfo[]; error?: string }
@@ -729,6 +731,8 @@ export interface PiBridge {
   updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
   openExternal(url: string): Promise<void>
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }>
+  /** 导出脱敏后的运行诊断信息，返回生成的本地文件路径 */
+  exportDiagnostics(): Promise<{ path: string | null; error?: string }>
   /** 弹系统通知；是否打扰由渲染进程按「当前停在该会话」判断 */
   notify(input: NotifyInput): void
   /** 点通知后回到对应会话：主进程把目标回传给渲染进程 */

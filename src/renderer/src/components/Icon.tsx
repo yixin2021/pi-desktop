@@ -1,17 +1,23 @@
 import type { CSSProperties, ReactElement } from 'react'
 
+/** 24 网格 lucide 图标缩放后的线宽，作为全局图标的视觉基准 */
+const LUCIDE_STROKE = 1.3
+const LUCIDE_SCALE = 0.66667
+/** 16 网格手绘图标使用与缩放后 lucide 相同的等效线宽 */
+const STROKE_WIDTH = LUCIDE_STROKE * LUCIDE_SCALE
+
 const strokeProps = {
   fill: 'none',
   stroke: 'currentColor',
-  strokeWidth: 1.6,
+  strokeWidth: STROKE_WIDTH,
   strokeLinecap: 'round' as const,
   strokeLinejoin: 'round' as const
 }
 
-/** 24 网格图标按 2/3 缩到 16 网格，线宽随缩放变细，视觉更轻盈 */
-function lucide(children: ReactElement, strokeWidth = 1.3): ReactElement {
+/** 24 网格图标按 2/3 缩到 16 网格，线宽随缩放变细，保持导航栏的轻盈感 */
+function lucide(children: ReactElement, strokeWidth = LUCIDE_STROKE): ReactElement {
   return (
-    <g transform="scale(0.66667)" strokeWidth={strokeWidth}>
+    <g transform={`scale(${LUCIDE_SCALE})`} strokeWidth={strokeWidth}>
       {children}
     </g>
   )

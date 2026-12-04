@@ -2852,12 +2852,29 @@ function attachSession(agentSession) {
     const toolName = toolCall?.name ?? ''
     const blocked = guardToolCall(toolName, context.args)
     if (blocked) {
+      send({ type: 'tool-permission', toolCallId: toolCall.id, toolName, decision: 'blocked', detail: blocked })
       send({ type: 'notice', level: 'warn', text: blocked })
       return { block: true, reason: blocked }
     }
     await captureBeforeWrite(toolCall, context.args)
-    if (!needsApproval(toolName)) return undefined
-    return requestApproval(toolCall, context.args, signal)
+    if (!needsApproval(toolName)) {
+      send({
+        type: 'tool-permission',
+        toolCallId: toolCall.id,
+        toolName,
+        decision: permissionMode === 'full' ? 'full' : 'auto'
+      })
+      return undefined
+    }
+    const approval = await requestApproval(toolCall, context.args, signal)
+    send({
+      type: 'tool-permission',
+      toolCallId: toolCall.id,
+      toolName,
+      decision: approval?.block ? 'blocked' : 'approved',
+      ...(approval?.reason ? { detail: approval.reason } : {})
+    })
+    return approval
   }
 
   agentSession.subscribe((event) => {
@@ -2994,6 +3011,15 @@ function attachSession(agentSession) {
           text: `模型请求失败，正在重试（${event.attempt}/${event.maxAttempts}）`
         })
         break
+      case 'auto_retry_end':
+        if (!event.success) {
+          send({
+            type: 'notice',
+            level: 'error',
+            text: `模型请求连续重试失败，已自动终止本轮：${event.finalError || '未知模型错误'}`
+          })
+        }
+        break
       case 'session_info_changed':
         send({ type: 'session-meta', session: { ...sessionMeta(), name: event.name } })
         break
@@ -3082,6 +3108,8 @@ async function startPiSession({
 
   const agentDir = getAgentDir()
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
+  settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 5 } })
+  settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 5 } })
   const sessionManager = providedManager ?? (file ? SessionManager.open(file) : SessionManager.create(cwd))
 
   const options = {

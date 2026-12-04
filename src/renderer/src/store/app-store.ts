@@ -6,7 +6,6 @@ import type {
   ChatMode,
   ComposerRef,
   ContextDetails,
-  ContextItem,
   DirEntry,
   ContextInfo,
   DesktopSettings,
@@ -971,7 +970,6 @@ export const useAppStore = create<AppState>((set, get) => {
           break
         }
         case 'session': {
-          const injection = event.injection
           // 新建会话在首条消息发出前只是草稿，不进侧栏；dispatchPrompt 会在发出时插入
           if (event.session) {
             const key = event.session.file ?? event.session.id
@@ -981,51 +979,9 @@ export const useAppStore = create<AppState>((set, get) => {
               window.pi.send(workspace, { type: 'list-sessions' })
             }
           }
-          // 新会话开头按类型分别说明注入内容，每类各占一条消息
-          const at = Date.now()
-          const contextOf = (
-            group: ContextItem['group'],
-            items: string[],
-            extra: Partial<ContextItem> = {}
-          ): ContextItem => ({
-            kind: 'context',
-            id: nextId('c'),
-            at,
-            group,
-            items,
-            ...extra
-          })
-          const contextItem: UiItem[] = injection
-            ? [
-                contextOf('tools', injection.tools),
-                ...(injection.instructions.length > 0
-                  ? [
-                      contextOf(
-                        'instructions',
-                        injection.instructions.map((entry) => entry.name),
-                        {
-                          blocks: injection.instructions.map((entry) => ({
-                            title: entry.name,
-                            body: entry.content
-                          }))
-                        }
-                      )
-                    ]
-                  : []),
-                ...(
-                  [
-                    ['skills', injection.skills],
-                    ['prompts', injection.prompts],
-                    ['extensions', injection.extensions]
-                  ] as const
-                )
-                  .filter(([, values]) => values.length > 0)
-                  .map(([group, values]) => contextOf(group, values))
-              ]
-            : []
           patchSlice(workspace, {
             session: event.session,
-            messages: [...contextItem, ...event.messages],
+            messages: event.messages,
             currentModel: event.model ?? slice.currentModel,
             thinking: event.thinking,
             permission: event.permission ?? slice.permission,
@@ -1401,6 +1357,31 @@ export const useAppStore = create<AppState>((set, get) => {
           }
           break
         }
+        case 'tool-permission':
+          updateSlice(workspace, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'tool' && item.toolCallId === event.toolCallId
+                ? {
+                    ...item,
+                    trace: appendTrace(item, {
+                      phase: event.decision === 'approved' || event.decision === 'auto' || event.decision === 'full' ? 'decision' : 'end',
+                      at: Date.now(),
+                      offsetMs: Math.max(0, Date.now() - item.startedAt),
+                      detail:
+                        event.detail ??
+                        (event.decision === 'auto'
+                          ? '自动放行'
+                          : event.decision === 'full'
+                            ? '完全权限放行'
+                            : event.decision === 'approved'
+                              ? '用户已允许'
+                              : '已拦截')
+                    })
+                  }
+                : item
+            )
+          }))
+          break
         case 'approval-resolved': {
           // 先把 toolCallId 找出来，审批结论要记到对应工具的轨迹上
           const pending = get().slices[workspace]?.approvals.find((item) => item.requestId === event.requestId)

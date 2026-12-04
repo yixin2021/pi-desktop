@@ -679,44 +679,58 @@ export function Sidebar(): ReactElement {
         {(!searchOpen || !query) && sidebarMode === 'flat' ? (
           <div className="flat-sessions">
             {flatSessions.length > 0 ? (
-              flatSessions.map((item) => (
-                <div key={item.file ?? item.id} className="flat-session">
-                  <button
-                    className="flat-session-main"
-                    type="button"
-                    onClick={() => openSessionInProject(item)}
-                    onContextMenu={(event) => openMenu(event, item)}
-                    title={sessionTitle(item)}
-                  >
-                    <span className="flat-session-title">{sessionTitle(item)}</span>
-                    <span className="flat-session-meta">
-                      {runningSessions[sessionKey(item.cwd, item.file ?? item.id)] ? (
-                        <span className="flat-running-dot" title="正在运行" />
-                      ) : null}
-                      {relativeTime(item.modified)}
-                    </span>
-                  </button>
-                  {item.file ? (
+              flatSessions.map((item) => {
+                const running = runningSessions[sessionKey(item.cwd, item.file ?? item.id)] === true
+                return (
+                  <div key={item.file ?? item.id} className="flat-session">
                     <button
-                      className="flat-session-more"
+                      className="flat-session-main"
                       type="button"
-                      title="更多"
-                      onClick={(event) => {
-                        const rect = event.currentTarget.getBoundingClientRect()
-                        setMenu({
-                          x: rect.left,
-                          y: rect.bottom + 4,
-                          file: item.file!,
-                          name: item.name ?? '',
-                          title: sessionTitle(item)
-                        })
-                      }}
+                      onClick={() => openSessionInProject(item)}
+                      onContextMenu={(event) => openMenu(event, item)}
+                      title={sessionTitle(item)}
                     >
-                      <Icon name="more" size={13} />
+                      <span className="flat-session-title">{sessionTitle(item)}</span>
+                      <span className="flat-session-meta">
+                        {running ? <span className="flat-running-dot" title="正在运行" /> : null}
+                        {relativeTime(item.modified)}
+                      </span>
                     </button>
-                  ) : null}
-                </div>
-              ))
+                    {item.file ? (
+                      <span className="flat-session-actions">
+                        <button
+                          className="session-action"
+                          type="button"
+                          title="归档"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            requestArchive(item.file!, sessionTitle(item), running)
+                          }}
+                        >
+                          <Icon name="archive" size={13} />
+                        </button>
+                        <button
+                          className="session-action"
+                          type="button"
+                          title="更多"
+                          onClick={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect()
+                            setMenu({
+                              x: rect.left,
+                              y: rect.bottom + 4,
+                              file: item.file!,
+                              name: item.name ?? '',
+                              title: sessionTitle(item)
+                            })
+                          }}
+                        >
+                          <Icon name="more" size={13} />
+                        </button>
+                      </span>
+                    ) : null}
+                  </div>
+                )
+              })
             ) : sessionsLoaded ? (
               <div className="session-sublist-empty">还没有会话</div>
             ) : (

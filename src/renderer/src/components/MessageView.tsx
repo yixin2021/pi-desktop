@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useAppStore } from '../store/app-store'
 import type {
   AssistantItem,
-  ContextItem,
   NoticeItem,
   TurnItem,
   UiItem,
@@ -311,73 +310,6 @@ const CONTEXT_GROUP_ICONS: Record<string, string> = {
   tools: 'wrench'
 }
 
-function ContextSummary({ item }: { item: ContextItem }): ReactElement {
-  // 默认收起，只留一行标题，避免新会话被上下文清单淹没
-  const [expanded, setExpanded] = useState(false)
-  const label = CONTEXT_GROUP_LABELS[item.group] ?? item.group
-  const icon = CONTEXT_GROUP_ICONS[item.group] ?? 'layers'
-  // 摘要里去掉 Markdown 记号，只留能读懂的一句话
-  const preview = (item.blocks ?? [])
-    .map((block) =>
-      block.body
-        .replace(/```[\s\S]*?```/g, ' ')
-        .replace(/^\s{0,3}#{1,6}\s*/gm, '')
-        .replace(/^\s{0,3}[-*+]\s+/gm, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-    )
-    .filter(Boolean)
-    .join(' ')
-    .slice(0, 160)
-  // 收起态只留一行：标题 + 一句摘要，和工具调用行保持同样的阅读节奏
-  const brief = item.blocks?.length ? preview : item.items.join(', ').slice(0, 160)
-  return (
-    <div className="context-summary">
-      <button
-        className="context-summary-head"
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className="context-icon">
-          <Icon name={icon} size={15} />
-        </span>
-        <span className="context-title">{label}</span>
-        <span className="context-sep" />
-        <span className="context-brief">{brief}</span>
-        <span className="context-meta">
-          <Icon
-            name={expanded ? 'chevron-down' : 'chevron-right'}
-            size={12}
-            className="context-chevron"
-          />
-        </span>
-      </button>
-      {expanded ? (
-        <div className="context-detail">
-          {item.blocks?.length ? (
-            <div className="context-blocks">
-              {item.blocks.map((block) => (
-                <div className="context-block" key={block.title}>
-                  <span className="context-block-label">{block.title}</span>
-                  <pre>{block.body}</pre>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {item.items.length > 0 && !item.blocks?.length
-            ? item.items.map((value) => (
-                <span className="context-chip" key={value} title={value}>
-                  {value}
-                </span>
-              ))
-            : null}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 export function MessageView({ item }: { item: UiItem }): ReactElement {
   // data-item-id 供轨迹面板「在对话中定位」用，包一层不影响原样式
   return (
@@ -458,8 +390,6 @@ function MessageBody({ item }: { item: UiItem }): ReactElement {
       return <TurnSummary item={item} />
     case 'notice':
       return <Notice item={item} />
-    case 'context':
-      return <ContextSummary item={item} />
     default:
       return <></>
   }

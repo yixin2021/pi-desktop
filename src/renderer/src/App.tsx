@@ -56,7 +56,7 @@ function Header(): ReactElement {
   // 默认工作区不属于任何项目，用统一名称而不是目录名
   const workspaceLabelText = workspaceLabel(active, scratchWorkspace)
   // 新会话上方已有落点卡片，这里不再重复显示工作区名
-  const conversationStarted = messages.some((item) => item.kind !== 'notice' && item.kind !== 'context')
+  const conversationStarted = messages.some((item) => item.kind !== 'notice')
   const views: Array<{
     id: 'chat' | 'trace' | 'subagents' | 'artifacts'
     label: string
