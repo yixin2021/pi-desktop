@@ -6,7 +6,7 @@
 对话、工具审批、文件 Diff 与会话历史都在同一个窗口里。如果你在终端里用 pi，又想要桌面端，这就是那个应用。
 macOS · Electron · React · TypeScript。
 
-最新版本：**[v20261204165216.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204165216.0.0)**（macOS arm64，未签名）。
+最新版本：**[v20261204194023.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204194023.0.0)**（macOS arm64，未签名）。
 
 ![Pi Desktop](docs/screenshots/en-home-20261204105902.png)
 
@@ -20,7 +20,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 下载安装
 
-从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204165216.0.0) 下载 `.dmg`，打开后把
+从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204194023.0.0) 下载 `.dmg`，打开后把
 **Pi Desktop** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
@@ -98,6 +98,8 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - 思考强度列表选择（关闭 / 低 / 中 / 高 / 最高）；输入框下方居中的三项：累计 token、缓存命中率、上下文占比。
 - 点 token/缓存打开用量看板（未缓存输入 / 缓存读取 / 输出 / 命中率），点上下文打开占用看板
   （系统提示词 / 工具定义 / 对话消息）。
+- **上下文管理**：`Cmd+K` 可打开全局命令面板，统一搜索会话、消息、文件、命令、模型、技能、插件和设置项；
+  设置 › 上下文支持压缩策略（均衡 / 决策优先 / 代码优先 / 最近优先）、固定上下文（最多 12 条）和摘要敏感信息过滤。
 
 ### 模式与工具
 
@@ -203,6 +205,7 @@ build/                         应用图标
 - 子代理的工具由 subagent 扩展提供；桌面端负责管理 profile，未安装扩展时模型侧不会有 agent 工具。
 - 模型 OAuth 登录仍走 pi 自身；桌面端只编辑 `models.json`。
 - 插件市场是内置精选清单，不是实时全量搜索。
+- 内置终端使用登录 shell 与当前工作区目录；macOS 打包版依赖 `node-pty` 原生模块，跨架构或系统升级后需重新打包验证。
 - 插件更新检查依赖 pi SDK 以及 npm/git 网络可用性。
 - 从 Finder 启动时 PATH 较窄：npm 已自动发现，但 `rg` / `fd` 是否可用仍取决于 PATH。
 

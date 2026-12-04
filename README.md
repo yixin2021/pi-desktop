@@ -6,7 +6,7 @@
 tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
 terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
 
-Latest release: **[v20261204165216.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204165216.0.0)** (macOS arm64, unsigned).
+Latest release: **[v20261204194023.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204194023.0.0)** (macOS arm64, unsigned).
 
 ![Pi Desktop](docs/screenshots/en-home-20261204105902.png)
 
@@ -22,7 +22,7 @@ used only for focus and send.
 
 ## Download
 
-Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204165216.0.0),
+Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204194023.0.0),
 open it and drag **Pi Desktop** into `Applications`.
 
 The build is unsigned, so macOS will refuse the first launch. Either right-click the app and choose
@@ -116,6 +116,10 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - Enable/hide models, set the default, add providers/models, edit existing models.
 - Reasoning effort as a list (off / low / medium / high / max); centered status bar with cumulative tokens, cache hit rate and context usage.
 - Click tokens/cache for a usage breakdown, click context for the system/tools/messages split.
+- **Context management**: `Cmd+K` opens a global palette that searches sessions, message text, files, commands,
+  models, skills, plugins and settings. Settings › Context offers compaction strategies (balanced, decisions,
+  code, recent), up to 12 pinned context notes, and redaction of likely secrets from summaries.
+- An embedded PTY terminal is available from the header or `Cmd+``; each workspace keeps its own login shell.
 
 ### Modes & tools
 
@@ -225,7 +229,8 @@ and restores its session. The UI depends only on the app's own `HostEvent` proto
 
 - macOS arm64 packaging only; builds are unsigned, so installation and updates need a manual confirmation.
 - Plugin update checks use the pi SDK and depend on npm/git network availability.
-- No embedded PTY terminal.
+- The embedded terminal uses a login shell in the current workspace. macOS builds depend on the `node-pty`
+  native module and must be repackaged and verified after architecture or OS upgrades.
 - Subagent tools come from a subagent extension; the desktop manages profiles, but without the extension the
   model has no agent tools.
 - OAuth login still goes through pi; the app only edits `models.json`.
