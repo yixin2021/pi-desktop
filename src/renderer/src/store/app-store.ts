@@ -214,6 +214,13 @@ function fileKey(workspace: string | null, path: string): string {
   return normalized.replace(/^\.\//, '')
 }
 
+/** 最近一次归档；侧栏据此提供「撤销」，并保证恢复到原工作区 */
+export interface ArchiveUndo {
+  file: string
+  title: string
+  workspace: string
+}
+
 function emptySlice(pendingOpenFile: string | null = null): WsSlice {
   return { ...EMPTY_SLICE, pendingOpenFile }
 }
@@ -226,6 +233,7 @@ interface AppState {
   sessionsLoaded: boolean
   archived: ArchivedSession[]
   archivedLoading: boolean
+  archiveUndo: ArchiveUndo | null
   /** 跑完但用户还没看的会话，键为 `${workspace}\u0000${file}` */
   unreadSessions: Record<string, true>
   /** 待审批的会话，键同上：会话列表要靠它标出「在等权限」 */
@@ -345,6 +353,8 @@ interface AppState {
   renameSessionFile: (file: string, name: string) => void
   branchSessionFromFile: (file: string) => void
   archiveSession: (file: string) => void
+  undoArchive: () => void
+  dismissArchiveUndo: () => void
   deleteSessionFile: (file: string) => void
   requestArchived: () => void
   restoreArchived: (file: string) => void
@@ -946,6 +956,7 @@ export const useAppStore = create<AppState>((set, get) => {
     sessionsLoaded: false,
     archived: [],
     archivedLoading: false,
+    archiveUndo: null,
     unreadSessions: {},
     pendingApprovalSessions: {},
     recentWorkspaces: [],
@@ -2962,10 +2973,13 @@ export const useAppStore = create<AppState>((set, get) => {
     archiveSession(file) {
       const workspace = get().active
       if (!workspace || !file) return
+      const target = get().allSessions.find((item) => item.file === file)
+      const title = target?.name || target?.firstMessage || '空会话'
       const ownerEntry = Object.entries(get().slices).find(([, slice]) => slice.session?.file === file)
-      const owner = ownerEntry?.[0] ?? workspace
+      const owner = target?.cwd ?? ownerEntry?.[0] ?? workspace
       const panelKey = panelKeyOf(owner, file)
       set((state) => ({
+        archiveUndo: { file, title, workspace: owner },
         allSessions: state.allSessions.filter((item) => item.file !== file),
         panels: Object.fromEntries(
           Object.entries(state.panels).filter(([key]) => key !== panelKey)
@@ -2993,6 +3007,17 @@ export const useAppStore = create<AppState>((set, get) => {
       window.pi.send(owner, { type: 'archive-session', file })
       const current = get().active
       if (current) window.pi.send(current, { type: 'list-archived' })
+    },
+
+    undoArchive() {
+      const undo = get().archiveUndo
+      if (!undo) return
+      set({ archiveUndo: null, archivedLoading: true })
+      window.pi.send(undo.workspace, { type: 'unarchive-session', file: undo.file })
+    },
+
+    dismissArchiveUndo() {
+      set({ archiveUndo: null })
     },
 
     deleteSessionFile(file) {

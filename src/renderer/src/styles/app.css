@@ -2271,6 +2271,11 @@ body.is-sidebar-resizing {
   color: var(--label-4);
 }
 
+.chip-thinking {
+  flex: none;
+  color: var(--label-4);
+}
+
 .chip {
   min-height: 28px;
   display: inline-flex;
@@ -2550,8 +2555,30 @@ body.is-sidebar-resizing {
   box-shadow: var(--shadow-pop);
 }
 
-.thinking-popover {
-  width: 148px;
+.model-popover {
+  width: 340px;
+  max-height: min(70vh, 560px);
+  padding: 6px;
+}
+
+.model-popover .popover-list {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.model-popover-thinking {
+  flex: none;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--border-1);
+}
+
+.model-popover-thinking .popover-group {
+  padding-top: 2px;
+  padding-bottom: 4px;
 }
 
 .popover-search {
@@ -4452,89 +4479,6 @@ body.is-sidebar-resizing {
   flex: 1;
 }
 
-.sidebar-search {
-  height: 30px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 2px 0;
-  padding: 0 8px;
-  border: 0.5px solid var(--border-2);
-  border-radius: 8px;
-  color: var(--label-4);
-  background: var(--bg-base);
-}
-.sidebar-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--label-1);
-  font-weight: 400;
-  font-size: var(--ui-size);
-  font-family: var(--font-sans);
-  user-select: text;
-}
-.sidebar-search input::placeholder {
-  color: var(--label-4);
-}
-.sidebar-search button {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--label-4);
-  cursor: pointer;
-}
-.sidebar-search button:hover {
-  background: var(--hover);
-  color: var(--label-1);
-}
-
-.search-results {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 2px 0;
-}
-.search-result {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--label-2);
-  cursor: pointer;
-  text-align: left;
-}
-.search-result:hover {
-  background: var(--hover);
-}
-.search-result-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.search-result-title {
-  font-size: var(--ui-size);
-  color: var(--label-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.search-result-meta {
-  font-size: var(--ui-size);
-  color: var(--label-4);
-}
-
 .provider-icon {
   display: inline-grid;
   place-items: center;
@@ -4547,38 +4491,6 @@ body.is-sidebar-resizing {
 
 .chip .provider-icon {
   margin-right: 1px;
-}
-
-/* 思考强度：列表选择，点选后收起 */
-.thinking-popover {
-  width: 168px;
-  padding: 4px;
-}
-.thinking-item {
-  width: 100%;
-  min-height: 30px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--label-2);
-  font-size: var(--ui-size);
-  text-align: left;
-  cursor: pointer;
-}
-.thinking-item:hover {
-  background: var(--hover);
-  color: var(--label-1);
-}
-.thinking-item.is-active {
-  color: var(--label-1);
-  font-weight: 500;
-}
-.thinking-item-name {
-  flex: 1;
 }
 
 /* 权限档位 chip：完全权限用警示色，避免误以为仍是审批模式 */
@@ -9032,6 +8944,75 @@ body.is-sidebar-resizing {
 .update-notice-actions {
   margin-top: 10px;
   display: flex;
+}
+
+/* 归档后的撤销提示：轻量、单行，不抢对话焦点 */
+.archive-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 60;
+  max-width: min(420px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px 7px 12px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--bg-layer-1);
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  animation: archive-notice-in 0.16s var(--ease, ease);
+}
+@keyframes archive-notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+.archive-notice > svg {
+  flex: none;
+  color: var(--label-3);
+}
+.archive-notice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.archive-notice-undo {
+  flex: none;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--ui-size);
+  font-weight: 500;
+  cursor: pointer;
+}
+.archive-notice-undo:hover {
+  background: var(--hover);
+}
+.archive-notice-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--label-4);
+  cursor: pointer;
+}
+.archive-notice-close:hover {
+  background: var(--hover);
+  color: var(--label-1);
 }
 
 /* 本会话产物：跨轮次汇总的改动文件列表 */

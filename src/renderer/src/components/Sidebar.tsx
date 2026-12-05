@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useAppStore, sessionKey, workspaceLabel, workspaceName } from '../store/app-store'
+import { useAppStore, sessionKey, workspaceName } from '../store/app-store'
 import type { SessionMeta } from '../../../shared/protocol'
 import { Icon } from './Icon'
 import { PiLogo } from './PiLogo'
@@ -29,7 +29,7 @@ function sessionTitle(item: SessionMeta): string {
   return first
 }
 
-export function Sidebar(): ReactElement {
+export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactElement {
   const active = useAppStore((state) => state.active)
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
   const chooseWorkspace = useAppStore((state) => state.chooseWorkspace)
@@ -37,7 +37,6 @@ export function Sidebar(): ReactElement {
   const closeWorkspace = useAppStore((state) => state.closeWorkspace)
   const openNewSession = useAppStore((state) => state.openNewSession)
   const createSession = useAppStore((state) => state.createSession)
-  const openSession = useAppStore((state) => state.openSession)
   const openSessionAndRead = useAppStore((state) => state.openSessionAndRead)
   const renameSessionFile = useAppStore((state) => state.renameSessionFile)
   const branchSessionFromFile = useAppStore((state) => state.branchSessionFromFile)
@@ -95,9 +94,6 @@ export function Sidebar(): ReactElement {
     state.active ? state.slices[state.active]?.session ?? null : null
   )
 
-  const [search, setSearch] = useState('')
-  const [searchOpen, setSearchOpen] = useState(false)
-  const query = search.trim().toLowerCase()
   /** 合并模式：平铺当前已打开项目的会话，按最近修改时间排序 */
   const openWorkspaces = useMemo(
     () => new Set([...recentWorkspaces, ...(active ? [active] : [])]),
@@ -115,34 +111,6 @@ export function Sidebar(): ReactElement {
       })
       .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
   }, [allSessions, openWorkspaces])
-  const results = useMemo(() => {
-    if (!query) return []
-    const seen = new Set<string>()
-    const matches: SessionMeta[] = []
-    for (const item of allSessions) {
-      // 还没落盘的草稿没有文件可打开，搜索里不列出来
-      if (item.draft) continue
-      const key = item.file ?? item.id
-      if (seen.has(key)) continue
-      seen.add(key)
-      const haystack = `${item.name ?? ''} ${item.firstMessage ?? ''} ${item.cwd}`
-      if (haystack.toLowerCase().includes(query)) matches.push(item)
-    }
-    return matches.slice(0, 60)
-  }, [allSessions, query])
-
-  const closeSearch = (): void => {
-    setSearchOpen(false)
-    setSearch('')
-  }
-
-  const openSearchResult = async (item: SessionMeta): Promise<void> => {
-    if (!item.file) return
-    if (item.cwd !== active) await switchWorkspace(item.cwd)
-    openSession(item.file)
-    closeSearch()
-  }
-
   /**
    * 点会话项：先切到该会话所属项目再打开。
    * 不切的话 openSession 会拿旧工作区去开，右侧文件树也就停在旧项目上。
@@ -566,6 +534,10 @@ export function Sidebar(): ReactElement {
             <Icon name="plus" size={15} />
             <span>新建会话</span>
           </button>
+          <button className="new-chat" type="button" onClick={onOpenSearch}>
+            <Icon name="search" size={15} />
+            <span>搜索</span>
+          </button>
           <div
             className={`workspace-add-row ${sidebarMode === 'flat' ? 'is-flat' : ''}`}
             role="button"
@@ -582,18 +554,6 @@ export function Sidebar(): ReactElement {
             }}
           >
             <span>{sidebarMode === 'flat' ? '最近' : '项目'}</span>
-            <button
-              className={`ws-action ${searchOpen ? 'is-active' : ''}`}
-              type="button"
-              title="搜索会话"
-              onClick={(event) => {
-                event.stopPropagation()
-                if (searchOpen) closeSearch()
-                else setSearchOpen(true)
-              }}
-            >
-              <Icon name="search" size={15} />
-            </button>
             <button
               className={`ws-action ${sidebarMode === 'flat' ? 'is-active' : ''}`}
               type="button"
@@ -617,65 +577,10 @@ export function Sidebar(): ReactElement {
               <Icon name="plus" size={15} />
             </button>
           </div>
-          {searchOpen ? (
-            <div
-              className="sidebar-search"
-              onBlur={(event) => {
-                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
-                closeSearch()
-              }}
-            >
-              <Icon name="search" size={14} />
-              <input
-                autoFocus
-                value={search}
-                placeholder="搜索会话"
-                onChange={(event) => setSearch(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') closeSearch()
-                }}
-              />
-              {search ? (
-                <button type="button" title="清除" onClick={() => setSearch('')}>
-                  <Icon name="x" size={12} />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
         </div>
 
         <div className="sidebar-scroll">
-          {searchOpen && query ? (
-            <div
-              className="search-results"
-              /* 点击结果时保持输入框焦点，避免失焦先收起导致点击落空 */
-              onMouseDown={(event) => event.preventDefault()}
-            >
-              {results.length > 0 ? (
-                results.map((item) => (
-                  <button
-                    key={item.file ?? item.id}
-                    className="search-result"
-                    type="button"
-                    onClick={() => void openSearchResult(item)}
-                    onContextMenu={(event) => openMenu(event, item)}
-                    title={item.firstMessage ?? item.name ?? ''}
-                  >
-                    <Icon name="message" size={13} />
-                    <span className="search-result-main">
-                      <span className="search-result-title">{sessionTitle(item)}</span>
-                      <span className="search-result-meta">
-                        {workspaceLabel(item.cwd, scratchWorkspace)} · {relativeTime(item.modified)}
-                      </span>
-                    </span>
-                  </button>
-                ))
-              ) : (
-                <div className="session-sublist-empty">没有匹配的会话</div>
-              )}
-            </div>
-          ) : null}
-          {(!searchOpen || !query) && sidebarMode === 'flat' ? (
+          {sidebarMode === 'flat' ? (
             <div className="flat-sessions">
               {flatSessions.length > 0 ? (
                 flatSessions.map((item) => {
@@ -741,7 +646,7 @@ export function Sidebar(): ReactElement {
               )}
             </div>
           ) : null}
-          {(!searchOpen || !query) && sidebarMode === 'grouped' &&
+          {sidebarMode === 'grouped' &&
             recentWorkspaces.map((path, index) =>
               renderWorkspaceGroup(path, {
                 scratch: false,
@@ -751,11 +656,11 @@ export function Sidebar(): ReactElement {
                 dropAfter: dropIndex === index + 1 && index === recentWorkspaces.length - 1
               })
             )}
-          {(!searchOpen || !query) && sidebarMode === 'grouped' && recentWorkspaces.length === 0 ? (
+          {sidebarMode === 'grouped' && recentWorkspaces.length === 0 ? (
             <div className="workspace-empty">还没有项目</div>
           ) : null}
           {/* 默认工作区不属于任何项目，固定排在项目列表最后 */}
-          {(!searchOpen || !query) && sidebarMode === 'grouped' && scratchWorkspace ? (
+          {sidebarMode === 'grouped' && scratchWorkspace ? (
             renderWorkspaceGroup(scratchWorkspace, { scratch: true })
           ) : null}
         </div>

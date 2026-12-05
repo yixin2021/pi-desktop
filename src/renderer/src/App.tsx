@@ -13,6 +13,7 @@ import { TracePanel } from './components/TracePanel'
 import { SubagentsPanel } from './components/SubagentsPanel'
 import { ArtifactsPanel } from './components/ArtifactsPanel'
 import { UpdateNotice } from './components/UpdateNotice'
+import { ArchiveUndoNotice } from './components/ArchiveUndoNotice'
 import { CommandPalette } from './components/CommandPalette'
 import { ApprovalDock } from './components/ApprovalDock'
 import { PiLogo } from './components/PiLogo'
@@ -287,6 +288,7 @@ export default function App(): ReactElement {
         <SettingsPanel />
         <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
         <UpdateNotice />
+        <ArchiveUndoNotice />
       </div>
     )
 
@@ -294,7 +296,7 @@ export default function App(): ReactElement {
     <div className="app">
       <AppRail />
       <div className={`app-main ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
-        <Sidebar />
+        <Sidebar onOpenSearch={() => setCommandOpen(true)} />
         <main className="main">
           <Header />
           <div className="main-body">
@@ -326,6 +328,7 @@ export default function App(): ReactElement {
       <SettingsPanel />
       <ToolsDialog />
       <UpdateNotice />
+      <ArchiveUndoNotice />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   )

@@ -76,10 +76,22 @@ function ModelMenu(): ReactElement {
   const currentModel = useAppStore((state) =>
     state.active ? state.slices[state.active]?.currentModel ?? null : null
   )
+  const thinking = useAppStore((state) => (state.active ? state.slices[state.active]?.thinking ?? 'high' : 'high'))
   const setModel = useAppStore((state) => state.setModel)
+  const setThinking = useAppStore((state) => state.setThinking)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const ref = useOutsideClose(() => setOpen(false))
+
+  const supported = currentModel?.thinkingLevels
+  const steps = useMemo<ThinkingLevel[]>(() => {
+    if (!currentModel) return THINKING_STEPS
+    if (!currentModel.reasoning) return ['off']
+    if (!supported || supported.length === 0) return THINKING_STEPS
+    const allowed = new Set(supported)
+    const filtered = THINKING_STEPS.filter((step) => allowed.has(step))
+    return filtered.length > 0 ? filtered : THINKING_STEPS
+  }, [currentModel, supported])
 
   const grouped = useMemo(() => {
     const filtered = models.filter((model) => {
@@ -107,6 +119,7 @@ function ModelMenu(): ReactElement {
           <Icon name="cpu" size={13} />
         )}
         <span>{fullModelName(currentModel)}</span>
+        <span className="chip-thinking">{THINKING_LABELS[thinking] ?? thinking}</span>
         <Icon name="chevron-down" size={11} />
       </button>
       {open ? (
@@ -149,6 +162,24 @@ function ModelMenu(): ReactElement {
               </div>
             ))}
             {grouped.length === 0 ? <div className="popover-empty">没有匹配的模型</div> : null}
+          </div>
+          <div className="model-popover-thinking">
+            <div className="popover-group">推理强度</div>
+            <div className="run-segment">
+              {steps.map((step) => (
+                <button
+                  key={step}
+                  className={step === thinking ? 'is-active' : ''}
+                  type="button"
+                  onClick={() => setThinking(step)}
+                >
+                  {THINKING_LABELS[step] ?? step}
+                </button>
+              ))}
+            </div>
+            {currentModel && !currentModel.reasoning ? (
+              <div className="popover-note">当前模型不支持推理等级</div>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -221,60 +252,6 @@ function ModeMenu(): ReactElement {
             <span className="mode-menu-name">管理工具…</span>
             <span className="mode-menu-desc">自定义本次对话的工具</span>
           </button>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function ThinkingMenu(): ReactElement {
-  const thinking = useAppStore((state) => (state.active ? state.slices[state.active]?.thinking ?? 'high' : 'high'))
-  const currentModel = useAppStore((state) =>
-    state.active ? state.slices[state.active]?.currentModel ?? null : null
-  )
-  const setThinking = useAppStore((state) => state.setThinking)
-  const [open, setOpen] = useState(false)
-  const ref = useOutsideClose(() => setOpen(false))
-
-  // 档位以模型实际支持的为准；模型没上报时退回默认 5 档
-  const supported = currentModel?.thinkingLevels
-  const steps = useMemo<ThinkingLevel[]>(() => {
-    if (!currentModel) return THINKING_STEPS
-    if (!currentModel.reasoning) return ['off']
-    if (!supported || supported.length === 0) return THINKING_STEPS
-    const allowed = new Set(supported)
-    const filtered = THINKING_STEPS.filter((step) => allowed.has(step))
-    return filtered.length > 0 ? filtered : THINKING_STEPS
-  }, [currentModel, supported])
-
-  return (
-    <div className="chip-wrap" ref={ref}>
-      <button className={`chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
-        <Icon name="thought" size={12} />
-        <span className="chip-section-label">思考</span>
-        <span>{THINKING_LABELS[thinking] ?? thinking}</span>
-        <Icon name="chevron-down" size={11} />
-      </button>
-      {open ? (
-        <div className="popover thinking-popover">
-          <div className="popover-group">思考强度</div>
-          {steps.map((step) => (
-            <button
-              key={step}
-              className={`thinking-item ${step === thinking ? 'is-active' : ''}`}
-              type="button"
-              onClick={() => {
-                setThinking(step)
-                setOpen(false)
-              }}
-            >
-              <span className="thinking-item-name">{THINKING_LABELS[step] ?? step}</span>
-              {step === thinking ? <Icon name="check" size={13} /> : null}
-            </button>
-          ))}
-          {currentModel && !currentModel.reasoning ? (
-            <div className="popover-note">当前模型不支持推理等级</div>
-          ) : null}
         </div>
       ) : null}
     </div>
@@ -1173,7 +1150,6 @@ export function Composer(): ReactElement {
         <div className="composer-bar">
           <div className="composer-chips">
             <ModelMenu />
-            <ThinkingMenu />
             <PermissionMenu />
             <ModeMenu />
           </div>

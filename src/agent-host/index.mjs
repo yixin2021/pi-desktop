@@ -1547,16 +1547,31 @@ async function deleteSessionOnDisk(file) {
 
 async function restoreArchivedSession(file) {
   const { sessionsRoot, archiveRoot } = await sessionRoots()
-  if (!insideDir(archiveRoot, file))
+  // 撤销归档时前端手里还是归档前的会话路径，先映射到归档目录里的实际文件
+  let archivedFile = insideDir(sessionsRoot, file)
+    ? join(archiveRoot, basename(dirname(file)), basename(file))
+    : file
+  if (!existsSync(archivedFile) && insideDir(archiveRoot, archivedFile)) {
+    // 归档时遇到同名文件会加时间戳前缀，按后缀找最近的一份
+    try {
+      const candidates = readdirSync(dirname(archivedFile))
+        .filter((name) => name === basename(archivedFile) || name.endsWith(`_${basename(archivedFile)}`))
+        .map((name) => join(dirname(archivedFile), name))
+      archivedFile = candidates.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? archivedFile
+    } catch {
+      // 目录不存在时保持原路径，由下面的校验报错
+    }
+  }
+  if (!insideDir(archiveRoot, archivedFile))
     throw new Error(t('只能恢复归档目录里的文件', 'Only files inside the archive folder can be restored'))
-  const dirName = basename(dirname(file))
+  const dirName = basename(dirname(archivedFile))
   const targetDir = join(sessionsRoot, dirName)
   mkdirSync(targetDir, { recursive: true })
-  let target = join(targetDir, basename(file))
+  let target = join(targetDir, basename(archivedFile))
   if (existsSync(target)) {
-    target = join(targetDir, `${basename(file, '.jsonl')}-restored-${Date.now()}.jsonl`)
+    target = join(targetDir, `${basename(archivedFile, '.jsonl')}-restored-${Date.now()}.jsonl`)
   }
-  renameSync(file, target)
+  renameSync(archivedFile, target)
   send({ type: 'sessions', sessions: await listSessions() })
   await sendArchived()
 }
@@ -3593,6 +3608,8 @@ async function handlePi(command) {
       if (!model) throw new Error(t(`未找到模型 ${command.provider}/${command.modelId}`, `Model not found: ${command.provider}/${command.modelId}`))
       await session.setModel(model)
       selectedModel = toModelInfo(session.model) ?? selectedModel
+      // 切换模型后 SDK 会把思考档位收敛到新模型支持的范围，同步回来避免 chip 显示旧值
+      thinking = session.thinkingLevel ?? thinking
       send({ type: 'status', model: selectedModel, thinking })
       break
     }
