@@ -65,6 +65,7 @@ export type SidePanelTabTarget =
   | { kind: 'files' }
   | { kind: 'file'; path: string }
   | { kind: 'terminal'; id: string }
+  | { kind: 'browser' }
 
 export interface SidePanelTerminalTab {
   id: string
@@ -78,8 +79,9 @@ export interface SidePanelTerminalTab {
 /** 单个会话的右侧边栏状态：每个会话各自打开自己的文件/终端标签 */
 export interface SidePanelState {
   open: boolean
-  view: 'home' | 'files' | 'terminal'
+  view: 'home' | 'files' | 'terminal' | 'browser'
   filesTabOpen: boolean
+  browserTabOpen: boolean
   openFiles: string[]
   activeFile: string | null
   activeTerminalId: string | null
@@ -93,6 +95,7 @@ const EMPTY_PANEL: SidePanelState = {
   open: false,
   view: 'home',
   filesTabOpen: false,
+  browserTabOpen: false,
   openFiles: [],
   activeFile: null,
   activeTerminalId: null
@@ -445,11 +448,13 @@ interface AppState {
   listDir: (path?: string) => void
   toggleFilePanel: () => void
   toggleTerminal: () => void
-  openSidePanel: (view?: 'home' | 'files' | 'terminal') => void
+  openSidePanel: (view?: 'home' | 'files' | 'terminal' | 'browser') => void
   closeSidePanel: () => void
-  setSidePanelView: (view: 'home' | 'files' | 'terminal') => void
+  setSidePanelView: (view: 'home' | 'files' | 'terminal' | 'browser') => void
   closeSidePanelTab: (tab: SidePanelTabTarget) => void
   openTerminalTab: () => void
+  /** 打开右侧内置浏览器；传 url 时直接导航 */
+  openBrowser: (url?: string) => void
   activateTerminalTab: (id: string) => void
   closeTerminalTab: (id: string) => void
   /** 当前会话的侧边栏键（workspace + 会话文件） */
@@ -2368,6 +2373,14 @@ export const useAppStore = create<AppState>((set, get) => {
         get().updatePanel({ open: true })
         return
       }
+      if (panel.view === 'browser') {
+        if (!panel.browserTabOpen) {
+          get().openBrowser()
+          return
+        }
+        get().updatePanel({ open: true })
+        return
+      }
       get().updatePanel({ open: true })
       if (panel.view === 'files' && get().treeEntries[''] === undefined) {
         get().loadTree('')
@@ -2394,6 +2407,10 @@ export const useAppStore = create<AppState>((set, get) => {
           return
         }
         get().updatePanel({ open: true, view: 'terminal' })
+        return
+      }
+      if (view === 'browser') {
+        get().updatePanel({ open: true, view: 'browser', browserTabOpen: true })
         return
       }
       get().updatePanel({ open: true, view: 'files', filesTabOpen: true, activeFile: null })
@@ -2435,6 +2452,16 @@ export const useAppStore = create<AppState>((set, get) => {
       get().updatePanel({ open: true, view: 'terminal', activeTerminalId: terminal.id })
     },
 
+    openBrowser(url) {
+      const workspace = get().active
+      if (!workspace) {
+        if (url) void window.pi.openExternal(url)
+        return
+      }
+      get().updatePanel({ open: true, view: 'browser', browserTabOpen: true })
+      void window.pi.browserOpen(url)
+    },
+
     activateTerminalTab(id) {
       const tab = get().terminalTabs.find((item) => item.id === id)
       if (!tab) return
@@ -2459,7 +2486,8 @@ export const useAppStore = create<AppState>((set, get) => {
         return
       }
       const activeFile = panel.openFiles[0] ?? null
-      const view = activeFile || panel.filesTabOpen ? 'files' : 'home'
+      const view =
+        activeFile || panel.filesTabOpen ? 'files' : panel.browserTabOpen ? 'browser' : 'home'
       state.updatePanelFor(tab.owner, { activeTerminalId: null, activeFile, view })
     },
 
@@ -2470,7 +2498,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const tabs: Array<SidePanelTabTarget | { kind: 'terminal'; id: string }> = [
         ...(panel.filesTabOpen ? [{ kind: 'files' as const }] : []),
         ...panel.openFiles.map((path) => ({ kind: 'file' as const, path })),
-        ...state.sessionTerminalTabs().map((item) => ({ kind: 'terminal' as const, id: item.id }))
+        ...state.sessionTerminalTabs().map((item) => ({ kind: 'terminal' as const, id: item.id })),
+        ...(panel.browserTabOpen ? [{ kind: 'browser' as const }] : [])
       ]
       const index = tabs.findIndex((item) => {
         if (item.kind !== tab.kind) return false
@@ -2485,7 +2514,9 @@ export const useAppStore = create<AppState>((set, get) => {
         ? panel.view === 'files' && !panel.activeFile
         : tab.kind === 'file'
           ? panel.view === 'files' && panel.activeFile === tab.path
-          : panel.view === 'terminal' && panel.activeTerminalId === tab.id
+          : tab.kind === 'terminal'
+            ? panel.view === 'terminal' && panel.activeTerminalId === tab.id
+            : panel.view === 'browser'
 
       const openFiles =
         tab.kind === 'file' ? panel.openFiles.filter((path) => path !== tab.path) : panel.openFiles
@@ -2498,6 +2529,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
       let filesTabOpen = panel.filesTabOpen
       if (tab.kind === 'files') filesTabOpen = false
+      let browserTabOpen = panel.browserTabOpen
+      if (tab.kind === 'browser') browserTabOpen = false
 
       let view = panel.view
       let activeFile = panel.activeFile
@@ -2514,6 +2547,8 @@ export const useAppStore = create<AppState>((set, get) => {
         } else if (next.kind === 'files') {
           view = 'files'
           filesTabOpen = true
+        } else if (next.kind === 'browser') {
+          view = 'browser'
         } else {
           view = 'files'
           activeFile = next.path
@@ -2525,7 +2560,14 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       set({ filePreviews, filePreviewLoading })
-      state.updatePanelFor(owner, { filesTabOpen, activeTerminalId, view, activeFile, openFiles })
+      state.updatePanelFor(owner, {
+        filesTabOpen,
+        browserTabOpen,
+        activeTerminalId,
+        view,
+        activeFile,
+        openFiles
+      })
     },
 
     setTerminalHeight(height, commit) {

@@ -24,6 +24,12 @@ function Header(): ReactElement {
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
   const filePanelOpen = useAppStore((state) => state.panelState().open)
+  const openBrowser = useAppStore((state) => state.openBrowser)
+  const closeSidePanel = useAppStore((state) => state.closeSidePanel)
+  const browserPanelOpen = useAppStore((state) => {
+    const panel = state.panelState()
+    return panel.open && panel.view === 'browser'
+  })
   const { session, messages, streaming } = useWorkspace()
   const mainView = useAppStore((state) => state.mainView)
   const setMainView = useAppStore((state) => state.setMainView)
@@ -92,6 +98,17 @@ function Header(): ReactElement {
             运行中
           </span>
         ) : null}
+        <button
+          className={`icon-button ${browserPanelOpen ? 'is-active' : ''}`}
+          type="button"
+          title="内置浏览器"
+          onClick={() => {
+            if (browserPanelOpen) closeSidePanel()
+            else openBrowser()
+          }}
+        >
+          <Icon name="globe" size={18} />
+        </button>
         {/* 主区域视图切换：收进一个三点菜单，紧靠右侧侧边栏按钮 */}
         <div className="header-view" ref={viewMenuRef}>
           <button
@@ -202,6 +219,7 @@ export default function App(): ReactElement {
   const focusComposer = useAppStore((state) => state.focusComposer)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
   const openSidePanel = useAppStore((state) => state.openSidePanel)
+  const openBrowser = useAppStore((state) => state.openBrowser)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
   const setMainView = useAppStore((state) => state.setMainView)
   const active = useAppStore((state) => state.active)
@@ -238,6 +256,13 @@ export default function App(): ReactElement {
     })
   }, [])
 
+  // 插件或外部入口直接调用 browserOpen/browserNavigate 时，主进程会请求展开面板。
+  useEffect(() => {
+    return window.pi.onBrowserOpenRequest(() => {
+      useAppStore.getState().openSidePanel('browser')
+    })
+  }, [])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       const mod = event.metaKey || event.ctrlKey
@@ -248,7 +273,7 @@ export default function App(): ReactElement {
       } else if (mod && key === 'n') {
         event.preventDefault()
         openNewSession()
-      } else if (mod && key === 'b') {
+      } else if (mod && !event.shiftKey && key === 'b') {
         event.preventDefault()
         toggleSidebar()
       } else if (mod && key === 'j') {
@@ -272,11 +297,22 @@ export default function App(): ReactElement {
       } else if (mod && key === '`') {
         event.preventDefault()
         openSidePanel('terminal')
+      } else if (mod && event.shiftKey && key === 'b') {
+        event.preventDefault()
+        openBrowser()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openNewSession, focusComposer, openSidePanel, toggleFilePanel, toggleSidebar, setMainView])
+  }, [
+    openNewSession,
+    focusComposer,
+    openSidePanel,
+    openBrowser,
+    toggleFilePanel,
+    toggleSidebar,
+    setMainView
+  ])
 
   if (!initialized) return <div className="boot-splash" />
   if (!active)
@@ -320,7 +356,7 @@ export default function App(): ReactElement {
                 <ChatView />
               )}
             </div>
-            <FilePanel />
+            <FilePanel commandPaletteOpen={commandOpen} />
           </div>
         </main>
       </div>

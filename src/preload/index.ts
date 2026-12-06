@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
+  BrowserAction,
+  BrowserLayout,
+  BrowserState,
   CommandEnvelope,
   DesktopSettings,
   GitRepoInfo,
@@ -106,6 +109,31 @@ const bridge: PiBridge = {
   },
   openExternal(url: string): Promise<void> {
     return ipcRenderer.invoke('pi:open-external', url)
+  },
+  browserOpen(url?: string): Promise<void> {
+    return ipcRenderer.invoke('pi:browser-open', url)
+  },
+  browserNavigate(url: string): Promise<void> {
+    return ipcRenderer.invoke('pi:browser-navigate', url)
+  },
+  browserAction(action: BrowserAction): Promise<void> {
+    return ipcRenderer.invoke('pi:browser-action', action)
+  },
+  browserLayout(layout: BrowserLayout): void {
+    ipcRenderer.send('pi:browser-layout', layout)
+  },
+  browserGetState(): Promise<BrowserState> {
+    return ipcRenderer.invoke('pi:browser-state')
+  },
+  onBrowserState(listener: (state: BrowserState) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state)
+    ipcRenderer.on('pi:browser-state', handler)
+    return () => ipcRenderer.removeListener('pi:browser-state', handler)
+  },
+  onBrowserOpenRequest(listener: () => void): () => void {
+    const handler = (): void => listener()
+    ipcRenderer.on('pi:browser-open-request', handler)
+    return () => ipcRenderer.removeListener('pi:browser-open-request', handler)
   },
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }> {
     return ipcRenderer.invoke('pi:app-info')

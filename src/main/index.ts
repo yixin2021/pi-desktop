@@ -1,8 +1,24 @@
-import { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, screen, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  Notification,
+  WebContentsView,
+  clipboard,
+  dialog,
+  ipcMain,
+  screen,
+  session,
+  shell
+} from 'electron'
 import * as pty from 'node-pty'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type {
+  BrowserAction,
+  BrowserBounds,
+  BrowserLayout,
+  BrowserState,
   CommandEnvelope,
   DesktopSettings,
   HostEvent,
@@ -43,6 +59,12 @@ let mainWindow: BrowserWindow | null = null
 let manager: WorkspaceManager | null = null
 /** 正在跑 turn 的工作区；退出安装前用来提示会中断哪些对话 */
 const activeRuns = new Set<string>()
+/** 内置浏览器：所有会话共用一套持久化登录态，面板只负责定位和显隐 */
+let browserView: WebContentsView | null = null
+let browserError: string | null = null
+let browserSessionReady = false
+
+const BROWSER_PARTITION = 'persist:pi-browser'
 
 function log(line: string): void {
   console.log(line)
@@ -59,6 +81,171 @@ function broadcast(workspace: string, event: HostEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('pi:event', { workspace, event })
   }
+}
+
+/** 浏览器错误跟随界面语言；未设置时与渲染进程一致，默认英文 */
+const browserText = (zh: string, english: string): string =>
+  getSettings().locale === 'zh' ? zh : english
+
+/** 只接受 http/https；裸域名补 https，其它协议一律拒绝 */
+function normalizeBrowserUrl(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^(javascript|data|file|vbscript|about):/i.test(trimmed)) return null
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) return null
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+  try {
+    const parsed = new URL(candidate)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+function currentBrowserState(): BrowserState {
+  const contents = browserView && !browserView.webContents.isDestroyed() ? browserView.webContents : null
+  return {
+    url: contents?.getURL() ?? '',
+    title: contents?.getTitle() ?? '',
+    loading: contents?.isLoading() ?? false,
+    canGoBack: contents?.navigationHistory.canGoBack() ?? false,
+    canGoForward: contents?.navigationHistory.canGoForward() ?? false,
+    ...(browserError ? { error: browserError } : {})
+  }
+}
+
+function sendBrowserState(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('pi:browser-state', currentBrowserState())
+  }
+}
+
+/** 插件或其它入口直接调用浏览器 IPC 时，同时请求渲染进程展开右侧面板 */
+function requestBrowserPanel(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('pi:browser-open-request')
+  }
+}
+
+function configureBrowserSession(): void {
+  if (browserSessionReady) return
+  browserSessionReady = true
+  const browserSession = session.fromPartition(BROWSER_PARTITION)
+  // 内置页面不需要摄像头、麦克风、定位等系统权限，默认全部拒绝。
+  browserSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+  browserSession.setPermissionCheckHandler(() => false)
+}
+
+function ensureBrowserView(): WebContentsView | null {
+  if (!mainWindow || mainWindow.isDestroyed()) return null
+  if (browserView && !browserView.webContents.isDestroyed()) return browserView
+
+  configureBrowserSession()
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: BROWSER_PARTITION,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+  view.setBackgroundColor('#ffffff')
+  view.setVisible(false)
+  mainWindow.contentView.addChildView(view)
+  browserView = view
+
+  const contents = view.webContents
+  // 插件/网页里的 target=_blank 不另开系统窗口，直接在内置浏览器里继续导航。
+  contents.setWindowOpenHandler(({ url }) => {
+    const target = normalizeBrowserUrl(url)
+    if (target) void navigateBrowser(target)
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, url) => {
+    if (!normalizeBrowserUrl(url)) event.preventDefault()
+  })
+  contents.on('will-redirect', (event, url) => {
+    if (!normalizeBrowserUrl(url)) event.preventDefault()
+  })
+  contents.on('did-start-loading', () => {
+    browserError = null
+    sendBrowserState()
+  })
+  contents.on('did-stop-loading', () => sendBrowserState())
+  contents.on('did-navigate', () => sendBrowserState())
+  contents.on('did-navigate-in-page', () => sendBrowserState())
+  contents.on('page-title-updated', () => sendBrowserState())
+  contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    // -3 是用户主动中止，不算错误
+    if (!isMainFrame || errorCode === -3) return
+    browserError = browserText(
+      `页面加载失败：${errorDescription || errorCode}${validatedURL ? `（${validatedURL}）` : ''}`,
+      `Page failed to load: ${errorDescription || errorCode}${validatedURL ? ` (${validatedURL})` : ''}`
+    )
+    sendBrowserState()
+  })
+  contents.on('render-process-gone', () => {
+    browserError = browserText(
+      '内置浏览器进程已退出，请重新加载',
+      'The built-in browser process exited; reload the page'
+    )
+    sendBrowserState()
+  })
+  contents.on('destroyed', () => {
+    if (browserView?.webContents === contents) {
+      browserView = null
+    }
+  })
+  return view
+}
+
+async function navigateBrowser(url: string): Promise<void> {
+  const view = ensureBrowserView()
+  if (!view) return
+  const target = normalizeBrowserUrl(url)
+  if (!target) {
+    browserError = browserText('只支持 http/https 网址', 'Only http/https URLs are supported')
+    sendBrowserState()
+    return
+  }
+  browserError = null
+  try {
+    await view.webContents.loadURL(target)
+  } catch (error) {
+    const message = String(error)
+    if (!/ERR_ABORTED|\(-3\)/.test(message)) {
+      browserError = browserText(`页面加载失败：${message}`, `Page failed to load: ${message}`)
+    }
+  }
+  sendBrowserState()
+}
+
+function applyBrowserLayout(layout: BrowserLayout): void {
+  const view =
+    browserView && !browserView.webContents.isDestroyed()
+      ? browserView
+      : layout.visible
+        ? ensureBrowserView()
+        : null
+  if (!view) return
+  if (!layout.visible || !layout.bounds) {
+    view.setVisible(false)
+    return
+  }
+  const bounds: BrowserBounds = {
+    x: Math.max(0, Math.round(layout.bounds.x)),
+    y: Math.max(0, Math.round(layout.bounds.y)),
+    width: Math.max(0, Math.round(layout.bounds.width)),
+    height: Math.max(0, Math.round(layout.bounds.height))
+  }
+  if (bounds.width < 2 || bounds.height < 2) {
+    view.setVisible(false)
+    return
+  }
+  view.setBounds(bounds)
+  view.setVisible(true)
 }
 
 function clampTerminalSize(value: unknown, fallback: number, min: number, max: number): number {
@@ -161,6 +348,7 @@ function createWindow(): void {
   })
 
   mainWindow.on('closed', () => {
+    browserView = null
     mainWindow = null
   })
 }
@@ -468,6 +656,60 @@ function registerIpc(): void {
   ipcMain.handle('pi:open-external', async (_event, url: string) => {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
   })
+
+  ipcMain.handle('pi:browser-open', async (_event, url?: unknown) => {
+    const view = ensureBrowserView()
+    if (!view) return
+    requestBrowserPanel()
+    if (typeof url === 'string' && url.trim()) {
+      await navigateBrowser(url)
+      return
+    }
+    sendBrowserState()
+  })
+
+  ipcMain.handle('pi:browser-navigate', async (_event, url: unknown) => {
+    if (typeof url !== 'string') return
+    requestBrowserPanel()
+    await navigateBrowser(url)
+  })
+
+  ipcMain.handle('pi:browser-action', async (_event, action: unknown) => {
+    const contents = browserView?.webContents
+    if (!contents || contents.isDestroyed()) return
+    const value = action as BrowserAction
+    if (value === 'back' && contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack()
+    else if (value === 'forward' && contents.navigationHistory.canGoForward()) {
+      contents.navigationHistory.goForward()
+    } else if (value === 'reload') contents.reload()
+    else if (value === 'stop') contents.stop()
+    sendBrowserState()
+  })
+
+  ipcMain.on('pi:browser-layout', (_event, layout: unknown) => {
+    if (!layout || typeof layout !== 'object') return
+    const input = layout as Partial<BrowserLayout>
+    if (typeof input.visible !== 'boolean') return
+    if (input.visible && input.bounds && typeof input.bounds === 'object') {
+      const bounds = input.bounds as Partial<BrowserBounds>
+      if (
+        typeof bounds.x === 'number' &&
+        typeof bounds.y === 'number' &&
+        typeof bounds.width === 'number' &&
+        typeof bounds.height === 'number' &&
+        Number.isFinite(bounds.x) &&
+        Number.isFinite(bounds.y) &&
+        Number.isFinite(bounds.width) &&
+        Number.isFinite(bounds.height)
+      ) {
+        applyBrowserLayout({ visible: true, bounds: bounds as BrowserBounds })
+        return
+      }
+    }
+    applyBrowserLayout({ visible: false })
+  })
+
+  ipcMain.handle('pi:browser-state', (): BrowserState => currentBrowserState())
 
   const terminals = new Map<
     string,

@@ -7,7 +7,13 @@ const expression = process.argv[3] ?? 'document.title'
 const shotPath = process.argv[4]
 
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
-const page = targets.find((target) => target.type === 'page')
+// 内置浏览器是独立的 WebContentsView，也会出现在 target 列表里；优先选应用主页面。
+const page =
+  targets.find(
+    (target) =>
+      target.type === 'page' &&
+      (target.title === 'Pi Desktop' || target.url.startsWith('http://localhost:'))
+  ) ?? targets.find((target) => target.type === 'page')
 if (!page) throw new Error('no page target')
 
 const ws = new WebSocket(page.webSocketDebuggerUrl)

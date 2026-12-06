@@ -102,6 +102,16 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - Type `@` to browse project files (directories and paths, with search); type `/` for built-in commands
   (`/new`, `/compact`, `/tools`, `/settings`) or skills.
 
+### Built-in browser
+
+- A **Browser** tab in the right sidebar opens pages by URL; `Cmd+Shift+B` opens it from anywhere.
+- HTTP(S) links in chats and file previews, plus pages opened by plugins through `window.pi.browserOpen`, open in the
+  built-in browser instead of leaving the app.
+- It uses a persistent, isolated session for cookies and sign-in state; `target=_blank` links continue in the same panel.
+- The toolbar supports back, forward, reload/stop and “open in system browser”; native pages step aside for Settings,
+  the tools dialog and the command palette.
+- Pages run in an isolated `WebContentsView` and camera, microphone, location and other system permissions are denied by default.
+
 ### Notifications
 
 - The macOS Dock badge shows how many sessions still need you (unread results plus pending approvals,

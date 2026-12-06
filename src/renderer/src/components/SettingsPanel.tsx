@@ -2672,6 +2672,7 @@ const SHORTCUTS: Array<{ keys: string[]; label: string; hint?: string }> = [
   { keys: ['⌘', 'N'], label: '新建会话' },
   { keys: ['⌘', 'B'], label: '收起或展开会话栏' },
   { keys: ['⌘', 'J'], label: '打开或关闭文件面板' },
+  { keys: ['⌘', '⇧', 'B'], label: '打开内置浏览器' },
   { keys: ['⌘', '⇧', 'L'], label: '聚焦输入框' },
   { keys: ['⌘', '⇧', '1'], label: '切换到对话' },
   { keys: ['⌘', '⇧', '2'], label: '切换到轨迹' },

@@ -801,6 +801,16 @@ export interface PiBridge {
   getSettings(): Promise<DesktopSettings>
   updateSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>
   openExternal(url: string): Promise<void>
+  /** 在内置浏览器中打开页面；不传 url 时只聚焦现有页面 */
+  browserOpen(url?: string): Promise<void>
+  browserNavigate(url: string): Promise<void>
+  browserAction(action: BrowserAction): Promise<void>
+  /** 同步内置浏览器在窗口中的位置与可见性 */
+  browserLayout(layout: BrowserLayout): void
+  browserGetState(): Promise<BrowserState>
+  onBrowserState(listener: (state: BrowserState) => void): () => void
+  /** 主进程请求展开右侧浏览器面板（插件或外部入口导航时使用） */
+  onBrowserOpenRequest(listener: () => void): () => void
   appInfo(): Promise<{ version: string; electron: string; node: string; pi: string | null }>
   /** 导出脱敏后的运行诊断信息，返回生成的本地文件路径 */
   exportDiagnostics(): Promise<{ path: string | null; error?: string }>
@@ -851,6 +861,32 @@ export interface NotifyTarget {
   kind: 'run-end' | 'approval'
   workspace: string
   sessionFile: string | null
+}
+
+/** 内置浏览器当前页面状态 */
+export interface BrowserState {
+  url: string
+  title: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  error?: string
+}
+
+export type BrowserAction = 'back' | 'forward' | 'reload' | 'stop'
+
+/** 内置浏览器在窗口内容区中的位置（CSS 像素） */
+export interface BrowserBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 渲染进程同步给主进程的浏览器布局；不可见时只传 visible=false */
+export interface BrowserLayout {
+  visible: boolean
+  bounds?: BrowserBounds
 }
 
 /** 自动更新状态：主进程单向推给渲染进程 */

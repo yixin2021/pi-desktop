@@ -1,6 +1,7 @@
 import { memo, useState, type ReactElement, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { useAppStore } from '../store/app-store'
 import { Icon } from './Icon'
 
 function CodeBlock({ children }: { children?: ReactNode }): ReactElement {
@@ -51,7 +52,9 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
               href={href}
               onClick={(event) => {
                 event.preventDefault()
-                if (href) void window.pi.openExternal(href)
+                if (!href) return
+                if (/^https?:\/\//i.test(href)) useAppStore.getState().openBrowser(href)
+                else void window.pi.openExternal(href)
               }}
             >
               {children}

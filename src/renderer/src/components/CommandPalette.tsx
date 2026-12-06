@@ -193,6 +193,15 @@ export function CommandPalette({
         run: () => state.toggleTerminal()
       },
       {
+        id: 'browser',
+        label: '打开内置浏览器',
+        hint: '在右侧打开网页，对话与插件请求的页面默认走这里',
+        icon: 'globe',
+        group: '视图',
+        shortcut: '⌘⇧B',
+        run: () => state.openBrowser()
+      },
+      {
         id: 'context',
         label: '管理上下文',
         hint: '压缩策略、固定上下文与敏感信息过滤',

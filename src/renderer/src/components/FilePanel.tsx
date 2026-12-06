@@ -3,6 +3,7 @@ import { useAppStore, DEFAULT_FILE_PANEL_WIDTH } from '../store/app-store'
 import { FileViewer } from './FileViewer'
 import { Icon } from './Icon'
 import { TerminalPanel } from './TerminalPanel'
+import { BrowserPanel } from './BrowserPanel'
 
 interface TreeMenu {
   x: number
@@ -13,13 +14,19 @@ interface TreeMenu {
   dir: boolean
 }
 
-export function FilePanel(): ReactElement | null {
+interface FilePanelProps {
+  /** 命令面板是 App 的局部状态，打开时要让原生浏览器视图暂时隐藏 */
+  commandPaletteOpen?: boolean
+}
+
+export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): ReactElement | null {
   // 侧边栏状态按会话保存：切换会话时各自保留自己的标签和视图
   const panel = useAppStore((state) => state.panelState())
   const open = panel.open
   const sidePanelView = panel.view
   const setSidePanelView = useAppStore((state) => state.setSidePanelView)
   const filesTabOpen = panel.filesTabOpen
+  const browserTabOpen = panel.browserTabOpen
   const allTerminalTabs = useAppStore((state) => state.terminalTabs)
   const owner = useAppStore((state) => state.panelKey())
   const terminalTabs = useMemo(
@@ -29,6 +36,7 @@ export function FilePanel(): ReactElement | null {
   const activeTerminalId = panel.activeTerminalId
   const closeSidePanelTab = useAppStore((state) => state.closeSidePanelTab)
   const openTerminalTab = useAppStore((state) => state.openTerminalTab)
+  const openBrowser = useAppStore((state) => state.openBrowser)
   const activateTerminalTab = useAppStore((state) => state.activateTerminalTab)
   const closeTerminalTab = useAppStore((state) => state.closeTerminalTab)
   const openFiles = panel.openFiles
@@ -48,6 +56,8 @@ export function FilePanel(): ReactElement | null {
   const quoteText = useAppStore((state) => state.quoteText)
   const width = useAppStore((state) => state.filePanelWidth)
   const setFilePanelWidth = useAppStore((state) => state.setFilePanelWidth)
+  const settingsOpen = useAppStore((state) => state.settingsOpen)
+  const toolsOpen = useAppStore((state) => state.toolsOpen)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<TreeMenu | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
@@ -141,7 +151,7 @@ export function FilePanel(): ReactElement | null {
   // 选区靠近面板顶部时把浮层放到下方，避免压住标签栏
   const selectionBelow = !!selection && selection.y < 120
   const isHome = sidePanelView === 'home'
-  const hasTabs = filesTabOpen || openFiles.length > 0 || terminalTabs.length > 0
+  const hasTabs = filesTabOpen || openFiles.length > 0 || terminalTabs.length > 0 || browserTabOpen
   const showHeader = !isHome || hasTabs
 
   const toggleDir = (path: string): void => {
@@ -338,6 +348,25 @@ export function FilePanel(): ReactElement | null {
                 </button>
               </div>
             ))}
+            {browserTabOpen ? (
+              <div className={`file-tab ${sidePanelView === 'browser' ? 'is-active' : ''}`}>
+                <button className="file-tab-label" type="button" onClick={() => setSidePanelView('browser')}>
+                  <Icon name="globe" size={12} />
+                  浏览器
+                </button>
+                <button
+                  className="file-tab-close"
+                  type="button"
+                  title="关闭浏览器标签"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    closeSidePanelTab({ kind: 'browser' })
+                  }}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </div>
+            ) : null}
             <button
               className={`file-tab-add ${isHome ? 'is-active' : ''}`}
               type="button"
@@ -408,6 +437,10 @@ export function FilePanel(): ReactElement | null {
               <Icon name="terminal" size={18} />
               <span>终端</span>
             </button>
+            <button className="side-panel-card is-wide" type="button" onClick={() => openBrowser()}>
+              <Icon name="globe" size={18} />
+              <span>浏览器</span>
+            </button>
           </div>
         </div>
       ) : sidePanelView === 'files' ? (
@@ -440,6 +473,11 @@ export function FilePanel(): ReactElement | null {
             )}
           </div>
         )
+      ) : sidePanelView === 'browser' ? (
+        <BrowserPanel
+          visible={open}
+          blocked={settingsOpen || toolsOpen || commandPaletteOpen}
+        />
       ) : null}
       {selection ? (
         <div
