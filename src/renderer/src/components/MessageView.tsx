@@ -366,19 +366,8 @@ function processPreview(item: UiItem): string {
 
 export const ProcessGroup = memo(function ProcessGroup({ items }: { items: UiItem[] }): ReactElement {
   const [expanded, setExpanded] = useState(false)
-  const thinkingCount = items.filter((item) => item.kind === 'assistant').length
-  const toolCount = items.length - thinkingCount
-  const running = items.some(
-    (item) => item.kind === 'tool' && item.status === 'running'
-  )
-  const hasError = items.some((item) => item.kind === 'tool' && item.isError)
   const last = items[items.length - 1]
   const preview = processPreview(last)
-  const summary = running
-    ? '进行中'
-    : hasError
-      ? '有调用失败'
-      : `${thinkingCount} 次思考 + ${toolCount} 次调用`
 
   return (
     <div className={`process-group ${expanded ? 'is-open' : ''}`}>
@@ -388,13 +377,7 @@ export const ProcessGroup = memo(function ProcessGroup({ items }: { items: UiIte
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       >
-        <span className="process-group-icon">
-          <Icon name="thought" size={14} />
-        </span>
-        <span className="process-label">处理过程</span>
-        <span className="process-group-dot" />
         <span className="process-preview">{preview}</span>
-        <span className="process-meta">{summary}</span>
         <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
       </button>
       {expanded ? (

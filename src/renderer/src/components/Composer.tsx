@@ -1173,7 +1173,6 @@ export function Composer(): ReactElement {
           </div>
         </div>
       </div>
-      <div className="composer-hint">Enter 发送 · ⌘Enter 排队 · Shift+Enter 换行</div>
     </div>
   )
 }

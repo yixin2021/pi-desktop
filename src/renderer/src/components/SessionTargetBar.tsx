@@ -189,7 +189,6 @@ export function SessionTargetBar(): ReactElement | null {
               >
                 <Icon name="git-branch" size={13} />
                 <span className="target-item-text">{branch || '分支'}</span>
-                {git?.dirty ? <span className="target-branch-dirty" title={`${git.changedFiles ?? 0} 个未提交改动`} /> : null}
               </button>
               {open === 'branch' ? (
                 <div className="target-menu is-branch">

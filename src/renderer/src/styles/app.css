@@ -1366,23 +1366,6 @@ body.is-sidebar-resizing {
 .process-group-head:hover {
   color: var(--label-1);
 }
-.process-group-icon {
-  flex: none;
-  display: inline-flex;
-  color: var(--label-3);
-}
-.process-label {
-  flex: none;
-  color: var(--label-3);
-  font-weight: 400;
-}
-.process-group-dot {
-  width: 2px;
-  height: 2px;
-  flex: none;
-  border-radius: 1px;
-  background: var(--label-4);
-}
 .process-preview {
   flex: 1;
   min-width: 0;
@@ -1392,11 +1375,6 @@ body.is-sidebar-resizing {
   white-space: nowrap;
   text-align: left;
   color: var(--label-3);
-}
-.process-meta {
-  flex: none;
-  color: var(--label-4);
-  font-size: var(--ui-size);
 }
 .process-group-body {
   padding: 4px 0 2px;
@@ -6991,13 +6969,6 @@ body.is-sidebar-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.target-branch-dirty {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--label-3);
-  flex: none;
-}
 .target-worktree {
   min-height: 24px;
   margin-left: auto;
@@ -9612,15 +9583,6 @@ body.is-sidebar-resizing {
 
 .status-group {
   color: var(--label-4);
-}
-
-.composer-hint {
-  max-width: var(--chat-max-width);
-  margin: 7px auto 0;
-  padding: 0 12px;
-  color: var(--label-4);
-  font-size: 11px;
-  text-align: left;
 }
 
 @media (max-width: 900px) {
