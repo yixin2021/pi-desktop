@@ -2,13 +2,14 @@
 
 **English** | [中文](README.zh-CN.md)
 
-**A macOS desktop client for the [pi coding agent](https://pi.dev)** — a native app for `pi`, with chat,
-tool approvals, file diffs and session history in one window. If you use the `pi` coding agent from a
-terminal and want a desktop GUI, this is it. macOS · Electron · React · TypeScript.
+**A macOS desktop harness for the [pi coding agent](https://pi.dev)** — a native app for `pi`, with chat,
+tool approvals, file diffs and session history in one window, plus a browser client for the same
+sessions on your phone. If you use the `pi` coding agent from a terminal and want a desktop GUI, this is
+it. macOS · Electron · React · TypeScript.
 
 Latest release: **[v20261204194023.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261204194023.0.0)** (macOS arm64, unsigned).
 
-![Pi Harness](docs/screenshots/en-home-20261204105902.png)
+![Pi Harness](docs/screenshots/en-home-20261208155924.png)
 
 ## What is this
 
@@ -19,6 +20,17 @@ extensions and session history keep using `~/.pi/agent`.
 
 The UI is built around light/dark themes, 0.5px hairlines, compact density, and a single accent color
 used only for focus and send.
+
+## Mobile browser access
+
+Pi Harness can serve its responsive interface to a phone browser. Enable it from
+**Settings › Remote access**, pair the phone with the displayed code, then open the LAN address.
+Cloudflare Quick Tunnel adds a temporary HTTPS address for access outside the local network without a
+domain or router configuration.
+
+<p align="center">
+  <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Harness mobile browser interface">
+</p>
 
 ## Download
 
@@ -143,8 +155,10 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 
 ### Settings
 
-- **General**: theme, language (English / 中文, English by default), page font and code font, and chat mode management.
-  Both fonts come from a searchable system font picker with a size setting, 14px by default.
+- **General**: language (English / 中文, English by default), default file opener and notifications.
+- **Appearance**: theme, page font, code font and sidebar session layout. Both fonts come from a
+  searchable system font picker with a size setting, 14px by default.
+- **Remote access**: LAN mobile access, port, pairing code and optional Cloudflare Quick Tunnel.
 - **Models**: list, add/edit, default model, vendor icons.
 - **Skills**: create, install from a local folder (folder picker built in) or GitHub (`SKILL.md`), manual-only switch.
 - **Subagents**: enable/disable built-ins and concurrency; seeds `general-purpose`, `explore`, `plan`; the create

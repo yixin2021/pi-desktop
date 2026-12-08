@@ -2,13 +2,13 @@
 
 [English](README.md) | **中文**
 
-**面向 [pi coding agent](https://pi.dev) 的 macOS 桌面客户端** —— 给 `pi` 编程 agent 用的原生图形界面，
-对话、工具审批、文件 Diff 与会话历史都在同一个窗口里。如果你在终端里用 pi，又想要桌面端，这就是那个应用。
-macOS · Electron · React · TypeScript。
+**面向 [pi coding agent](https://pi.dev) 的 macOS 桌面工具** —— 给 `pi` 编程 agent 用的原生图形界面，
+对话、工具审批、文件 Diff 与会话历史都在同一个窗口里，也可以在手机浏览器继续访问同一批会话。
+如果你在终端里用 pi，又想要桌面端，这就是那个应用。macOS · Electron · React · TypeScript。
 
 最新版本：**[v20261204194023.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261204194023.0.0)**（macOS arm64，未签名）。
 
-![Pi Harness](docs/screenshots/en-home-20261204105902.png)
+![Pi Harness](docs/screenshots/en-home-20261208155924.png)
 
 ## 这是什么
 
@@ -17,6 +17,16 @@ Pi Harness 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 不需要额外安装 pi CLI；模型、密钥、扩展和历史会话继续复用 `~/.pi/agent`。
 
 界面以浅色/深色双主题、0.5px 细线、紧凑密度为基调，强调色只用于焦点与发送。
+
+## 手机浏览器访问
+
+Pi Harness 可以把响应式界面提供给手机浏览器。在 **设置 › 远程访问** 中开启服务，用页面显示的
+配对码完成首次连接，然后在同一局域网内打开地址。需要在外网访问时，可以启用 Cloudflare Quick Tunnel
+获得临时 HTTPS 地址，不需要域名或路由器配置。
+
+<p align="center">
+  <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Harness 手机浏览器界面">
+</p>
 
 ## 下载安装
 
@@ -119,8 +129,10 @@ Pi Harness 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ### 设置中心
 
-- **常规**：主题、语言（English / 中文，默认英文）、页面字体与代码字体、对话模式管理。
-  两类字体都从可搜索的系统字体列表里选，并可单独设置字号，默认 14px。
+- **通用**：语言（English / 中文，默认英文）、默认打开方式与消息通知。
+- **外观**：主题、页面字体、代码字体与侧栏会话布局。两类字体都从可搜索的系统字体列表里选，
+  并可单独设置字号，默认 14px。
+- **远程访问**：局域网手机访问、端口、配对码，以及可选的 Cloudflare Quick Tunnel。
 - **模型**：模型列表、添加/编辑、默认模型、厂商图标。
 - **技能**：创建、从本地目录（可直接选文件夹）或 GitHub 安装（需 `SKILL.md`）、仅手动调用开关。
 - **子代理**：内置启停与并发上限；默认播种 `general-purpose` / `explore` / `plan`；
