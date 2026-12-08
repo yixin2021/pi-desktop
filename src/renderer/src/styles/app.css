@@ -450,17 +450,17 @@ body.is-sidebar-resizing {
 
 .workspace-remove {
   position: absolute;
-  right: 2px;
+  right: 0;
   top: 50%;
   transform: translateY(-50%);
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex: none;
   display: grid;
   place-items: center;
   border: 0;
   padding: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--label-4);
   cursor: pointer;
@@ -529,7 +529,7 @@ body.is-sidebar-resizing {
 /* 项目行上的「新建会话」按钮，与移除按钮同排、默认隐藏 */
 .workspace-new {
   position: absolute;
-  right: 22px;
+  right: 26px;
   top: 50%;
   transform: translateY(-50%);
   width: 20px;
@@ -4214,7 +4214,7 @@ body.is-sidebar-resizing {
 }
 
 .workspace-item {
-  padding: 0 42px 0 12px;
+  padding: 0 48px 0 12px;
   gap: 6px;
 }
 
@@ -5754,7 +5754,7 @@ body.is-sidebar-resizing {
   background: var(--danger-soft);
 }
 
-/* 会话行悬停操作：归档 + 更多菜单 */
+/* 会话行悬停操作：更多菜单 */
 .session-subitem .session-actions {
   display: none;
   align-items: center;

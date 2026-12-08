@@ -325,17 +325,6 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
             <button
               className="session-action"
               type="button"
-              title="归档"
-              onClick={(event) => {
-                event.stopPropagation()
-                requestArchive(item.file!, sessionTitle(item), running)
-              }}
-            >
-              <Icon name="archive" size={13} />
-            </button>
-            <button
-              className="session-action"
-              type="button"
               title="更多"
               onClick={(event) => openRowMenu(event, item.file!)}
             >
@@ -461,7 +450,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
                 void closeWorkspace(path)
               }}
             >
-              <Icon name="x" size={12} />
+              <Icon name="x" size={16} />
             </button>
           )}
         </div>
@@ -606,17 +595,6 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
                       </button>
                       {item.file ? (
                         <span className="flat-session-actions">
-                          <button
-                            className="session-action"
-                            type="button"
-                            title="归档"
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              requestArchive(item.file!, sessionTitle(item), running)
-                            }}
-                          >
-                            <Icon name="archive" size={13} />
-                          </button>
                           <button
                             className="session-action"
                             type="button"
