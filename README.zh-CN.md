@@ -6,7 +6,7 @@
 对话、工具审批、文件 Diff 与会话历史都在同一个窗口里，也可以在手机浏览器继续访问同一批会话。
 如果你在终端里用 pi，又想要桌面端，这就是那个应用。macOS · Electron · React · TypeScript。
 
-最新版本：**[v20261204194023.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261204194023.0.0)**（macOS arm64，未签名）。
+最新版本：**[v20261208155106.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0)**（macOS arm64，未签名）。
 
 ![Pi Harness](docs/screenshots/en-home-20261208155924.png)
 
@@ -30,7 +30,7 @@ Pi Harness 可以把响应式界面提供给手机浏览器。在 **设置 › �
 
 ## 下载安装
 
-从 [最新 Release](https://github.com/yixin2021/pi-harness/releases/tag/v20261204194023.0.0) 下载 `.dmg`，打开后把
+从 [最新 Release](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0) 下载 `.dmg`，打开后把
 **Pi Harness** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
