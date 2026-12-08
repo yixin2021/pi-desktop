@@ -54,6 +54,93 @@ Pi Harness 可以把响应式界面提供给手机浏览器。在 **设置 › �
   <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Harness 手机浏览器界面">
 </p>
 
+## Web 版（pi-web）
+
+同一套界面也可以作为独立 Web 服务运行，不需要启动 Electron。Web 版复用现有的 agent-host、
+工作区管理、会话历史、设置、插件、MCP、子代理与文件能力；界面采用 pi-web 风格的白色画布、
+浅灰侧栏、细边框和蓝色强调色。
+
+Web 版只保留文件面板。右侧边栏打开后直接显示当前项目的文件树，不提供内置终端与内置浏览器。
+对话里的 HTTP(S) 链接和 HTML 文件预览会在浏览器的新标签页中打开；Markdown 预览和相对图片仍在
+文件面板内展示。
+
+### 启动 Web 版
+
+```bash
+npm install
+npm run web
+```
+
+`npm run web` 会编译前端与后端，然后启动 `http://127.0.0.1:30141`。也可以分开执行：
+
+```bash
+npm run web:build
+npm run web:start
+```
+
+没有设置访问令牌时，`web:start` 会自动打开本机地址。增加 `--no-open` 可以只在终端启动，
+也可以通过参数修改监听地址与端口：
+
+```bash
+npm run web:start -- --host 127.0.0.1 --port 8080 --no-open
+```
+
+### 打开项目与使用界面
+
+1. 在侧栏选择「打开项目」。页面内目录选择器读取 Web 服务所在电脑的目录，也可以在输入框直接填写绝对路径。
+2. 选择工作区后，按桌面端相同的方式新建或继续会话。
+3. 使用顶栏按钮或 `Cmd/Ctrl+J` 打开文件面板。点击 HTML 文件会打开可独立刷新的预览标签页，
+   相对资源按 HTML 所在目录解析。
+4. 插件管理和应用设置仍可从侧栏进入。
+
+所有文件操作都在 Web 服务所在电脑执行。用默认应用打开文件、在 Finder 中显示文件以及读取系统字体，
+影响的是服务电脑，不是浏览器设备。Dock 角标、系统级更新安装和原生文件选择器不适用于 Web 版。
+
+### 从其他设备访问
+
+监听非本机地址时必须设置访问令牌：
+
+```bash
+PI_HARNESS_WEB_TOKEN='替换为足够长的随机令牌' \
+  npm run web:start -- --host 0.0.0.0 --port 30141 --no-open
+```
+
+打开 `http://<服务地址>:30141`，在登录页输入令牌即可；也可以首次访问
+`http://<服务地址>:30141/?token=<令牌>`，通过查询参数换取 HttpOnly 会话 Cookie。
+
+CLI 参数与环境变量：
+
+| 变量 | 作用 |
+| --- | --- |
+| `PI_HARNESS_WEB_HOST` | 监听地址，默认 `127.0.0.1` |
+| `PI_HARNESS_WEB_PORT` | 监听端口，默认 `30141` |
+| `PI_HARNESS_WEB_TOKEN` | 访问令牌；非本机监听时必填 |
+| `PI_HARNESS_WEB_DATA` | Web 设置、插件市场缓存与日志目录 |
+| `PI_HARNESS_WEB_ALLOW_REMOTE` | 明确允许无令牌监听非本机地址，取值 `1` |
+| `PI_HARNESS_WEB_ALLOWED_ORIGINS` | 开发代理允许的 Origin，逗号分隔 |
+| `PI_HARNESS_WORKSPACE` | 启动后直接进入的工作区 |
+
+执行 `npm run web:start -- --help` 可查看全部 CLI 参数。
+
+### 开发模式与重新构建
+
+```bash
+npm run web:dev
+```
+
+Vite 前端默认监听 `30141`，把 `/api` 代理到 `30142` 后端；渲染端代码热更新，服务端代码变化时后端
+自动重启。可以通过 `PI_HARNESS_WEB_DEV_PORT` 与 `PI_HARNESS_WEB_BACKEND_PORT` 修改两个端口。
+
+生产模式的 `web:start` 只会在启动时加载一次后端构建结果。执行 `npm run web:build` 后需要重启服务，
+后端改动才会生效；`npm run web` 会把编译和启动合并为一条命令。
+
+与桌面端的主要差异：
+
+- 选择本机项目目录时使用页面内目录选择器，也可以直接填写绝对路径，由服务端校验后执行。
+- 上传到输入框的本地文件由浏览器读取；项目文件树、预览和系统打开操作由服务端读取或执行。
+- 打开本机文件、在 Finder 中显示、读取系统字体等操作仍由 Web 服务所在电脑执行。
+- 浏览器无法提供桌面端的原生窗口能力，例如 Dock 角标、系统级更新安装与原生文件选择器。
+
 ## 下载安装
 
 从 [最新 Release](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0) 下载 `.dmg`，打开后把
@@ -215,6 +302,8 @@ npm run dev
 ```bash
 npm run typecheck  # TypeScript 静态检查
 npm run build      # 编译 main / preload / renderer
+npm run web:build  # 编译 Web 前端与独立 Web 服务
+npm run web:start  # 启动 Web 服务，默认 http://127.0.0.1:30141
 npm run dist       # 生成未签名的 macOS arm64 .app 与 .dmg（release/）
 ```
 
@@ -234,6 +323,7 @@ npm run dist       # 生成未签名的 macOS arm64 .app 与 .dmg（release/）
 src/agent-host/index.mjs       独立 Node 进程：pi SDK、事件归一化、审批、会话读写
 src/agent-host/auto-tools.mjs  自动模式的 find_tools / use_tools 元工具
 src/main/                      窗口、IPC、每个工作区一个 host、设置持久化、更新器
+src/web/                       独立 Web 服务：HTTP API、WebSocket 事件与鉴权
 src/preload/index.ts           contextBridge 白名单
 src/renderer/                  React + zustand，自绘界面
 src/shared/protocol.ts         三端共用的类型与协议

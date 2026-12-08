@@ -62,6 +62,90 @@ domain or router configuration.
   <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Harness mobile browser interface">
 </p>
 
+## Web app (pi-web)
+
+The same interface can run as a standalone web server without launching Electron, reusing the existing
+agent host, workspaces, sessions, settings, plugins, MCP, subagents and file tooling. The web skin follows
+pi-web's white canvas, light sidebar, hairline borders and blue accent.
+
+The web app keeps only the file panel. Opening the right sidebar shows the project tree directly. The
+embedded terminal and built-in browser are not exposed on the web. HTTP(S) links and HTML file previews
+open in a new browser tab, while Markdown previews and relative images stay inside the file panel.
+
+### Start the web app
+
+```bash
+npm install
+npm run web
+```
+
+`npm run web` builds the frontend and backend, then starts the server at
+`http://127.0.0.1:30141`. To build and launch separately:
+
+```bash
+npm run web:build
+npm run web:start
+```
+
+`web:start` opens the local address automatically when no access token is configured. Pass `--no-open`
+to keep it in the terminal, or override the listener:
+
+```bash
+npm run web:start -- --host 127.0.0.1 --port 8080 --no-open
+```
+
+### Open a project and use the web UI
+
+1. Select **Open project** in the sidebar. The in-browser directory picker reads directories from the
+   computer running the Web server, and the current path can also be typed directly.
+2. Choose a workspace and create or resume a session as in the desktop app.
+3. Use the header button or `Cmd/Ctrl+J` to open the file panel. Selecting HTML opens a separate,
+   reloadable preview tab with relative resources resolved from the HTML file's directory.
+4. Plugin management and application settings remain available from the sidebar.
+
+All file operations run on the Web server host. Opening a file with its default application, revealing it
+in Finder, and listing installed fonts therefore affect that computer, not the browser device. Dock badges,
+native update installation and native file pickers are not available in the Web UI.
+
+### Remote access
+
+Use an access token whenever the server listens on a non-loopback address:
+
+```bash
+PI_HARNESS_WEB_TOKEN='replace-with-a-long-random-token' \
+  npm run web:start -- --host 0.0.0.0 --port 30141 --no-open
+```
+
+Open `http://<server-address>:30141`, enter the token on the login page, or use
+`http://<server-address>:30141/?token=<token>` once to establish the HttpOnly session cookie.
+
+Configuration is available through CLI flags and environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `PI_HARNESS_WEB_HOST` | Listener address, default `127.0.0.1` |
+| `PI_HARNESS_WEB_PORT` | Listener port, default `30141` |
+| `PI_HARNESS_WEB_TOKEN` | Access token, required for a non-loopback listener |
+| `PI_HARNESS_WEB_DATA` | Web settings, market cache and log directory |
+| `PI_HARNESS_WEB_ALLOW_REMOTE` | Explicitly allow a non-loopback listener without a token when set to `1` |
+| `PI_HARNESS_WEB_ALLOWED_ORIGINS` | Comma-separated origins allowed by the development proxy |
+| `PI_HARNESS_WORKSPACE` | Workspace to open on startup |
+
+Run `npm run web:start -- --help` for all CLI options.
+
+### Development and rebuilds
+
+```bash
+npm run web:dev
+```
+
+The Vite frontend listens on `30141`, proxies `/api` to the backend on `30142`, hot-reloads renderer code
+and restarts the backend when server code changes. Use `PI_HARNESS_WEB_DEV_PORT` and
+`PI_HARNESS_WEB_BACKEND_PORT` to change those ports.
+
+The production `web:start` process loads the built backend once. After running `npm run web:build`, restart
+the service to pick up server changes. `npm run web` performs the rebuild and restart as one command.
+
 ## Download
 
 Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0),
@@ -248,6 +332,8 @@ Other commands:
 ```bash
 npm run typecheck  # TypeScript checks
 npm run build      # build main / preload / renderer
+npm run web:build  # build the web UI and standalone web server
+npm run web:start  # serve at http://127.0.0.1:30141
 npm run dist       # unsigned macOS arm64 .app and .dmg in release/
 ```
 
@@ -269,6 +355,7 @@ npm run dist       # unsigned macOS arm64 .app and .dmg in release/
 src/agent-host/index.mjs       standalone Node process: pi SDK, event normalization, approvals, sessions
 src/agent-host/auto-tools.mjs  find_tools / use_tools meta tools for auto mode
 src/main/                      window, IPC, one host per workspace, persisted settings, updater
+src/web/                       standalone web server: HTTP API, WebSocket events, auth
 src/preload/index.ts           contextBridge allowlist
 src/renderer/                  React + zustand, custom UI
 src/shared/protocol.ts         shared types and protocol
