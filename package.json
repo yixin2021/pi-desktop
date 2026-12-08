@@ -1,14 +1,14 @@
 {
-  "name": "pi-desktop",
-  "version": "20261207104802.0.0",
+  "name": "pi-harness",
+  "version": "20261208155106.0.0",
   "private": true,
   "description": "A macOS desktop client for the pi coding agent",
   "main": "out/main/index.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/yixin2021/pi-desktop.git"
+    "url": "https://github.com/yixin2021/pi-harness.git"
   },
-  "homepage": "https://github.com/yixin2021/pi-desktop#readme",
+  "homepage": "https://github.com/yixin2021/pi-harness#readme",
   "engines": {
     "node": ">=22.19"
   },
@@ -19,8 +19,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "smoke": "ELECTRON_RUN_AS_NODE=1 electron scripts/pi-smoke.mjs",
     "icon": "electron scripts/make-icon.cjs build/icon.png && bash scripts/build-icns.sh",
-    "dist": "electron-vite build && electron-builder --mac",
-    "dist:dir": "electron-vite build && electron-builder --mac --dir",
+    "prepare:cloudflared": "node scripts/prepare-cloudflared.mjs",
+    "dist": "node scripts/prepare-cloudflared.mjs && electron-vite build && electron-builder --mac",
+    "dist:dir": "node scripts/prepare-cloudflared.mjs && electron-vite build && electron-builder --mac --dir",
     "postinstall": "node scripts/postinstall.cjs"
   },
   "dependencies": {
@@ -30,12 +31,14 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "electron-updater": "^6.8.11",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
@@ -50,9 +53,9 @@
     "zustand": "^5.0.2"
   },
   "build": {
-    "appId": "dev.pidesktop.app",
-    "productName": "Pi Desktop",
-    "copyright": "Pi Desktop",
+    "appId": "dev.piharness.app",
+    "productName": "Pi Harness",
+    "copyright": "Pi Harness",
     "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "release",
@@ -67,8 +70,14 @@
       "src/agent-host/**/*",
       "node_modules/**/*"
     ],
+    "extraResources": [
+      {
+        "from": "resources/cloudflared/cloudflared",
+        "to": "cloudflared/cloudflared"
+      }
+    ],
     "mac": {
-      "artifactName": "pi-desktop-${version}-${arch}.${ext}",
+      "artifactName": "pi-harness-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dir",
@@ -96,13 +105,13 @@
       "minimumSystemVersion": "12.0"
     },
     "dmg": {
-      "title": "Pi Desktop ${version}"
+      "title": "Pi Harness ${version}"
     },
     "publish": [
       {
         "provider": "github",
         "owner": "yixin2021",
-        "repo": "pi-desktop",
+        "repo": "pi-harness",
         "releaseType": "release"
       }
     ]

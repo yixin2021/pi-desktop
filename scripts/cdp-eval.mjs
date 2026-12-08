@@ -12,7 +12,7 @@ const page =
   targets.find(
     (target) =>
       target.type === 'page' &&
-      (target.title === 'Pi Desktop' || target.url.startsWith('http://localhost:'))
+      (target.title === 'Pi Harness' || target.url.startsWith('http://localhost:'))
   ) ?? targets.find((target) => target.type === 'page')
 if (!page) throw new Error('no page target')
 

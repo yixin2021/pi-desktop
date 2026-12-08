@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { startI18n } from './lib/i18n'
-import { useAppStore, useWorkspace, workspaceLabel, workspaceName } from './store/app-store'
+import { useAppStore, useWorkspace, workspaceLabel, workspaceName, type ThemeMode } from './store/app-store'
 import { ChatView } from './components/ChatView'
 import { Icon } from './components/Icon'
 import { ToolsDialog } from './components/ToolsDialog'
@@ -19,6 +19,18 @@ import { ApprovalDock } from './components/ApprovalDock'
 import { PiLogo } from './components/PiLogo'
 import { collectArtifacts } from './lib/artifacts'
 
+const MOBILE_THEME_SEQUENCE: ThemeMode[] = ['system', 'light', 'dark']
+const MOBILE_THEME_LABELS: Record<ThemeMode, string> = {
+  system: '跟随系统',
+  light: '浅色',
+  dark: '深色'
+}
+const MOBILE_THEME_ICONS: Record<ThemeMode, string> = {
+  system: 'monitor',
+  light: 'sun',
+  dark: 'moon'
+}
+
 function Header(): ReactElement {
   const active = useAppStore((state) => state.active)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
@@ -30,9 +42,12 @@ function Header(): ReactElement {
     const panel = state.panelState()
     return panel.open && panel.view === 'browser'
   })
+  const toggleSidebar = useAppStore((state) => state.toggleSidebar)
   const { session, messages, streaming } = useWorkspace()
   const mainView = useAppStore((state) => state.mainView)
   const setMainView = useAppStore((state) => state.setMainView)
+  const theme = useAppStore((state) => state.theme)
+  const setTheme = useAppStore((state) => state.setTheme)
   const traceRunning = useAppStore((state) =>
     state.active ? (state.slices[state.active]?.trace ?? []).some((item) => item.running) : false
   )
@@ -81,6 +96,14 @@ function Header(): ReactElement {
 
   return (
     <header className="main-header">
+      <button
+        className="icon-button mobile-menu-button"
+        type="button"
+        title="打开会话列表"
+        onClick={toggleSidebar}
+      >
+        <Icon name="sidebar" size={18} />
+      </button>
       <div className="header-title">
         <span className="header-name" title={title}>
           {title}
@@ -99,7 +122,7 @@ function Header(): ReactElement {
           </span>
         ) : null}
         <button
-          className={`icon-button ${browserPanelOpen ? 'is-active' : ''}`}
+          className={`icon-button header-browser-button ${browserPanelOpen ? 'is-active' : ''}`}
           type="button"
           title="内置浏览器"
           onClick={() => {
@@ -149,12 +172,24 @@ function Header(): ReactElement {
           ) : null}
         </div>
         <button
-          className={`icon-button ${filePanelOpen ? 'is-active' : ''}`}
+          className={`icon-button header-side-panel-button ${filePanelOpen ? 'is-active' : ''}`}
           type="button"
           title="打开右侧边栏"
           onClick={toggleFilePanel}
         >
           <Icon name="sidebar" size={18} />
+        </button>
+        <button
+          className="icon-button mobile-theme-button"
+          type="button"
+          title={`主题：${MOBILE_THEME_LABELS[theme]}，点击切换`}
+          aria-label={`当前主题：${MOBILE_THEME_LABELS[theme]}，点击切换`}
+          onClick={() => {
+            const currentIndex = MOBILE_THEME_SEQUENCE.indexOf(theme)
+            setTheme(MOBILE_THEME_SEQUENCE[(currentIndex + 1) % MOBILE_THEME_SEQUENCE.length])
+          }}
+        >
+          <Icon name={MOBILE_THEME_ICONS[theme]} size={18} />
         </button>
       </div>
     </header>
@@ -175,7 +210,7 @@ function Welcome(): ReactElement {
         <div className="welcome-mark">
           <PiLogo size={30} />
         </div>
-        <h1>Pi Desktop</h1>
+        <h1>Pi Harness</h1>
         <p>选择一个工作区开始。pi 会在这个目录里读写文件、执行命令，并在动手前征求你的同意。</p>
         <button className="welcome-button" type="button" onClick={() => void chooseWorkspace()}>
           <Icon name="folder" size={16} />
@@ -333,6 +368,14 @@ export default function App(): ReactElement {
       <AppRail />
       <div className={`app-main ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
         <Sidebar onOpenSearch={() => setCommandOpen(true)} />
+        {!sidebarCollapsed ? (
+          <button
+            className="mobile-sidebar-scrim"
+            type="button"
+            aria-label="关闭会话列表"
+            onClick={toggleSidebar}
+          />
+        ) : null}
         <main className="main">
           <Header />
           <div className="main-body">

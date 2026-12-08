@@ -1,4 +1,3 @@
-import { app } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SCRATCH_WORKSPACE as SCRATCH, type DesktopSettings, type PinnedContext } from '../shared/protocol'
@@ -12,6 +11,13 @@ const DEFAULTS: DesktopSettings = {
 }
 
 let cached: DesktopSettings | null = null
+let userDataDir: string | null = null
+
+/** 由宿主（Electron 主进程或 web server）指定设置目录，避免本模块依赖 Electron */
+export function initSettings(dir: string): void {
+  userDataDir = dir
+  cached = null
+}
 
 /** dev* 是当前进程的自动化开关，不落盘，也不从磁盘恢复 */
 function withoutDevFields(settings: DesktopSettings): DesktopSettings {
@@ -25,7 +31,8 @@ function withoutDevFields(settings: DesktopSettings): DesktopSettings {
 }
 
 function settingsPath(): string {
-  return join(app.getPath('userData'), 'settings.json')
+  if (!userDataDir) throw new Error('settings dir is not initialized: call initSettings() first')
+  return join(userDataDir, 'settings.json')
 }
 
 export function getSettings(): DesktopSettings {
@@ -37,7 +44,7 @@ export function getSettings(): DesktopSettings {
     cached = { ...DEFAULTS }
   }
   // 开发/自动化场景可直接指定工作区，优先级高于已保存的设置
-  const envWorkspace = process.env.PI_DESKTOP_WORKSPACE
+  const envWorkspace = process.env.PI_HARNESS_WORKSPACE ?? process.env.PI_DESKTOP_WORKSPACE
   if (envWorkspace && existsSync(envWorkspace)) {
     cached = {
       ...cached,
@@ -45,19 +52,20 @@ export function getSettings(): DesktopSettings {
       recentWorkspaces: [envWorkspace, ...cached.recentWorkspaces.filter((item) => item !== envWorkspace)]
     }
   }
-  if (process.env.PI_DESKTOP_AUTOPROMPT) {
-    cached = { ...cached, devAutoprompt: process.env.PI_DESKTOP_AUTOPROMPT }
+  const envAutoprompt = process.env.PI_HARNESS_AUTOPROMPT ?? process.env.PI_DESKTOP_AUTOPROMPT
+  if (envAutoprompt) {
+    cached = { ...cached, devAutoprompt: envAutoprompt }
   }
-  if (process.env.PI_DESKTOP_FRESH === '1') {
+  if ((process.env.PI_HARNESS_FRESH ?? process.env.PI_DESKTOP_FRESH) === '1') {
     cached = { ...cached, devFreshSession: true, lastSessionFile: null }
   }
-  if (process.env.PI_DESKTOP_AUTOAPPROVE === '1') {
+  if ((process.env.PI_HARNESS_AUTOAPPROVE ?? process.env.PI_DESKTOP_AUTOAPPROVE) === '1') {
     cached = { ...cached, devAutoApprove: true }
   }
-  if (process.env.PI_DESKTOP_EXPAND_TOOLS === '1') {
+  if ((process.env.PI_HARNESS_EXPAND_TOOLS ?? process.env.PI_DESKTOP_EXPAND_TOOLS) === '1') {
     cached = { ...cached, devExpandTools: true }
   }
-  const switchPlan = process.env.PI_DESKTOP_SWITCH_PLAN
+  const switchPlan = process.env.PI_HARNESS_SWITCH_PLAN ?? process.env.PI_DESKTOP_SWITCH_PLAN
   if (switchPlan) {
     const parsed = switchPlan
       .split(';')
@@ -68,7 +76,7 @@ export function getSettings(): DesktopSettings {
       .filter((item) => item.workspace && Number.isFinite(item.afterMs))
     if (parsed.length) cached = { ...cached, devSwitchPlan: parsed }
   }
-  const envTheme = process.env.PI_DESKTOP_THEME
+  const envTheme = process.env.PI_HARNESS_THEME ?? process.env.PI_DESKTOP_THEME
   if (envTheme === 'light' || envTheme === 'dark' || envTheme === 'system') {
     cached = { ...cached, theme: envTheme }
   }
@@ -113,6 +121,20 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
   }
   if (next.notificationsEnabled !== undefined && typeof next.notificationsEnabled !== 'boolean') {
     delete next.notificationsEnabled
+  }
+  if (next.mobileAccessEnabled !== undefined && typeof next.mobileAccessEnabled !== 'boolean') {
+    delete next.mobileAccessEnabled
+  }
+  if (next.mobileAccessPort !== undefined) {
+    const port = Number(next.mobileAccessPort)
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) delete next.mobileAccessPort
+    else next.mobileAccessPort = port
+  }
+  if (
+    next.mobileRemoteAccessEnabled !== undefined &&
+    typeof next.mobileRemoteAccessEnabled !== 'boolean'
+  ) {
+    delete next.mobileRemoteAccessEnabled
   }
   if (next.sidebarWidth !== undefined) {
     const width = Number(next.sidebarWidth)

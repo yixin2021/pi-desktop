@@ -1,4 +1,4 @@
-# Pi Desktop
+# Pi Harness
 
 [English](README.md) | **中文**
 
@@ -6,13 +6,13 @@
 对话、工具审批、文件 Diff 与会话历史都在同一个窗口里。如果你在终端里用 pi，又想要桌面端，这就是那个应用。
 macOS · Electron · React · TypeScript。
 
-最新版本：**[v20261204194023.0.0](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204194023.0.0)**（macOS arm64，未签名）。
+最新版本：**[v20261204194023.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261204194023.0.0)**（macOS arm64，未签名）。
 
-![Pi Desktop](docs/screenshots/en-home-20261204105902.png)
+![Pi Harness](docs/screenshots/en-home-20261204105902.png)
 
 ## 这是什么
 
-Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agent 进程，对话、工具调用、审批、
+Pi Harness 把 pi 的终端体验搬进桌面：每个项目一个独立的 agent 进程，对话、工具调用、审批、
 文件变更和会话历史都在同一个窗口里完成。应用内置 pi SDK，运行在 Electron 自带的 Node 上，
 不需要额外安装 pi CLI；模型、密钥、扩展和历史会话继续复用 `~/.pi/agent`。
 
@@ -20,8 +20,8 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 下载安装
 
-从 [最新 Release](https://github.com/yixin2021/pi-desktop/releases/tag/v20261204194023.0.0) 下载 `.dmg`，打开后把
-**Pi Desktop** 拖进「应用程序」即可。
+从 [最新 Release](https://github.com/yixin2021/pi-harness/releases/tag/v20261204194023.0.0) 下载 `.dmg`，打开后把
+**Pi Harness** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
 更新走同一条路径：应用会把新的 `.dmg` 下载到 `~/Downloads`，自动打开并退出当前应用，拖拽覆盖旧版本即可。
@@ -137,7 +137,7 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ### 自动更新
 
-- 打包版启动约 3 秒后自动检查 GitHub Releases（设置 `PI_DESKTOP_NO_UPDATE_CHECK=1` 可关闭），
+- 打包版启动约 3 秒后自动检查 GitHub Releases（设置 `PI_HARNESS_NO_UPDATE_CHECK=1` 可关闭），
   结果在左下角提醒里展示。
 - 已签名构建由 `electron-updater` 直接下载并安装；未签名构建会把 `.dmg` 下载到 `~/Downloads` 后打开，
   并退出当前应用以便覆盖旧版本，因为 Squirrel 会拒绝签名不一致的更新包；若有对话正在运行，退出前会先确认。
@@ -166,8 +166,8 @@ Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 - 一个可用的 pi agent 配置：`~/.pi/agent/models.json` 与对应凭据（应用不自带 API Key）
 
 ```bash
-git clone https://github.com/yixin2021/pi-desktop.git
-cd pi-desktop
+git clone https://github.com/yixin2021/pi-harness.git
+cd pi-harness
 npm install
 npm run dev
 ```

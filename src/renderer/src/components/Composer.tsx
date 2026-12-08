@@ -17,7 +17,7 @@ import type {
   SkillInfo,
   ThinkingLevel
 } from '../../../shared/protocol'
-import { useAppStore, type QueuedPrompt } from '../store/app-store'
+import { isMobileWeb, useAppStore, type QueuedPrompt } from '../store/app-store'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { SessionTargetBar } from './SessionTargetBar'
@@ -82,6 +82,10 @@ function ModelMenu(): ReactElement {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const ref = useOutsideClose(() => setOpen(false))
+  const mobileWeb = isMobileWeb()
+  const showSearch = !mobileWeb
+  const modelName = fullModelName(currentModel)
+  const thinkingLabel = THINKING_LABELS[thinking] ?? thinking
 
   const supported = currentModel?.thinkingLevels
   const steps = useMemo<ThinkingLevel[]>(() => {
@@ -95,6 +99,7 @@ function ModelMenu(): ReactElement {
 
   const grouped = useMemo(() => {
     const filtered = models.filter((model) => {
+      if (!showSearch) return true
       const haystack = `${model.provider} ${model.name} ${model.id}`.toLowerCase()
       return haystack.includes(query.toLowerCase())
     })
@@ -103,11 +108,19 @@ function ModelMenu(): ReactElement {
       byProvider.set(model.provider, [...(byProvider.get(model.provider) ?? []), model])
     }
     return [...byProvider.entries()]
-  }, [models, query])
+  }, [models, query, showSearch])
 
   return (
     <div className="chip-wrap" ref={ref}>
-      <button className={`chip ${open ? 'is-open' : ''}`} type="button" onClick={() => setOpen(!open)}>
+      <button
+        className={`chip model-chip ${open ? 'is-open' : ''}`}
+        type="button"
+        title={`模型：${modelName} · 思考：${thinkingLabel}`}
+        aria-label={`模型：${modelName}，思考：${thinkingLabel}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
         {currentModel ? (
           <ProviderIcon
             provider={currentModel.provider}
@@ -118,19 +131,25 @@ function ModelMenu(): ReactElement {
         ) : (
           <Icon name="cpu" size={13} />
         )}
-        <span>{fullModelName(currentModel)}</span>
-        <span className="chip-thinking">{THINKING_LABELS[thinking] ?? thinking}</span>
-        <Icon name="chevron-down" size={11} />
+        {!mobileWeb ? (
+          <>
+            <span>{modelName}</span>
+            <span className="chip-thinking">{thinkingLabel}</span>
+            <Icon name="chevron-down" size={11} />
+          </>
+        ) : null}
       </button>
       {open ? (
         <div className="popover model-popover">
-          <input
-            className="popover-search"
-            placeholder="搜索模型"
-            value={query}
-            autoFocus
-            onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
-          />
+          {showSearch ? (
+            <input
+              className="popover-search"
+              placeholder="搜索模型"
+              value={query}
+              autoFocus
+              onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
+            />
+          ) : null}
           <div className="popover-list">
             {grouped.map(([provider, items]) => (
               <div key={provider}>
@@ -745,7 +764,7 @@ export function Composer(): ReactElement {
 
   const slashQuery = suggestion?.kind === 'slash' ? text.slice(suggestion.start + 1, suggestion.end) : ''
   const slashItems = [
-    ...BUILTIN_COMMANDS.map((command) => ({
+    ...BUILTIN_COMMANDS.filter((command) => !isMobileWeb() || command.id !== 'settings').map((command) => ({
       key: `builtin-${command.id}`,
       kind: 'builtin' as const,
       id: command.id,

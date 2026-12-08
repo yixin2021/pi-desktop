@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useAppStore, workspaceName } from '../store/app-store'
+import { isMobileWeb, useAppStore, workspaceName } from '../store/app-store'
 import { Icon } from './Icon'
 
 interface Command {
@@ -249,8 +249,7 @@ export function CommandPalette({
         icon: 'message',
         group: '会话',
         run: () => {
-          if (workspace !== state.active) void state.switchWorkspace(workspace)
-          if (session.file) state.openSessionAndRead(workspace, session.file)
+          if (session.file) void state.openSessionAndRead(workspace, session.file)
         }
       })
         sessionLimit -= 1
@@ -356,14 +355,26 @@ export function CommandPalette({
           icon: 'search',
           group: '消息',
           run: () => {
-            if (hit.workspace !== state.active) void state.switchWorkspace(hit.workspace)
-            if (hit.sessionFile) state.openSessionAndRead(hit.workspace, hit.sessionFile)
+            if (hit.sessionFile) void state.openSessionAndRead(hit.workspace, hit.sessionFile)
             state.setMainView('chat')
           }
         })
       }
     }
-    return items
+    const web = window.pi.runtime === 'web'
+    const mobile = isMobileWeb()
+    return items.filter((item) => {
+      if (web && (item.id === 'terminal' || item.id === 'browser')) return false
+      return !(
+        mobile &&
+        (item.id === 'file-panel' ||
+          item.id.startsWith('file:') ||
+          item.id === 'settings' ||
+          item.id === 'context' ||
+          item.id.startsWith('settings-') ||
+          item.id.startsWith('plugin:'))
+      )
+    })
   }, [currentSession, settingsOpen, runningSessions, allSessions, files, settings, messageHits, needle, scope])
 
   const filtered = useMemo(() => {
@@ -386,6 +397,13 @@ export function CommandPalette({
 
   if (!open) return null
 
+  const mobile = isMobileWeb()
+  const visibleScopes = mobile
+    ? SCOPES.filter(
+        (item) => item.id !== 'files' && item.id !== 'settings' && item.id !== 'plugins'
+      )
+    : SCOPES
+
   const run = (command: Command | undefined): void => {
     if (!command) return
     onClose()
@@ -402,7 +420,11 @@ export function CommandPalette({
           <input
             ref={inputRef}
             value={query}
-            placeholder="搜索会话、消息、文件、命令、模型、技能、插件、设置…"
+            placeholder={
+              mobile
+                ? '搜索会话、消息、命令、模型、技能…'
+                : '搜索会话、消息、文件、命令、模型、技能、插件、设置…'
+            }
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'ArrowDown') {
@@ -423,7 +445,7 @@ export function CommandPalette({
           <span className="command-esc">ESC</span>
         </div>
         <div className="command-scopes">
-          {SCOPES.map((item) => (
+          {visibleScopes.map((item) => (
             <button
               key={item.id}
               type="button"

@@ -4,7 +4,7 @@
 
 - Write project documentation in Chinese unless the user explicitly requests another language.
 - README files and release notes may be bilingual. Put the Chinese section first when both languages are requested.
-- Release titles must use the version number only, without a package-name prefix such as `pi-desktop`,
+- Release titles must use the version number only, without a package-name prefix such as `pi-harness`,
   for example `20261205152030.0.0`; the Git tag stays `v<version>`.
 - Release note bodies must use `## 更新内容` for the Chinese section and `## What's New` for the English section when bilingual.
 - Keep documentation, plans, and temporary notes out of Git unless the user explicitly asks to include them.

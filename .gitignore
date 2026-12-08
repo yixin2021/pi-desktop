@@ -8,6 +8,7 @@ release/
 .env
 .env.*
 docs/技术方案.md
+resources/cloudflared/
 
 # JetBrains 本地配置
 .idea/

@@ -9,6 +9,7 @@ import type {
   HostCommand,
   HostEnvelope,
   MarketCatalogResult,
+  MobileAccessInfo,
   NotifyInput,
   NotifyTarget,
   OpenerOption,
@@ -21,6 +22,7 @@ import type {
 } from '../shared/protocol'
 
 const bridge: PiBridge = {
+  runtime: 'desktop',
   send(workspace: string, command: HostCommand): void {
     const envelope: CommandEnvelope = { workspace, command }
     ipcRenderer.send('pi:send', envelope)
@@ -187,6 +189,19 @@ const bridge: PiBridge = {
     agent: string
   }): Promise<SubagentRunDetail | null> {
     return ipcRenderer.invoke('pi:read-subagent-run', input)
+  },
+  getMobileAccessInfo(): Promise<MobileAccessInfo> {
+    return ipcRenderer.invoke('pi:mobile-access-info')
+  },
+  configureMobileAccess(input: {
+    enabled: boolean
+    port?: number
+    remoteEnabled?: boolean
+  }): Promise<MobileAccessInfo> {
+    return ipcRenderer.invoke('pi:mobile-access-configure', input)
+  },
+  rotateMobileAccessCode(): Promise<MobileAccessInfo> {
+    return ipcRenderer.invoke('pi:mobile-access-rotate')
   }
 }
 

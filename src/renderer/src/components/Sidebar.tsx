@@ -116,16 +116,20 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
    * 不切的话 openSession 会拿旧工作区去开，右侧文件树也就停在旧项目上。
    * 同时清掉未读标记——用户既然点开了，就算看过了。
    */
-  const openSessionInProject = (item: SessionMeta): void => {
-    // 草稿就是当前正在看的会话，还没有文件可打开
-    if (!item.file || item.draft) return
+  const openSessionInProject = async (item: SessionMeta): Promise<void> => {
     const target = item.cwd || active
     if (!target) return
-    if (item.cwd && item.cwd !== active) {
-      openSessionAndRead(item.cwd, item.file)
+    // 草稿就是当前正在看的会话，还没有文件可打开。点它同样要收起手机侧栏。
+    if (!item.file || item.draft) {
+      if (
+        item.cwd === active &&
+        currentSession?.id === item.id
+      ) {
+        useAppStore.setState({ sidebarCollapsed: true })
+      }
       return
     }
-    openSessionAndRead(target, item.file)
+    await openSessionAndRead(target, item.file)
   }
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(active ? [active] : []))
@@ -293,11 +297,11 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
         className={`session-subitem ${currentSession?.file === item.file ? 'is-active' : ''}`}
         role="button"
         tabIndex={0}
-        onClick={() => openSessionInProject(item)}
+        onClick={() => void openSessionInProject(item)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
-            openSessionInProject(item)
+            void openSessionInProject(item)
           }
         }}
         onContextMenu={(event) => openMenu(event, item)}
@@ -590,7 +594,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
                       <button
                         className="flat-session-main"
                         type="button"
-                        onClick={() => openSessionInProject(item)}
+                        onClick={() => void openSessionInProject(item)}
                         onContextMenu={(event) => openMenu(event, item)}
                         title={sessionTitle(item)}
                       >

@@ -433,11 +433,19 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
               <Icon name="folder" size={18} />
               <span>文件</span>
             </button>
-            <button className="side-panel-card" type="button" onClick={openTerminalTab}>
+            <button
+              className="side-panel-card web-unsupported"
+              type="button"
+              onClick={openTerminalTab}
+            >
               <Icon name="terminal" size={18} />
               <span>终端</span>
             </button>
-            <button className="side-panel-card is-wide" type="button" onClick={() => openBrowser()}>
+            <button
+              className="side-panel-card is-wide web-unsupported"
+              type="button"
+              onClick={() => openBrowser()}
+            >
               <Icon name="globe" size={18} />
               <span>浏览器</span>
             </button>

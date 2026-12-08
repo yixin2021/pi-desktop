@@ -179,8 +179,8 @@ function confirmQuitWithRunningChats(count: number): boolean {
       ? `${count} conversation${count > 1 ? 's' : ''} still running`
       : `${count} 个对话正在运行`,
     detail: en
-      ? 'Opening the installer quits Pi Desktop and interrupts running conversations. Continue?'
-      : '打开安装包会退出 Pi Desktop，正在运行的对话会被中断。是否继续？',
+      ? 'Opening the installer quits Pi Harness and interrupts running conversations. Continue?'
+      : '打开安装包会退出 Pi Harness，正在运行的对话会被中断。是否继续？',
     buttons: en ? ['Quit and open installer', 'Cancel'] : ['退出并打开安装包', '取消'],
     defaultId: 1,
     cancelId: 1,

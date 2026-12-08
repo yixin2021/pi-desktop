@@ -33,6 +33,29 @@ import { SCRATCH_WORKSPACE } from '../../../shared/protocol'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 
+const MOBILE_THEME_KEY = 'pi-harness-mobile-theme'
+
+export function isMobileWeb(): boolean {
+  return window.pi.runtime === 'web' && window.matchMedia('(max-width: 760px)').matches
+}
+
+function readMobileTheme(): ThemeMode | null {
+  try {
+    const theme = window.localStorage.getItem(MOBILE_THEME_KEY)
+    return theme === 'light' || theme === 'dark' || theme === 'system' ? theme : null
+  } catch {
+    return null
+  }
+}
+
+function writeMobileTheme(theme: ThemeMode): void {
+  try {
+    window.localStorage.setItem(MOBILE_THEME_KEY, theme)
+  } catch {
+    // 浏览器禁用本地存储时，主题仍应在当前页面内生效
+  }
+}
+
 /** 单个工作区的完整状态。切换工作区时整体保留，后台 agent 继续跑。 */
 export const PRESET_MODES: ChatMode[] = [
   {
@@ -332,9 +355,10 @@ interface AppState {
   setDefaultWorkspace: (workspace: string | null) => void
   /** 按当前选择创建/切换会话，返回是否成功 */
   applySessionTarget: () => Promise<boolean>
-  openSession: (file: string) => void
+  /** 打开会话；当前工作区正在运行时返回 false */
+  openSession: (file: string) => boolean
   /** 打开会话并把它的未读标记清掉 */
-  openSessionAndRead: (workspace: string, file: string) => void
+  openSessionAndRead: (workspace: string, file: string) => Promise<boolean>
   /** 标记某会话已有新结果（跑完但没看） */
   markSessionUnread: (workspace: string, file: string) => void
   clearSessionUnread: (workspace: string, file: string) => void
@@ -1022,11 +1046,13 @@ export const useAppStore = create<AppState>((set, get) => {
       if (initialized) return
       initialized = true
       const settings: DesktopSettings = await window.pi.getSettings()
+      const mobileTheme = isMobileWeb() ? readMobileTheme() : null
+      const theme = isMobileWeb() ? (mobileTheme ?? 'system') : settings.theme
       devAutoprompt = settings.devAutoprompt ?? null
       devAutoApprove = settings.devAutoApprove ?? false
       devAutopromptWorkspace = settings.workspace
       forceNewWorkspace = settings.devFreshSession ? settings.workspace : null
-      applyTheme(settings.theme)
+      applyTheme(theme)
       // 字体在首帧就把变量铺到 :root，避免先按默认字号渲染再跳一下
       applyFonts({
         uiFontFamily: settings.uiFontFamily ?? '',
@@ -1046,7 +1072,7 @@ export const useAppStore = create<AppState>((set, get) => {
         window.innerWidth - sidebar - FILE_PANEL_MIN_CHAT
       )
       set({
-        theme: settings.theme,
+        theme,
         locale: settings.locale ?? 'en',
         notificationsEnabled: settings.notificationsEnabled ?? true,
         devExpandTools: settings.devExpandTools ?? false,
@@ -1057,7 +1083,7 @@ export const useAppStore = create<AppState>((set, get) => {
         codeFontFamily: settings.codeFontFamily ?? '',
         codeFontSize: settings.codeFontSize ?? DEFAULT_FONT_SIZE,
         sidebarMode: settings.sidebarMode ?? 'grouped',
-        sidebarCollapsed: settings.sidebarCollapsed ?? false,
+        sidebarCollapsed: isMobileWeb() ? true : (settings.sidebarCollapsed ?? false),
         sidebarWidth: Math.round(
           Math.min(Math.max(settings.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH), MAX_SIDEBAR_WIDTH)
         ),
@@ -1146,7 +1172,10 @@ export const useAppStore = create<AppState>((set, get) => {
             get().newSession(workspace)
             break
           }
-          if (current.session || current.streaming) break
+          // 多个客户端会同时请求会话列表，列表事件也会广播给每个客户端。
+          // 第一次事件已经发起 open-session 后，后续事件不能再重复打开，
+          // 否则晚到的旧会话事件会覆盖用户刚创建的新会话。
+          if (current.session || current.streaming || current.sessionLoading) break
           if (forceNewWorkspace === workspace) {
             forceNewWorkspace = null
             patchSlice(workspace, { pendingOpenFile: null })
@@ -1194,11 +1223,20 @@ export const useAppStore = create<AppState>((set, get) => {
         case 'session': {
           // 新会话落盘后，把「#new」占位的草稿迁移到真实会话键下
           migrateDraftSession(workspace, slice.session, event.session)
-          // 新建会话在首条消息发出前只是草稿，不进侧栏；dispatchPrompt 会在发出时插入
           if (event.session) {
             const key = event.session.file ?? event.session.id
             const known = get().allSessions.some((item) => (item.file ?? item.id) === key)
-            if (event.session.file && !known && !event.session.draft) {
+            if (event.session.draft && !known) {
+              // 空白新会话也要立即出现在侧栏，才能看到当前所在项并再次点回它。
+              const now = Date.now()
+              set((state) => ({
+                allSessions: mergeSessionMeta(state.allSessions, {
+                  ...event.session,
+                  created: event.session.created ?? now,
+                  modified: event.session.modified ?? now
+                })
+              }))
+            } else if (event.session.file && !known && !event.session.draft) {
               // 分支出来的会话还没进过列表：让宿主重新扫一遍，补上标题和时间
               window.pi.send(workspace, { type: 'list-sessions' })
             }
@@ -1920,7 +1958,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
     /** ⌘N / 侧栏「新建会话」：按输入框上方的选择新建 */
     async openNewSession() {
-      set({ editingMessage: null })
+      set({
+        editingMessage: null,
+        ...(isMobileWeb() ? { sidebarCollapsed: true } : {})
+      })
       const ok = await get().applySessionTarget()
       if (ok) {
         // 工作树/新分支只用一次，避免下次误建
@@ -1990,6 +2031,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     /** 在指定项目里新建会话；项目不同则先切换过去 */
     async createSession({ workspace }) {
+      if (isMobileWeb()) set({ sidebarCollapsed: true })
       ensureSlice(workspace)
       const slice = get().slices[workspace]
       const booted = slice?.booted === true
@@ -2059,6 +2101,7 @@ export const useAppStore = create<AppState>((set, get) => {
       patchSlice(workspace, {
         session: null,
         messages: [],
+        sessionLoading: true,
         approvals: [],
         queuedPrompts: [],
         liveText: '',
@@ -2084,6 +2127,7 @@ export const useAppStore = create<AppState>((set, get) => {
         modeId: mode.id,
         modeName: mode.name
       })
+      if (isMobileWeb()) set({ sidebarCollapsed: true })
     },
 
     selectMode(mode) {
@@ -2152,12 +2196,32 @@ export const useAppStore = create<AppState>((set, get) => {
 
     openSession(file) {
       const workspace = get().active
-      if (!workspace) return
-      if (get().slices[workspace]?.streaming) return
+      if (!workspace) return false
+      const current = get().slices[workspace]?.session
+      // 当前会话本来就是用户正在看的页面，点它只需收起手机侧栏。
+      if (current?.file === file) {
+        if (isMobileWeb()) set({ sidebarCollapsed: true })
+        return true
+      }
+      if (get().slices[workspace]?.streaming) {
+        updateSlice(workspace, (slice) => ({
+          messages: [
+            ...slice.messages,
+            {
+              kind: 'notice' as const,
+              id: nextId('n'),
+              level: 'warn',
+              text: '当前会话正在运行，结束后再切换会话',
+              at: Date.now()
+            }
+          ]
+        }))
+        if (isMobileWeb()) set({ sidebarCollapsed: true })
+        return false
+      }
       // 换会话前先存当前输入，再恢复目标会话的草稿
       saveDraft()
       // 当前是全新会话占位时，它的侧边栏不能被带进要打开的历史会话
-      const current = get().slices[workspace]?.session
       if (!current || current.draft) discardDraftPanel(workspace, current ?? null)
       // 打开历史会话意味着放弃未落盘的新会话草稿
       set((state) => ({
@@ -2184,18 +2248,18 @@ export const useAppStore = create<AppState>((set, get) => {
         modeId: mode.id,
         modeName: mode.name
       })
+      if (isMobileWeb()) set({ sidebarCollapsed: true })
+      return true
     },
 
-    openSessionAndRead(workspace, file) {
+    async openSessionAndRead(workspace, file) {
       get().clearSessionUnread(workspace, file)
-      if (get().active === workspace) {
-        get().openSession(file)
-        return
+      if (get().active !== workspace) {
+        // 别的项目的会话：先切项目，确认这次切换没有被更晚的点击覆盖后再打开
+        await get().switchWorkspace(workspace)
+        if (get().active !== workspace) return false
       }
-      // 别的项目的会话：先切项目，切换完成后再打开
-      void get()
-        .switchWorkspace(workspace)
-        .then(() => get().openSession(file))
+      return get().openSession(file)
     },
 
     markSessionUnread(workspace, file) {
@@ -2359,6 +2423,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     toggleFilePanel() {
+      if (isMobileWeb()) return
       const panel = get().panelState()
       if (panel.open) {
         get().closeSidePanel()
@@ -2397,6 +2462,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openSidePanel(view = 'home') {
+      if (isMobileWeb()) return
       if (view === 'home') {
         get().updatePanel({ open: true, view: 'home' })
         return
@@ -2453,6 +2519,10 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openBrowser(url) {
+      if (isMobileWeb()) {
+        if (url) void window.pi.openExternal(url)
+        return
+      }
       const workspace = get().active
       if (!workspace) {
         if (url) void window.pi.openExternal(url)
@@ -2640,7 +2710,7 @@ export const useAppStore = create<AppState>((set, get) => {
     toggleSidebar() {
       const sidebarCollapsed = !get().sidebarCollapsed
       set({ sidebarCollapsed })
-      void window.pi.updateSettings({ sidebarCollapsed })
+      if (!isMobileWeb()) void window.pi.updateSettings({ sidebarCollapsed })
     },
 
     setMainView(view) {
@@ -2652,6 +2722,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openFilePanel(path) {
+      if (isMobileWeb()) return
       const workspace = get().active
       if (!workspace) return
       if (!path) {
@@ -3127,7 +3198,8 @@ export const useAppStore = create<AppState>((set, get) => {
     setTheme(theme) {
       applyTheme(theme)
       set({ theme })
-      void window.pi.updateSettings({ theme })
+      if (isMobileWeb()) writeMobileTheme(theme)
+      else void window.pi.updateSettings({ theme })
     },
 
     setLocale(locale) {
@@ -3166,6 +3238,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openSettings(tab) {
+      if (isMobileWeb()) return
       set({
         settingsOpen: true,
         settingsTab: tab ?? get().settingsTab,

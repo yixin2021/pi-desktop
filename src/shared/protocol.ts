@@ -1,5 +1,5 @@
 /**
- * Pi Desktop 三端共用协议。
+ * Pi Harness 三端共用协议。
  * 所有消息都是可序列化 JSON，经 Electron IPC（renderer <-> main）和
  * child_process IPC（main <-> agent host）转发，不做二次加工。
  */
@@ -759,6 +759,8 @@ export interface HostEnvelope {
 
 /** preload 暴露给 renderer 的 API */
 export interface PiBridge {
+  /** 当前渲染宿主：Electron 桌面窗口或手机浏览器 */
+  runtime: 'desktop' | 'web'
   send(workspace: string, command: HostCommand): void
   onEvent(listener: (envelope: HostEnvelope) => void): () => void
   terminalStart(input: { workspace: string; cols: number; rows: number }): Promise<string>
@@ -846,6 +848,37 @@ export interface PiBridge {
     runId: string
     agent: string
   }): Promise<SubagentRunDetail | null>
+  /** 桌面端手机访问服务状态；Web 端不读取配对码 */
+  getMobileAccessInfo(): Promise<MobileAccessInfo>
+  /** 开启、关闭或调整桌面端手机访问服务 */
+  configureMobileAccess(input: {
+    enabled: boolean
+    port?: number
+    remoteEnabled?: boolean
+  }): Promise<MobileAccessInfo>
+  /** 重新生成配对码，现有手机会话立即失效 */
+  rotateMobileAccessCode(): Promise<MobileAccessInfo>
+}
+
+export interface MobileAccessInfo {
+  enabled: boolean
+  running: boolean
+  port: number
+  urls: string[]
+  code: string | null
+  /** 是否通过公网隧道开放访问 */
+  remoteEnabled: boolean
+  /** 公网隧道是否已经连接并取得地址 */
+  remoteRunning: boolean
+  /** 当前公网地址；隧道未运行时为 null */
+  remoteUrl: string | null
+  /** 当前公网隧道提供方 */
+  remoteProvider: 'cloudflare' | null
+  /** 临时公网地址预计失效时间（Unix 毫秒） */
+  remoteExpiresAt: number | null
+  error?: string
+  remoteError?: string
+  remoteWarning?: string
 }
 
 export interface NotifyInput {
@@ -1000,4 +1033,10 @@ export interface DesktopSettings {
   pinnedContext?: PinnedContext[]
   /** 压缩摘要中是否要求过滤疑似密钥 */
   compactRedactSecrets?: boolean
+  /** 是否在局域网内启动手机浏览器访问服务 */
+  mobileAccessEnabled?: boolean
+  /** 手机访问服务监听端口，默认 3188 */
+  mobileAccessPort?: number
+  /** 是否通过 Cloudflare Quick Tunnel 提供无域名公网访问 */
+  mobileRemoteAccessEnabled?: boolean
 }

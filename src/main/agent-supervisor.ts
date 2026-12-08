@@ -1,10 +1,12 @@
-import { app } from 'electron'
 import { fork, type ChildProcess } from 'node:child_process'
-import { join } from 'node:path'
 import type { HostCommand, HostEvent } from '../shared/protocol'
 import { getSettings } from './settings'
 
 interface SupervisorOptions {
+  /** agent-host 入口脚本的绝对路径，由宿主解析 */
+  hostPath: string
+  /** 传给 host 的设置文件路径 */
+  settingsPath: () => string
   onEvent: (event: HostEvent) => void
   onLog: (line: string) => void
   onExit: (info: { code: number | null; restarted: boolean }) => void
@@ -25,10 +27,7 @@ export class AgentSupervisor {
   constructor(private options: SupervisorOptions) {}
 
   private hostPath(): string {
-    if (app.isPackaged) {
-      return join(process.resourcesPath, 'app.asar.unpacked', 'src', 'agent-host', 'index.mjs')
-    }
-    return join(app.getAppPath(), 'src', 'agent-host', 'index.mjs')
+    return this.options.hostPath
   }
 
   start(cwd: string): void {
@@ -47,7 +46,9 @@ export class AgentSupervisor {
         ...process.env,
         ELECTRON_RUN_AS_NODE: '1',
         PI_OFFLINE: '1',
-        PI_DESKTOP_SETTINGS: join(app.getPath('userData'), 'settings.json')
+        PI_HARNESS_SETTINGS: this.options.settingsPath(),
+        // 保留旧变量名，避免已有扩展和自动化脚本失效
+        PI_DESKTOP_SETTINGS: this.options.settingsPath()
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     })

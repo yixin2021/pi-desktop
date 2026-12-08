@@ -11,6 +11,8 @@ export class WorkspaceManager {
 
   constructor(
     private options: {
+      hostPath: string
+      settingsPath: () => string
       onEvent: (workspace: string, event: HostEvent) => void
       onLog: (line: string) => void
       onExit: (workspace: string, info: { code: number | null; restarted: boolean }) => void
@@ -22,6 +24,8 @@ export class WorkspaceManager {
     if (existing) return existing
 
     const supervisor = new AgentSupervisor({
+      hostPath: this.options.hostPath,
+      settingsPath: this.options.settingsPath,
       onEvent: (event) => this.options.onEvent(workspace, event),
       onLog: this.options.onLog,
       onExit: (info) => this.options.onExit(workspace, info)

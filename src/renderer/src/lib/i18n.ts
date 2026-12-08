@@ -52,6 +52,36 @@ const DICT: Record<string, string> = {
   正在思考: 'Thinking',
   '正在读取配置…': 'Reading configuration…',
   正在运行: 'Running',
+  远程访问: 'Remote access',
+  手机访问: 'Mobile access',
+  公网访问: 'Public access',
+  端口: 'Port',
+  应用端口: 'Apply port',
+  更换配对码: 'Rotate pairing code',
+  公网访问地址: 'Public address',
+  手机访问地址: 'Mobile access address',
+  配对码: 'Pairing code',
+  '正在连接 Cloudflare…': 'Connecting to Cloudflare…',
+  '正在连接公网隧道…': 'Connecting to the public tunnel…',
+  '重试公网连接': 'Retry public connection',
+  '公网隧道未连接': 'Public tunnel disconnected',
+  '公网隧道': 'Public tunnel',
+  '公网隧道地址': 'Public tunnel address',
+  'Cloudflare地址': 'Cloudflare address',
+  '在手机浏览器中访问当前桌面会话。局域网可直接连接，外网使用 Cloudflare 临时隧道。':
+    'Access current desktop chats from a phone browser. Connect directly on your local network or use a temporary Cloudflare tunnel from outside it.',
+  '在手机浏览器中访问当前桌面会话；局域网直连，或通过 Cloudflare 临时 HTTPS 地址在外网使用。':
+    'Access current desktop chats from a phone browser over your local network or a temporary Cloudflare HTTPS address.',
+  '由当前电脑承载 Agent、模型配置和会话，手机浏览器只作为交互终端。':
+    'This computer runs the agent, model configuration, and chats; the phone browser is an interaction terminal.',
+  '使用 Cloudflare Quick Tunnel 获得临时 HTTPS 地址，无需域名或路由器端口转发。':
+    'Use a temporary HTTPS address from Cloudflare Quick Tunnel without a domain or router port forwarding.',
+  '可稍后重试，或安装 Tailscale 后用 tailscale funnel 提供稳定的 HTTPS 地址。':
+    'Try again later, or install Tailscale and run tailscale funnel for a stable HTTPS address.',
+  '通过临时 HTTPS 地址访问，无需域名或路由器端口转发。':
+    'Access through a temporary HTTPS address without a domain or router port forwarding.',
+  '公网地址使用 Cloudflare 加密通道，但 Quick Tunnel 地址会在重启后变化。不要将地址分享给不可信的人。':
+    'Public access uses an encrypted Cloudflare channel, but the Quick Tunnel address changes after a restart. Do not share it with anyone you do not trust.',
   永久删除会话: 'Delete session permanently',
   永久删除选中的会话: 'Delete the selected sessions permanently',
   没有加载到扩展: 'No extensions loaded',
@@ -292,7 +322,7 @@ const DICT: Record<string, string> = {
   下载安装包: 'Download installer',
   打开安装包: 'Open installer',
   '安装包已打开，拖到「应用程序」完成更新':
-    'Installer opened; drag Pi Desktop into Applications to finish',
+    'Installer opened; drag Pi Harness into Applications to finish',
   重启并安装: 'Restart and install',
   版本更新: 'Version updates',
   检查更新: 'Check for updates',
@@ -715,6 +745,7 @@ const DICT: Record<string, string> = {
   // 设置页补充文案
   通用: 'General',
   快捷键: 'Shortcuts',
+  '语言、默认打开方式和消息通知': 'Language, default opener, and notifications',
   供应商与模型: 'Providers and models',
   保存模型: 'Save model',
   全局快捷键与命令面板说明: 'Global shortcuts and command palette',

@@ -21,7 +21,7 @@ import { createAutoToolDefinitions } from './auto-tools.mjs'
 process.env.PI_OFFLINE = process.env.PI_OFFLINE ?? '1'
 
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000
-const MOCK = process.env.PI_DESKTOP_MOCK === '1'
+const MOCK = (process.env.PI_HARNESS_MOCK ?? process.env.PI_DESKTOP_MOCK) === '1'
 
 /** 只读或纯本地查询类工具，免审批 */
 const AUTO_ALLOW = new Set([
@@ -61,7 +61,7 @@ const send = (event, callback) => {
 
 function readDesktopSettings() {
   try {
-    const path = process.env.PI_DESKTOP_SETTINGS
+    const path = process.env.PI_HARNESS_SETTINGS ?? process.env.PI_DESKTOP_SETTINGS
     if (!path) return {}
     return JSON.parse(readFileSync(path, 'utf8'))
   } catch {
@@ -1109,8 +1109,14 @@ async function addSubagentEntry({
 async function ensureDefaultSubagents() {
   const { getAgentDir } = await ensureSdk()
   const dir = join(getAgentDir(), 'agents')
-  const marker = join(dir, '.pi-desktop-seeded.json')
+  const marker = join(dir, '.pi-harness-seeded.json')
+  const legacyMarker = join(dir, '.pi-desktop-seeded.json')
   if (existsSync(marker)) return
+  // 老版本已经初始化过默认子代理，不因应用改名重复覆盖用户已有配置。
+  if (existsSync(legacyMarker)) {
+    writeFileSync(marker, readFileSync(legacyMarker), 'utf8')
+    return
+  }
   mkdirSync(dir, { recursive: true })
   const seeded = []
   for (const profile of DEFAULT_SUBAGENT_PROFILES) {
@@ -4112,22 +4118,31 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // ---------------------------------------------------------------- 入口
 
-process.on('message', async (command) => {
+/**
+ * 会话控制命令必须按到达顺序执行。桌面端、手机端和多个浏览器标签页会共享
+ * 同一个 host；并发执行 list/open/new 时，晚到的旧会话事件会覆盖新会话。
+ * prompt 仍按现有逻辑处理，保证流式 steer 和 abort 可以立即生效。
+ */
+let controlQueue = Promise.resolve()
+
+process.on('message', (command) => {
   if (!command || typeof command.type !== 'string') return
   if (command.type === 'abort') pendingPrompts.length = 0
   if (command.type === 'prompt') {
     if (promptActive) {
       // 立即发送：走 SDK 的 steer 队列插入当前这一轮，不排在当前轮之后
       if (command.behavior === 'steer' && session?.isStreaming) {
-        await dispatchCommand(command)
+        void dispatchCommand(command)
         return
       }
       pendingPrompts.push(command)
       return
     }
     promptActive = true
+    void dispatchCommand(command)
+    return
   }
-  await dispatchCommand(command)
+  controlQueue = controlQueue.then(() => dispatchCommand(command))
 })
 
 process.on('uncaughtException', (error) => {

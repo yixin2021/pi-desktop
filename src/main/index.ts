@@ -7,13 +7,14 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  net,
   screen,
   session,
   shell
 } from 'electron'
 import * as pty from 'node-pty'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, join } from 'node:path'
 import type {
   BrowserAction,
   BrowserBounds,
@@ -22,18 +23,21 @@ import type {
   CommandEnvelope,
   DesktopSettings,
   HostEvent,
+  MobileAccessInfo,
   NotifyInput,
   NotifyTarget,
   RefFileData
 } from '../shared/protocol'
-import { getSettings, rememberWorkspace, updateSettings } from './settings'
+import { getSettings, initSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
 import { createWorktree, checkoutBranch, readGitInfo } from './git'
 import { ensureScratchWorkspace } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
 import { listSystemFonts } from './fonts'
-import { marketCatalog } from './market'
+import { initMarket, marketCatalog } from './market'
 import { listSubagentRuns, readSubagentRun } from './subagents'
+import { MobileAccessServer } from './mobile-access'
+import { CloudflareTunnel } from './cloudflare-tunnel'
 import {
   checkForUpdates,
   downloadUpdate,
@@ -45,18 +49,60 @@ import {
 
 const isDev = !app.isPackaged
 
-// 开发/并行测试：用独立 userData，避免和已运行实例抢单实例锁
-if (process.env.PI_DESKTOP_USER_DATA) {
-  app.setPath('userData', process.env.PI_DESKTOP_USER_DATA)
+/**
+ * 旧版本使用 package name 作为 userData 目录。应用改名后把旧目录复制到新位置，
+ * 避免工作区、设置和手机配对码看起来丢失；旧目录保留，便于回退旧版本。
+ */
+function migrateLegacyUserData(): void {
+  if (
+    process.platform !== 'darwin' ||
+    process.env.PI_HARNESS_USER_DATA ||
+    process.env.PI_DESKTOP_USER_DATA
+  ) {
+    return
+  }
+  const current = app.getPath('userData')
+  if (existsSync(current)) return
+  const parent = dirname(current)
+  const legacy = ['pi-desktop', 'Pi Desktop']
+    .map((name) => join(parent, name))
+    .find((path) => path !== current && existsSync(path))
+  if (!legacy) return
+  try {
+    cpSync(legacy, current, {
+      recursive: true,
+      force: false,
+      errorOnExist: false,
+      filter: (source) => !/[\\/](SingletonLock|SingletonSocket|SingletonCookie|DevToolsActivePort)$/.test(source)
+    })
+  } catch (error) {
+    console.error(`[userData] legacy migration failed: ${String(error)}`)
+  }
 }
 
+// 开发/并行测试：用独立 userData，避免和已运行实例抢单实例锁
+const customUserData = process.env.PI_HARNESS_USER_DATA ?? process.env.PI_DESKTOP_USER_DATA
+if (customUserData) {
+  app.setPath('userData', customUserData)
+}
+migrateLegacyUserData()
+
+initSettings(app.getPath('userData'))
+initMarket({
+  cacheDir: app.getPath('userData'),
+  fetch: (input, init) => net.fetch(input as string, init)
+})
+
 // 开发/自动化：允许通过环境变量打开 CDP 端口，便于无点击验证
-if (process.env.PI_DESKTOP_DEBUG_PORT) {
-  app.commandLine.appendSwitch('remote-debugging-port', process.env.PI_DESKTOP_DEBUG_PORT)
+const debugPort = process.env.PI_HARNESS_DEBUG_PORT ?? process.env.PI_DESKTOP_DEBUG_PORT
+if (debugPort) {
+  app.commandLine.appendSwitch('remote-debugging-port', debugPort)
 }
 
 let mainWindow: BrowserWindow | null = null
 let manager: WorkspaceManager | null = null
+let mobileAccess: MobileAccessServer | null = null
+let cloudflareTunnel: CloudflareTunnel | null = null
 /** 正在跑 turn 的工作区；退出安装前用来提示会中断哪些对话 */
 const activeRuns = new Set<string>()
 /** 内置浏览器：所有会话共用一套持久化登录态，面板只负责定位和显隐 */
@@ -81,6 +127,7 @@ function broadcast(workspace: string, event: HostEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('pi:event', { workspace, event })
   }
+  mobileAccess?.broadcast(workspace, event)
 }
 
 /** 浏览器错误跟随界面语言；未设置时与渲染进程一致，默认英文 */
@@ -223,12 +270,8 @@ async function navigateBrowser(url: string): Promise<void> {
 }
 
 function applyBrowserLayout(layout: BrowserLayout): void {
-  const view =
-    browserView && !browserView.webContents.isDestroyed()
-      ? browserView
-      : layout.visible
-        ? ensureBrowserView()
-        : null
+  let view = browserView && !browserView.webContents.isDestroyed() ? browserView : null
+  if (!view && layout.visible) view = ensureBrowserView()
   if (!view) return
   if (!layout.visible || !layout.bounds) {
     view.setVisible(false)
@@ -293,7 +336,7 @@ function createWindow(): void {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 15 },
     backgroundColor: '#ffffff',
-    title: 'Pi Desktop',
+    title: 'Pi Harness',
     // 打包后由 .app 自带 icns 决定图标；dev 下这里让窗口本身也带上图标（Linux/Windows 生效）
     ...(process.platform === 'darwin' || !devIconPath() ? {} : { icon: devIconPath() as string }),
     webPreferences: {
@@ -325,11 +368,13 @@ function createWindow(): void {
     void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
-  // 开发/自动化：PI_DESKTOP_CAPTURE=/path/shot.png 时截图窗口，便于无人值守验证 UI
-  const capturePath = process.env.PI_DESKTOP_CAPTURE
+  // 开发/自动化：PI_HARNESS_CAPTURE=/path/shot.png 时截图窗口，便于无人值守验证 UI
+  const capturePath = process.env.PI_HARNESS_CAPTURE ?? process.env.PI_DESKTOP_CAPTURE
   if (capturePath) {
     mainWindow.webContents.once('did-finish-load', () => {
-      const delay = Number(process.env.PI_DESKTOP_CAPTURE_DELAY ?? 5000)
+      const delay = Number(
+        process.env.PI_HARNESS_CAPTURE_DELAY ?? process.env.PI_DESKTOP_CAPTURE_DELAY ?? 5000
+      )
       setTimeout(() => {
         void mainWindow?.webContents
           .capturePage()
@@ -357,15 +402,15 @@ function buildMenu(): void {
   const en = getSettings().locale === 'en'
   const template: Electron.MenuItemConstructorOptions[] = [
     {
-      label: 'Pi Desktop',
+      label: 'Pi Harness',
       submenu: [
         { role: 'about' },
         { type: 'separator' },
-        { role: 'hide', label: en ? 'Hide Pi Desktop' : '隐藏 Pi Desktop' },
+        { role: 'hide', label: en ? 'Hide Pi Harness' : '隐藏 Pi Harness' },
         { role: 'hideOthers', label: en ? 'Hide Others' : '隐藏其他' },
         { role: 'unhide', label: en ? 'Show All' : '全部显示' },
         { type: 'separator' },
-        { role: 'quit', label: en ? 'Quit Pi Desktop' : '退出 Pi Desktop' }
+        { role: 'quit', label: en ? 'Quit Pi Harness' : '退出 Pi Harness' }
       ]
     },
     {
@@ -426,7 +471,6 @@ function bundledPiVersion(): string | null {
   return piVersionCache
 }
 
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'])
 /** 文本引用上限：超过则不内联，只提示大小 */
 const MAX_REF_TEXT_BYTES = 256 * 1024
 /** 图片上限：超过让用户自己压缩，避免把大图塞进请求 */
@@ -529,6 +573,92 @@ function readRefFile(path: string): RefFileData {
   } catch (error) {
     return { ...base, size, kind: 'text', error: String(error) }
   }
+}
+
+function ensureMobileAccessServer(): MobileAccessServer | null {
+  if (!manager) return null
+  if (!mobileAccess) {
+    mobileAccess = new MobileAccessServer({
+      appRoot: app.getAppPath(),
+      rendererRoot: join(app.getAppPath(), 'out', 'renderer'),
+      dataDir: app.getPath('userData'),
+      manager,
+      text,
+      onLog: log
+    })
+  }
+  return mobileAccess
+}
+
+function ensureCloudflareTunnel(): CloudflareTunnel {
+  if (!cloudflareTunnel) {
+    cloudflareTunnel = new CloudflareTunnel({
+      resourcesPath: process.resourcesPath,
+      appRoot: app.getAppPath(),
+      isPackaged: app.isPackaged,
+      text,
+      onLog: log
+    })
+  }
+  return cloudflareTunnel
+}
+
+function currentMobileAccessInfo(): MobileAccessInfo {
+  const info =
+    mobileAccess?.info() ?? {
+      enabled: getSettings().mobileAccessEnabled === true,
+      running: false,
+      port: getSettings().mobileAccessPort ?? 3188,
+      urls: [],
+      code: null,
+      remoteEnabled: getSettings().mobileRemoteAccessEnabled === true,
+      remoteRunning: false,
+      remoteUrl: null,
+      remoteProvider: null,
+      remoteExpiresAt: null
+    }
+  const remote = cloudflareTunnel?.state()
+  return {
+    ...info,
+    running: info.running && info.enabled,
+    remoteEnabled: getSettings().mobileRemoteAccessEnabled === true,
+    remoteRunning: remote?.running ?? false,
+    remoteUrl: remote?.url ?? null,
+    remoteProvider: remote?.provider ?? null,
+    remoteExpiresAt: remote?.expiresAt ?? null,
+    ...(remote?.error ? { remoteError: remote.error } : {}),
+    ...(remote?.warning ? { remoteWarning: remote.warning } : {})
+  }
+}
+
+async function configureMobileAccess(input: {
+  enabled: boolean
+  port?: number
+  remoteEnabled?: boolean
+}): Promise<MobileAccessInfo> {
+  const previous = currentMobileAccessInfo()
+  const remoteEnabled = input.remoteEnabled ?? previous.remoteEnabled
+  const next = updateSettings({
+    mobileAccessEnabled: input.enabled,
+    mobileRemoteAccessEnabled: remoteEnabled,
+    ...(input.port !== undefined ? { mobileAccessPort: input.port } : {})
+  })
+  const server = ensureMobileAccessServer()
+  if (!server) return currentMobileAccessInfo()
+  if (!next.mobileAccessEnabled) {
+    await cloudflareTunnel?.stop()
+    await server.stop()
+    return currentMobileAccessInfo()
+  }
+  const portChanged = previous.port !== (next.mobileAccessPort ?? 3188)
+  if (portChanged) await cloudflareTunnel?.stop()
+  const started = portChanged && previous.running ? await server.restart() : await server.start()
+  if (started.running && remoteEnabled) {
+    await ensureCloudflareTunnel().start(started.port)
+  } else {
+    await cloudflareTunnel?.stop()
+  }
+  return currentMobileAccessInfo()
 }
 
 function registerIpc(): void {
@@ -887,6 +1017,35 @@ function registerIpc(): void {
     }
   )
 
+  ipcMain.handle('pi:mobile-access-info', () => currentMobileAccessInfo())
+
+  ipcMain.handle(
+    'pi:mobile-access-configure',
+    async (
+      _event,
+      input: { enabled?: unknown; port?: unknown; remoteEnabled?: unknown }
+    ): Promise<MobileAccessInfo> => {
+      if (!input || typeof input !== 'object' || typeof input.enabled !== 'boolean') {
+        return currentMobileAccessInfo()
+      }
+      const port =
+        typeof input.port === 'number' && Number.isInteger(input.port)
+          ? Math.min(65535, Math.max(1024, input.port))
+          : undefined
+      return configureMobileAccess({
+        enabled: input.enabled,
+        ...(port ? { port } : {}),
+        ...(typeof input.remoteEnabled === 'boolean' ? { remoteEnabled: input.remoteEnabled } : {})
+      })
+    }
+  )
+
+  ipcMain.handle('pi:mobile-access-rotate', (): MobileAccessInfo => {
+    const server = ensureMobileAccessServer()
+    server?.rotateCode()
+    return currentMobileAccessInfo()
+  })
+
   ipcMain.on('pi:notify', (_event, input: NotifyInput) => {
     showNotification(input)
   })
@@ -916,7 +1075,7 @@ function registerIpc(): void {
   ipcMain.handle('pi:export-diagnostics', async () => {
     const dir = join(app.getPath('userData'), 'logs')
     mkdirSync(dir, { recursive: true })
-    const path = join(dir, `pi-desktop-diagnostics-${Date.now()}.txt`)
+    const path = join(dir, `pi-harness-diagnostics-${Date.now()}.txt`)
     const lines: string[] = [
       `generatedAt: ${new Date().toISOString()}`,
       `version: ${app.getVersion()}`,
@@ -979,9 +1138,8 @@ function showNotification(input: NotifyInput): void {
   notification.show()
 }
 
-if (!app.requestSingleInstanceLock()) {
-  app.quit()
-} else {
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
+if (hasSingleInstanceLock) {
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
@@ -990,7 +1148,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.whenReady().then(() => {
-    app.setName('Pi Desktop')
+    app.setName('Pi Harness')
     // macOS 的 Dock 图标只能运行时用 setIcon 换，dev 下补上项目自带的图标
     const icon = devIconPath()
     if (icon && process.platform === 'darwin') app.dock?.setIcon(icon)
@@ -1006,7 +1164,9 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     // 打包版启动后自动检查更新，结果由左下角提醒展示；开发态不检查
-    if (app.isPackaged && process.env.PI_DESKTOP_NO_UPDATE_CHECK !== '1') {
+    const noUpdateCheck =
+      process.env.PI_HARNESS_NO_UPDATE_CHECK ?? process.env.PI_DESKTOP_NO_UPDATE_CHECK
+    if (app.isPackaged && noUpdateCheck !== '1') {
       setTimeout(() => {
         void checkForUpdates()
       }, 3000)
@@ -1014,6 +1174,10 @@ if (!app.requestSingleInstanceLock()) {
 
     setRunningConversationsProvider(() => activeRuns.size)
     manager = new WorkspaceManager({
+      hostPath: app.isPackaged
+        ? join(process.resourcesPath, 'app.asar.unpacked', 'src', 'agent-host', 'index.mjs')
+        : join(app.getAppPath(), 'src', 'agent-host', 'index.mjs'),
+      settingsPath: () => join(app.getPath('userData'), 'settings.json'),
       onEvent: (workspace, event) => {
         if (event.type === 'run-start') activeRuns.add(workspace)
         else if (event.type === 'run-end') activeRuns.delete(workspace)
@@ -1032,11 +1196,19 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
     })
+    if (getSettings().mobileAccessEnabled) {
+      void configureMobileAccess({
+        enabled: true,
+        remoteEnabled: getSettings().mobileRemoteAccessEnabled === true
+      })
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
   })
+} else {
+  app.quit()
 }
 
 app.on('window-all-closed', () => {
@@ -1044,6 +1216,9 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
+let shuttingDown = false
 app.on('before-quit', () => {
+  void cloudflareTunnel?.stop()
+  void mobileAccess?.stop()
   manager?.disposeAll()
 })

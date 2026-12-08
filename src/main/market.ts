@@ -1,4 +1,3 @@
-import { app, net } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MarketCatalogResult, MarketPackageInfo } from '../shared/protocol'
@@ -22,8 +21,20 @@ interface CatalogCache {
 
 let memory: CatalogCache | null = null
 let pending: Promise<MarketCatalogResult> | null = null
+let cacheDir: string | null = null
+let fetchImpl: typeof fetch = fetch
 
-const cachePath = (): string => join(app.getPath('userData'), 'market-catalog.json')
+/** Electron 注入 net.fetch（跟随系统代理）；web server 用 Node 自带 fetch */
+export function initMarket(options: { cacheDir: string; fetch?: typeof fetch }): void {
+  cacheDir = options.cacheDir
+  if (options.fetch) fetchImpl = options.fetch
+  memory = null
+}
+
+function cachePath(): string {
+  if (!cacheDir) throw new Error('market cache dir is not initialized: call initMarket() first')
+  return join(cacheDir, 'market-catalog.json')
+}
 
 function decodeEntities(text: string): string {
   return text
@@ -105,7 +116,7 @@ export async function marketCatalog(force = false): Promise<MarketCatalogResult>
       const timer = setTimeout(() => controller.abort(), 12_000)
       let response: Response
       try {
-        response = await net.fetch(CATALOG_URL, { signal: controller.signal })
+        response = await fetchImpl(CATALOG_URL, { signal: controller.signal })
       } finally {
         clearTimeout(timer)
       }

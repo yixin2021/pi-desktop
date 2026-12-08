@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 /** 桌面端语言：工具结果会原样渲染到界面，需要按语言输出 */
 function isEnglish() {
   try {
-    const path = process.env.PI_DESKTOP_SETTINGS
+    const path = process.env.PI_HARNESS_SETTINGS ?? process.env.PI_DESKTOP_SETTINGS
     if (!path) return false
     return JSON.parse(readFileSync(path, 'utf8')).locale === 'en'
   } catch {

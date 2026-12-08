@@ -459,6 +459,7 @@ body.is-sidebar-resizing {
   display: grid;
   place-items: center;
   border: 0;
+  padding: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--label-4);
@@ -536,6 +537,7 @@ body.is-sidebar-resizing {
   display: grid;
   place-items: center;
   border: 0;
+  padding: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--label-4);
@@ -3123,9 +3125,6 @@ body.is-sidebar-resizing {
   line-height: 1.5;
   color: var(--label-3);
   max-width: 460px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .settings-actions {
@@ -4231,8 +4230,8 @@ body.is-sidebar-resizing {
   display: flex;
   align-items: center;
   gap: 7px;
-  /* 不再显示会话图标，左侧留出等宽缩进，保持和项目名的层级关系 */
-  padding: 0 8px 0 28px;
+  /* 会话已由子列表提供层级缩进，行内只保留紧凑的文本留白 */
+  padding: 0 8px 0 12px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -4287,6 +4286,7 @@ body.is-sidebar-resizing {
 .session-rename.is-sub {
   margin-left: 0;
   height: 26px;
+  padding-left: 12px;
 }
 
 .about-hero-solo {
@@ -9376,7 +9376,7 @@ body.is-sidebar-resizing {
 }
 
 .sidebar-brand::after {
-  content: 'Pi Desktop';
+  content: 'Pi Harness';
   color: var(--label-1);
   font-size: 15px;
   font-weight: 600;
@@ -9608,5 +9608,468 @@ body.is-sidebar-resizing {
   .empty-cards {
     grid-template-columns: 1fr;
     max-width: 520px;
+  }
+}
+
+/* ------------------------------------------------------------------ 手机访问设置 */
+
+.mobile-access-row {
+  gap: 14px;
+}
+.mobile-access-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.mobile-access-controls {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mobile-access-remote {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 12px;
+  background: var(--bg-layer-1);
+}
+.mobile-access-port {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--label-3);
+  font-size: var(--ui-size);
+}
+.mobile-access-port .settings-input {
+  width: 112px;
+}
+.mobile-access-connection {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-layer-1);
+}
+.mobile-access-connection label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--label-3);
+  font-size: var(--ui-size);
+}
+.mobile-access-url {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.mobile-access-code {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--label-3);
+  font-size: var(--ui-size);
+}
+.mobile-access-code strong {
+  color: var(--label-1);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  letter-spacing: 0.12em;
+}
+.mobile-access-error {
+  width: 100%;
+  color: var(--danger, #d33);
+  font-size: var(--ui-size);
+  line-height: 1.45;
+}
+.mobile-access-hint {
+  margin-top: 5px;
+  color: var(--label-3);
+}
+.mobile-access-hint code {
+  color: var(--label-2);
+  font-family: var(--font-mono);
+}
+.mobile-access-warning {
+  width: 100%;
+  padding: 10px 12px;
+  border: 0.5px solid color-mix(in srgb, var(--accent) 35%, var(--border-2));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  line-height: 1.45;
+}
+.mobile-access-recovery {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 10px;
+  color: var(--label-3);
+  font-size: var(--ui-size);
+}
+.mobile-access-recovery .btn-ghost {
+  flex: none;
+}
+
+/* 浏览器宿主没有 macOS 窗口控件，收回桌面端预留的拖拽区 */
+html[data-runtime='web'] .rail-drag,
+html[data-runtime='web'] .welcome-drag {
+  display: none;
+}
+html[data-runtime='web'] .app-rail,
+html[data-runtime='web'] .sidebar,
+html[data-runtime='web'] .main-header,
+html[data-runtime='web'] .welcome {
+  -webkit-app-region: no-drag;
+}
+html[data-runtime='web'] .app-rail::after,
+html[data-runtime='web'] .sidebar::after {
+  top: 0;
+}
+html[data-runtime='web'] .sidebar-resizer {
+  top: 0;
+}
+html[data-runtime='web'] .sidebar-top {
+  height: auto;
+  min-height: 56px;
+  padding-top: 10px;
+}
+html[data-runtime='web'] .main-header {
+  height: 56px;
+  padding-left: 18px;
+}
+html[data-runtime='web'] .web-unsupported {
+  display: none;
+}
+
+.mobile-menu-button,
+.mobile-theme-button,
+.mobile-sidebar-scrim {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    overscroll-behavior: none;
+  }
+
+  .app {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .app-rail {
+    display: none;
+  }
+
+  .app-main {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 72;
+    width: min(86vw, 340px);
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    box-shadow: 20px 0 48px rgba(0, 0, 0, 0.26);
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      transform 0.18s var(--ease),
+      visibility 0.18s;
+  }
+
+  .app-main.is-sidebar-collapsed .sidebar {
+    display: flex;
+    transform: translateX(-105%);
+    visibility: hidden;
+    pointer-events: none;
+    box-shadow: none;
+  }
+
+  .sidebar-resizer {
+    display: none;
+  }
+
+  .mobile-sidebar-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 71;
+    display: block;
+    border: 0;
+    background: rgba(0, 0, 0, 0.38);
+    backdrop-filter: blur(2px);
+  }
+
+  .main {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .main-header {
+    height: calc(54px + env(safe-area-inset-top));
+    justify-content: flex-start;
+    padding:
+      env(safe-area-inset-top)
+      max(4px, env(safe-area-inset-right))
+      0
+      max(4px, env(safe-area-inset-left));
+    gap: 4px;
+  }
+
+  /* 收起侧栏的桌面端规则会提高 header 左内边距，手机端需要显式复位 */
+  .app-main.is-sidebar-collapsed .main-header {
+    padding-left: max(4px, env(safe-area-inset-left));
+    padding-right: max(4px, env(safe-area-inset-right));
+  }
+
+  .mobile-menu-button {
+    display: grid;
+    flex: none;
+  }
+
+  .mobile-theme-button {
+    display: grid;
+    flex: none;
+  }
+
+  .header-title {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .header-name {
+    max-width: 100%;
+    font-size: 15px;
+  }
+
+  .header-path,
+  .run-badge,
+  .header-browser-button,
+  .header-side-panel-button {
+    display: none;
+  }
+
+  .header-actions {
+    flex: none;
+    margin-left: auto;
+    gap: 2px;
+  }
+
+  .header-actions .icon-button,
+  .mobile-menu-button,
+  .mobile-theme-button {
+    width: 36px;
+    height: 36px;
+  }
+
+  .main-body {
+    min-height: 0;
+  }
+
+  .chat-column {
+    padding: 14px 13px 8px;
+  }
+
+  /* 手机浏览时只让对话区纵向滚动，避免长按或拖动消息内容 */
+  .chat-column {
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+    -webkit-user-select: none;
+  }
+
+  .chat-scroll,
+  .chat-column,
+  .chat-column * {
+    touch-action: pan-y;
+  }
+
+  .chat-column a,
+  .chat-column img {
+    -webkit-user-drag: none;
+    user-drag: none;
+  }
+
+  .chat-scroll {
+    overflow-x: hidden;
+    padding-bottom: 4px;
+  }
+
+  .composer-wrap {
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+    background: linear-gradient(to bottom, transparent, var(--bg-base) 18px);
+  }
+
+  .composer {
+    border-radius: 15px;
+  }
+
+  .composer-chips > .chip-wrap:first-child > .model-chip {
+    width: 34px;
+    min-width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .file-panel {
+    display: none;
+  }
+
+  .file-panel-resizer {
+    display: none;
+  }
+
+  .settings-overlay,
+  .settings-overlay.is-no-rail {
+    left: 0;
+    padding: 0;
+  }
+
+  .settings-overlay.is-plugin-modal {
+    padding: 0;
+  }
+
+  .settings-panel,
+  .settings-overlay.is-plugin-modal .settings-panel {
+    width: 100%;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .settings-head {
+    height: calc(48px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .settings-body {
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    width: 100%;
+    flex: none;
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 6px 8px;
+    border-right: 0;
+    border-bottom: 0.5px solid var(--border-2);
+  }
+
+  .settings-nav-item {
+    flex: none;
+    min-height: 36px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+
+  .settings-content {
+    padding: 16px 12px calc(28px + env(safe-area-inset-bottom));
+  }
+
+  .settings-row {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .mobile-access-head,
+  .mobile-access-remote,
+  .mobile-access-controls,
+  .mobile-access-connection,
+  .mobile-access-recovery {
+    width: 100%;
+  }
+
+  .mobile-access-remote {
+    align-items: flex-start;
+  }
+
+  .mobile-access-controls {
+    align-items: stretch;
+  }
+
+  .mobile-access-controls .btn-ghost {
+    flex: 1;
+    min-height: 36px;
+  }
+
+  .mobile-access-port {
+    flex: 1;
+  }
+
+  .mobile-access-port .settings-input {
+    width: 100%;
+  }
+
+  .welcome {
+    padding:
+      calc(28px + env(safe-area-inset-top))
+      20px
+      calc(28px + env(safe-area-inset-bottom));
+  }
+
+  .welcome-inner {
+    width: 100%;
+  }
+
+  .welcome-button {
+    width: 100%;
+    min-height: 46px;
+  }
+}
+
+@media (hover: none) {
+  .workspace-new,
+  .workspace-remove,
+  .session-actions,
+  .flat-session-actions,
+  .user-actions,
+  .assistant-actions {
+    opacity: 1;
+  }
+
+  .workspace-new,
+  .workspace-remove {
+    width: 30px;
+    height: 30px;
+  }
+
+  .workspace-item {
+    padding-right: 72px;
+  }
+
+  .workspace-new {
+    right: 34px;
+  }
+
+  .workspace-remove {
+    right: 2px;
   }
 }
