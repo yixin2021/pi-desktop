@@ -121,13 +121,29 @@ exports.default = async function afterPack(context) {
 
   // electron-builder 的 ad-hoc 签名默认用 "Electron" 作为签名标识，
   // 与 Info.plist 的 CFBundleIdentifier 不一致时 macOS 会拒绝系统通知
-  // （UNErrorDomain error 1）。这里统一按 bundle id 重新 ad-hoc 签名。
+  // （UNErrorDomain error 1）。先保留嵌套组件各自的标识重签，
+  // 再用应用 bundle id 重签主包，避免 Framework 的脚手架签名与资源封装不一致。
   if (process.platform === 'darwin') {
     try {
-      // 不用 --deep：嵌套的 framework/helper 保留各自标识，只重签主包
-      execFileSync('codesign', ['--force', '--sign', '-', '--identifier', context.packager.appInfo.id, appPath], {
-        stdio: 'pipe'
-      })
+      const frameworks = join(appPath, 'Contents', 'Frameworks')
+      for (const entry of readdirSync(frameworks, { withFileTypes: true })) {
+        if (
+          !entry.isDirectory() ||
+          (!entry.name.endsWith('.framework') && !entry.name.endsWith('.app'))
+        ) {
+          continue
+        }
+        execFileSync(
+          'codesign',
+          ['--force', '--deep', '--sign', '-', join(frameworks, entry.name)],
+          { stdio: 'pipe' }
+        )
+      }
+      execFileSync(
+        'codesign',
+        ['--force', '--sign', '-', '--identifier', context.packager.appInfo.id, appPath],
+        { stdio: 'pipe' }
+      )
       console.log(`[sign] 已按 ${context.packager.appInfo.id} 重新 ad-hoc 签名`)
     } catch (error) {
       console.warn(`[sign] 重新签名失败（通知可能不可用）: ${String(error)}`)
