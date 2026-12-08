@@ -614,6 +614,24 @@ function plainTextForTrace(text: string, limit = 160): string {
     .slice(0, limit)
 }
 
+/** 系统通知正文：取当前轮最后一条助手消息，压成适合通知展示的一行 */
+function lastAssistantNotification(messages: UiItem[], startIndex: number, limit = 140): string {
+  for (let index = messages.length - 1; index >= Math.max(0, startIndex); index -= 1) {
+    const item = messages[index]
+    if (item.kind !== 'assistant') continue
+    const text = String(item.text ?? '')
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/```[^\n]*\n?/g, ' ')
+      .replace(/[*_~`#>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!text) continue
+    return text.length > limit ? `${text.slice(0, Math.max(0, limit - 1)).trimEnd()}…` : text
+  }
+  return ''
+}
+
 /** 结果摘要：轨迹列表里给一行，详细内容去详情面板看 */
 function summarizeResult(output: string | undefined, isError: boolean | undefined, limit = 140): string {
   const text = (output ?? '').replace(/\s+/g, ' ').trim()
@@ -1776,14 +1794,15 @@ export const useAppStore = create<AppState>((set, get) => {
             const slice = get().slices[workspace]
             const file = slice?.session?.file ?? null
             if (file && !event.aborted && !continued && !isLookingAt(workspace, file)) {
+              const reply = lastAssistantNotification(slice?.messages ?? [], slice?.runStartIndex ?? 0)
               get().markSessionUnread(workspace, file)
               notifyDesktop({
                 kind: 'run-end',
                 title: get().locale === 'en' ? 'Session finished' : '会话已完成',
                 body:
                   get().locale === 'en'
-                    ? `${workspaceName(workspace)} · ${slice?.session?.name ?? 'Session finished'}`
-                    : `${workspaceName(workspace)} · ${slice?.session?.name ?? '会话已跑完'}`,
+                    ? `${workspaceName(workspace)} · ${reply || slice?.session?.name || 'Session finished'}`
+                    : `${workspaceName(workspace)} · ${reply || slice?.session?.name || '会话已跑完'}`,
                 workspace,
                 sessionFile: file
               })
