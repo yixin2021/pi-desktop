@@ -2453,11 +2453,15 @@ const SHORTCUTS: Array<{ keys: string[]; label: string; hint?: string }> = [
 ]
 
 function ShortcutsTab(): ReactElement {
+  const shortcuts =
+    window.pi.runtime === 'web'
+      ? SHORTCUTS.filter((item) => item.label !== '打开内置浏览器')
+      : SHORTCUTS
   return (
     <>
       <SectionHead title="快捷键" hint="全局快捷键与命令面板说明" />
       <div className="settings-list">
-        {SHORTCUTS.map((item) => (
+        {shortcuts.map((item) => (
           <div className="settings-row" key={item.label}>
             <div className="settings-row-main">
               <div className="settings-row-title">{item.label}</div>

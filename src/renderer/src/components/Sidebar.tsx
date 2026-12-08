@@ -45,6 +45,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
   const retrySessions = useAppStore((state) => state.retrySessions)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const setRecentWorkspaces = useAppStore((state) => state.setRecentWorkspaces)
+  const openSettings = useAppStore((state) => state.openSettings)
 
   const allSessions = useAppStore((state) => state.allSessions)
   const sessionsLoaded = useAppStore((state) => state.sessionsLoaded)
@@ -645,6 +646,17 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
           {sidebarMode === 'grouped' && scratchWorkspace ? (
             renderWorkspaceGroup(scratchWorkspace, { scratch: true })
           ) : null}
+        </div>
+
+        <div className="sidebar-web-tools">
+          <button type="button" onClick={() => openSettings('plugin-manage')}>
+            <Icon name="box" size={15} />
+            <span>插件</span>
+          </button>
+          <button type="button" onClick={() => openSettings('general')}>
+            <Icon name="gear" size={15} />
+            <span>设置</span>
+          </button>
         </div>
 
       {menu ? (

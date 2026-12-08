@@ -22,16 +22,18 @@ interface FilePanelProps {
 export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): ReactElement | null {
   // 侧边栏状态按会话保存：切换会话时各自保留自己的标签和视图
   const panel = useAppStore((state) => state.panelState())
+  const webRuntime = window.pi.runtime === 'web'
   const open = panel.open
-  const sidePanelView = panel.view
+  // Web 版只提供文件面板，不暴露终端和内置浏览器
+  const sidePanelView = webRuntime ? 'files' : panel.view
   const setSidePanelView = useAppStore((state) => state.setSidePanelView)
   const filesTabOpen = panel.filesTabOpen
   const browserTabOpen = panel.browserTabOpen
   const allTerminalTabs = useAppStore((state) => state.terminalTabs)
   const owner = useAppStore((state) => state.panelKey())
   const terminalTabs = useMemo(
-    () => allTerminalTabs.filter((tab) => tab.owner === owner),
-    [allTerminalTabs, owner]
+    () => (webRuntime ? [] : allTerminalTabs.filter((tab) => tab.owner === owner)),
+    [allTerminalTabs, owner, webRuntime]
   )
   const activeTerminalId = panel.activeTerminalId
   const closeSidePanelTab = useAppStore((state) => state.closeSidePanelTab)
@@ -151,7 +153,8 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
   // 选区靠近面板顶部时把浮层放到下方，避免压住标签栏
   const selectionBelow = !!selection && selection.y < 120
   const isHome = sidePanelView === 'home'
-  const hasTabs = filesTabOpen || openFiles.length > 0 || terminalTabs.length > 0 || browserTabOpen
+  const hasTabs =
+    filesTabOpen || openFiles.length > 0 || (!webRuntime && (terminalTabs.length > 0 || browserTabOpen))
   const showHeader = !isHome || hasTabs
 
   const toggleDir = (path: string): void => {
@@ -348,7 +351,7 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
                 </button>
               </div>
             ))}
-            {browserTabOpen ? (
+            {!webRuntime && browserTabOpen ? (
               <div className={`file-tab ${sidePanelView === 'browser' ? 'is-active' : ''}`}>
                 <button className="file-tab-label" type="button" onClick={() => setSidePanelView('browser')}>
                   <Icon name="globe" size={12} />
@@ -367,14 +370,16 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
                 </button>
               </div>
             ) : null}
-            <button
-              className={`file-tab-add ${isHome ? 'is-active' : ''}`}
-              type="button"
-              title="新建标签页"
-              onClick={() => setSidePanelView('home')}
-            >
-              <Icon name="plus" size={13} />
-            </button>
+            {webRuntime ? null : (
+              <button
+                className={`file-tab-add ${isHome ? 'is-active' : ''}`}
+                type="button"
+                title="新建标签页"
+                onClick={() => setSidePanelView('home')}
+              >
+                <Icon name="plus" size={13} />
+              </button>
+            )}
           </div>
           <div className="file-panel-actions">
             {/* 当前文件交给设置里的默认编辑器 */}
@@ -414,7 +419,7 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
       ) : null}
 
       {/* 所有会话的终端都保持挂载：切换会话或项目时进程不中断，切回来原样恢复 */}
-      {allTerminalTabs.map((tab) => {
+      {webRuntime ? null : allTerminalTabs.map((tab) => {
         const visible =
           open &&
           sidePanelView === 'terminal' &&
@@ -464,7 +469,12 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
             ) : preview.error ? (
               <div className="file-panel-empty is-error">{preview.error}</div>
             ) : (
-              <FileViewer preview={preview} path={activeFile} onSelectText={onSelectText} />
+              <FileViewer
+                preview={preview}
+                path={activeFile}
+                workspaceRoot={workspace}
+                onSelectText={onSelectText}
+              />
             )}
           </div>
         ) : (

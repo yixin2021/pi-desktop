@@ -4,6 +4,23 @@ import remarkGfm from 'remark-gfm'
 import { useAppStore } from '../store/app-store'
 import { Icon } from './Icon'
 
+function resolveImageSource(src: string | undefined, imageBasePath: string | undefined): string | undefined {
+  if (!src || !imageBasePath) return src
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(src)) return src
+  try {
+    const base = imageBasePath.replace(/\\/g, '/')
+    const directory = base.slice(0, base.lastIndexOf('/') + 1)
+    const resolved = new URL(src, `file://${directory.startsWith('/') ? '' : '/'}${directory}`)
+    if (resolved.protocol !== 'file:') return src
+    let path = decodeURIComponent(resolved.pathname)
+    // Windows file URL 会带一个前导 slash，本地路径本身不需要
+    if (/^\/[a-z]:\//i.test(path)) path = path.slice(1)
+    return `/api/workspace-raw?path=${encodeURIComponent(path)}`
+  } catch {
+    return src
+  }
+}
+
 function CodeBlock({ children }: { children?: ReactNode }): ReactElement {
   const [copied, setCopied] = useState(false)
   const child = Array.isArray(children) ? children[0] : children
@@ -34,7 +51,14 @@ function CodeBlock({ children }: { children?: ReactNode }): ReactElement {
   )
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }): ReactElement {
+export const Markdown = memo(function Markdown({
+  text,
+  imageBasePath
+}: {
+  text: string
+  /** Web 文件预览：把相对图片解析到工作区文件接口 */
+  imageBasePath?: string
+}): ReactElement {
   return (
     <div className="markdown">
       <ReactMarkdown
@@ -59,6 +83,13 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
             >
               {children}
             </a>
+          ),
+          img: ({ node: _node, src, ...props }) => (
+            <img
+              {...props}
+              src={resolveImageSource(src, imageBasePath)}
+              loading={imageBasePath ? 'lazy' : undefined}
+            />
           )
         }}
       >

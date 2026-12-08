@@ -4,6 +4,7 @@ import App from './App'
 import { installWebBridge } from './web-bridge'
 import './styles/tokens.css'
 import './styles/app.css'
+import './styles/web.css'
 
 installWebBridge()
 document.documentElement.dataset.runtime = window.pi.runtime

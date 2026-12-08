@@ -17,6 +17,7 @@ import { ArchiveUndoNotice } from './components/ArchiveUndoNotice'
 import { CommandPalette } from './components/CommandPalette'
 import { ApprovalDock } from './components/ApprovalDock'
 import { PiLogo } from './components/PiLogo'
+import { WorkspacePicker } from './components/WorkspacePicker'
 import { collectArtifacts } from './lib/artifacts'
 
 const MOBILE_THEME_SEQUENCE: ThemeMode[] = ['system', 'light', 'dark']
@@ -32,6 +33,7 @@ const MOBILE_THEME_ICONS: Record<ThemeMode, string> = {
 }
 
 function Header(): ReactElement {
+  const webRuntime = window.pi.runtime === 'web'
   const active = useAppStore((state) => state.active)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
@@ -121,17 +123,19 @@ function Header(): ReactElement {
             运行中
           </span>
         ) : null}
-        <button
-          className={`icon-button header-browser-button ${browserPanelOpen ? 'is-active' : ''}`}
-          type="button"
-          title="内置浏览器"
-          onClick={() => {
-            if (browserPanelOpen) closeSidePanel()
-            else openBrowser()
-          }}
-        >
-          <Icon name="globe" size={18} />
-        </button>
+        {webRuntime ? null : (
+          <button
+            className={`icon-button header-browser-button ${browserPanelOpen ? 'is-active' : ''}`}
+            type="button"
+            title="内置浏览器"
+            onClick={() => {
+              if (browserPanelOpen) closeSidePanel()
+              else openBrowser()
+            }}
+          >
+            <Icon name="globe" size={18} />
+          </button>
+        )}
         {/* 主区域视图切换：收进一个三点菜单，紧靠右侧侧边栏按钮 */}
         <div className="header-view" ref={viewMenuRef}>
           <button
@@ -249,6 +253,7 @@ function Welcome(): ReactElement {
 }
 
 export default function App(): ReactElement {
+  const webRuntime = window.pi.runtime === 'web'
   const init = useAppStore((state) => state.init)
   const openNewSession = useAppStore((state) => state.openNewSession)
   const focusComposer = useAppStore((state) => state.focusComposer)
@@ -313,7 +318,8 @@ export default function App(): ReactElement {
         toggleSidebar()
       } else if (mod && key === 'j') {
         event.preventDefault()
-        openSidePanel('home')
+        if (webRuntime) toggleFilePanel()
+        else openSidePanel('home')
       } else if (mod && event.shiftKey && key === 'l') {
         event.preventDefault()
         focusComposer()
@@ -330,9 +336,17 @@ export default function App(): ReactElement {
         event.preventDefault()
         setMainView('artifacts')
       } else if (mod && key === '`') {
+        if (webRuntime) {
+          event.preventDefault()
+          return
+        }
         event.preventDefault()
         openSidePanel('terminal')
       } else if (mod && event.shiftKey && key === 'b') {
+        if (webRuntime) {
+          event.preventDefault()
+          return
+        }
         event.preventDefault()
         openBrowser()
       }
@@ -346,7 +360,8 @@ export default function App(): ReactElement {
     openBrowser,
     toggleFilePanel,
     toggleSidebar,
-    setMainView
+    setMainView,
+    webRuntime
   ])
 
   if (!initialized) return <div className="boot-splash" />
@@ -358,6 +373,7 @@ export default function App(): ReactElement {
         </div>
         <SettingsPanel />
         <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
+        {webRuntime ? <WorkspacePicker /> : null}
         <UpdateNotice />
         <ArchiveUndoNotice />
       </div>
@@ -405,6 +421,7 @@ export default function App(): ReactElement {
       </div>
       <SelectionQuote />
       <SettingsPanel />
+      {webRuntime ? <WorkspacePicker /> : null}
       <ToolsDialog />
       <UpdateNotice />
       <ArchiveUndoNotice />

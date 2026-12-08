@@ -4,9 +4,11 @@ import type {
   HostCommand,
   HostEnvelope,
   MobileAccessInfo,
+  NotifyTarget,
   PiBridge,
   RefFileData
 } from '../../shared/protocol'
+import { pickPath } from './lib/workspace-picker'
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const MAX_TEXT_BYTES = 256 * 1024
@@ -84,8 +86,11 @@ function webMobileAccessInfo(): MobileAccessInfo {
 export function installWebBridge(): void {
   if (window.pi) return
   document.documentElement.dataset.runtime = 'web'
+  document.title = 'pi-web'
 
   const hostListeners = new Set<(envelope: HostEnvelope) => void>()
+  const notifyClickListeners = new Set<(target: NotifyTarget) => void>()
+
   let reconnectTimer: number | null = null
   let reconnectDelay = 1000
   const connectEvents = (): void => {
@@ -136,11 +141,11 @@ export function installWebBridge(): void {
       return () => hostListeners.delete(listener)
     },
     terminalStart(): Promise<string> {
-      return Promise.reject(new Error('手机浏览器暂不支持内置终端'))
+      return Promise.reject(new Error('Web 版不支持内置终端'))
     },
-    terminalWrite() {},
-    terminalResize() {},
-    terminalStop() {},
+    terminalWrite(): void {},
+    terminalResize(): void {},
+    terminalStop(): void {},
     onTerminalData() {
       return () => undefined
     },
@@ -148,7 +153,7 @@ export function installWebBridge(): void {
       return () => undefined
     },
     async pickWorkspace(): Promise<string | null> {
-      const path = window.prompt('输入电脑上的项目绝对路径')
+      const path = await pickPath('workspace')
       if (!path?.trim()) return null
       const result = await api<{ ok: boolean; path?: string }>('/api/workspace/validate', {
         method: 'POST',
@@ -166,14 +171,32 @@ export function installWebBridge(): void {
         body: JSON.stringify({ workspace })
       })
     },
-    openPath(): Promise<string | null> {
-      return Promise.resolve('手机浏览器不能打开电脑上的文件')
+    async openPath(path: string): Promise<string | null> {
+      const result = await api<{ ok: boolean; error?: string }>('/api/open-path', {
+        method: 'POST',
+        body: JSON.stringify({ path })
+      })
+      return result.ok ? (result.error ?? null) : (result.error ?? '打开失败')
     },
-    showInFolder(): Promise<string | null> {
-      return Promise.resolve('手机浏览器不能定位电脑上的文件')
+    async showInFolder(path: string): Promise<string | null> {
+      const result = await api<{ ok: boolean; error?: string }>('/api/show-in-folder', {
+        method: 'POST',
+        body: JSON.stringify({ path })
+      })
+      return result.ok ? null : (result.error ?? '定位失败')
     },
-    pickDirectory(): Promise<string | null> {
-      return Promise.resolve(null)
+    async pickDirectory(): Promise<string | null> {
+      const path = await pickPath('directory')
+      if (!path?.trim()) return null
+      const result = await api<{ ok: boolean; path: string }>('/api/path/validate', {
+        method: 'POST',
+        body: JSON.stringify({ path: path.trim() })
+      })
+      if (!result.ok) {
+        window.alert('目录不存在，或当前账号没有访问权限')
+        return null
+      }
+      return result.path
     },
     async listSystemFonts(): Promise<string[]> {
       return api<string[]>('/api/fonts')
@@ -185,8 +208,11 @@ export function installWebBridge(): void {
       const files = await pickFiles()
       return Promise.all(files.map(fileToRef))
     },
-    readRefFiles(): Promise<RefFileData[]> {
-      return Promise.resolve([])
+    async readRefFiles(paths: string[]): Promise<RefFileData[]> {
+      return api<RefFileData[]>('/api/ref-files', {
+        method: 'POST',
+        body: JSON.stringify({ paths })
+      })
     },
     async readClipboardImage(): Promise<RefFileData | null> {
       try {
@@ -255,13 +281,7 @@ export function installWebBridge(): void {
     async browserAction() {},
     browserLayout() {},
     async browserGetState(): Promise<BrowserState> {
-      return {
-        url: '',
-        title: '',
-        loading: false,
-        canGoBack: false,
-        canGoForward: false
-      }
+      return { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
     },
     onBrowserState() {
       return () => undefined
@@ -273,23 +293,41 @@ export function installWebBridge(): void {
       return api('/api/info')
     },
     async exportDiagnostics() {
-      return { path: null, error: '手机浏览器不能导出电脑上的诊断文件' }
+      return api<{ path: string | null }>('/api/diagnostics', {
+        method: 'POST',
+        body: '{}'
+      })
     },
     notify(input) {
       if (typeof Notification === 'undefined') return
+      const show = (): void => {
+        const notification = new Notification(input.title, { body: input.body })
+        notification.onclick = () => {
+          window.focus()
+          for (const listener of notifyClickListeners) {
+            listener({
+              kind: input.kind,
+              workspace: input.workspace,
+              sessionFile: input.sessionFile
+            })
+          }
+          notification.close()
+        }
+      }
       if (Notification.permission === 'granted') {
-        new Notification(input.title, { body: input.body })
+        show()
       } else if (Notification.permission !== 'denied') {
         void Notification.requestPermission().then((permission) => {
-          if (permission === 'granted') new Notification(input.title, { body: input.body })
+          if (permission === 'granted') show()
         })
       }
     },
-    onNotifyClick() {
-      return () => undefined
+    onNotifyClick(listener) {
+      notifyClickListeners.add(listener)
+      return () => notifyClickListeners.delete(listener)
     },
     setBadgeCount(count: number): void {
-      document.title = count > 0 ? `(${count}) Pi Harness` : 'Pi Harness'
+      document.title = count > 0 ? `(${count}) pi-web` : 'pi-web'
     },
     async checkForUpdates() {
       const info = await api<{ version: string }>('/api/info')

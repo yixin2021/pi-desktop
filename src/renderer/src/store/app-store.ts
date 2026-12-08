@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Locale } from '../lib/i18n'
+import { isHtmlPreviewPath, openWebHtmlPreview } from '../lib/web-preview'
 import type {
   ApprovalRequest,
   ArchivedSession,
@@ -37,6 +38,10 @@ const MOBILE_THEME_KEY = 'pi-harness-mobile-theme'
 
 export function isMobileWeb(): boolean {
   return window.pi.runtime === 'web' && window.matchMedia('(max-width: 760px)').matches
+}
+
+export function isWebRuntime(): boolean {
+  return window.pi.runtime === 'web'
 }
 
 function readMobileTheme(): ThemeMode | null {
@@ -2443,6 +2448,16 @@ export const useAppStore = create<AppState>((set, get) => {
 
     toggleFilePanel() {
       if (isMobileWeb()) return
+      if (isWebRuntime()) {
+        const panel = get().panelState()
+        if (panel.open) {
+          get().closeSidePanel()
+          return
+        }
+        get().updatePanel({ open: true, view: 'files', filesTabOpen: true, activeFile: null })
+        if (get().treeEntries[''] === undefined) get().loadTree('')
+        return
+      }
       const panel = get().panelState()
       if (panel.open) {
         get().closeSidePanel()
@@ -2472,6 +2487,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     toggleTerminal() {
+      if (isWebRuntime()) return
       const panel = get().panelState()
       if (panel.open && panel.view === 'terminal') {
         get().closeSidePanel()
@@ -2482,6 +2498,11 @@ export const useAppStore = create<AppState>((set, get) => {
 
     openSidePanel(view = 'home') {
       if (isMobileWeb()) return
+      if (isWebRuntime()) {
+        get().updatePanel({ open: true, view: 'files', filesTabOpen: true, activeFile: null })
+        if (get().treeEntries[''] === undefined) get().loadTree('')
+        return
+      }
       if (view === 'home') {
         get().updatePanel({ open: true, view: 'home' })
         return
@@ -2511,6 +2532,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openTerminalTab() {
+      if (isWebRuntime()) return
       const workspace = get().active
       if (!workspace) return
       const state = get()
@@ -2538,7 +2560,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openBrowser(url) {
-      if (isMobileWeb()) {
+      if (isWebRuntime()) {
         if (url) void window.pi.openExternal(url)
         return
       }
@@ -2741,6 +2763,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openFilePanel(path) {
+      if (path && isHtmlPreviewPath(path) && openWebHtmlPreview(path, get().active)) return
       if (isMobileWeb()) return
       const workspace = get().active
       if (!workspace) return

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { CodeFold, FilePreview } from '../../../shared/protocol'
 import { computeFolds, isFoldable } from '../lib/folds'
 import { highlightCode, languageOf } from '../lib/highlight'
+import { absolutePreviewPath, isHtmlPreviewPath } from '../lib/web-preview'
 import { Icon } from './Icon'
 import { Markdown } from './Markdown'
 
@@ -9,6 +10,8 @@ interface FileViewerProps {
   preview: FilePreview
   /** 用于判断语言与 Markdown 的文件路径 */
   path: string
+  /** 当前工作区根目录，用于解析 Markdown 里的相对图片 */
+  workspaceRoot?: string | null
   onSelectText?: (event: React.MouseEvent<HTMLElement>) => void
 }
 
@@ -129,15 +132,57 @@ function CodeView({
   )
 }
 
-export function FileViewer({ preview, path, onSelectText }: FileViewerProps): ReactElement {
+export function FileViewer({
+  preview,
+  path,
+  workspaceRoot,
+  onSelectText
+}: FileViewerProps): ReactElement {
   const isMarkdown = /\.(md|mdx|markdown)$/i.test(path)
-  const isHtml = /\.(html?|xhtml)$/i.test(path)
+  const isHtml = isHtmlPreviewPath(path)
   const canPreview = isMarkdown || isHtml
   const [mode, setMode] = useState<'preview' | 'source'>(canPreview ? 'preview' : 'source')
+  const isWeb = window.pi.runtime === 'web'
+  const [htmlUrl, setHtmlUrl] = useState<string | null>(null)
+  const [htmlError, setHtmlError] = useState<string | null>(null)
 
   useEffect(() => {
     setMode(canPreview ? 'preview' : 'source')
   }, [canPreview, path])
+
+  // Web 端 HTML 预览走服务端独立路径：脚本可执行，相对资源按文件目录解析
+  useEffect(() => {
+    if (!isWeb || !isHtml) {
+      setHtmlUrl(null)
+      setHtmlError(null)
+      return
+    }
+    let cancelled = false
+    setHtmlUrl(null)
+    setHtmlError(null)
+    void fetch('/api/html-preview', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: absolutePreviewPath(preview.path, workspaceRoot) })
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await response.text())
+        return (await response.json()) as { url?: string }
+      })
+      .then((data) => {
+        if (cancelled) return
+        if (data.url) setHtmlUrl(data.url)
+        else setHtmlError('无法生成预览链接')
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setHtmlError(String(error instanceof Error ? error.message : error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isWeb, isHtml, preview.path, workspaceRoot])
 
   const content = preview.content ?? ''
   const language = languageOf(path)
@@ -176,16 +221,37 @@ export function FileViewer({ preview, path, onSelectText }: FileViewerProps): Re
         <div className="file-panel-empty">二进制文件，无法预览</div>
       ) : mode === 'preview' && isMarkdown ? (
         <div className="file-markdown" data-no-i18n>
-          <Markdown text={content} />
+          <Markdown
+            text={content}
+            imageBasePath={
+              window.pi.runtime === 'web'
+                ? absolutePreviewPath(preview.path, workspaceRoot)
+                : undefined
+            }
+          />
         </div>
       ) : mode === 'preview' && isHtml ? (
-        <iframe
-          className="file-html"
-          title={preview.path}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          srcDoc={content}
-        />
+        isWeb ? (
+          htmlUrl ? (
+            <iframe
+              className="file-html"
+              title={preview.path}
+              sandbox="allow-scripts"
+              referrerPolicy="no-referrer"
+              src={htmlUrl}
+            />
+          ) : (
+            <div className="file-panel-empty">{htmlError ?? '正在加载预览…'}</div>
+          )
+        ) : (
+          <iframe
+            className="file-html"
+            title={preview.path}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={content}
+          />
+        )
       ) : (
         <CodeView code={content} path={path} onSelectText={onSelectText} />
       )}
