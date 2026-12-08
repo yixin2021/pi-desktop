@@ -131,11 +131,13 @@ function CodeView({
 
 export function FileViewer({ preview, path, onSelectText }: FileViewerProps): ReactElement {
   const isMarkdown = /\.(md|mdx|markdown)$/i.test(path)
-  const [mode, setMode] = useState<'preview' | 'source'>(isMarkdown ? 'preview' : 'source')
+  const isHtml = /\.(html?|xhtml)$/i.test(path)
+  const canPreview = isMarkdown || isHtml
+  const [mode, setMode] = useState<'preview' | 'source'>(canPreview ? 'preview' : 'source')
 
   useEffect(() => {
-    setMode(/\.(md|mdx|markdown)$/i.test(path) ? 'preview' : 'source')
-  }, [path])
+    setMode(canPreview ? 'preview' : 'source')
+  }, [canPreview, path])
 
   const content = preview.content ?? ''
   const language = languageOf(path)
@@ -146,8 +148,12 @@ export function FileViewer({ preview, path, onSelectText }: FileViewerProps): Re
         <span className="file-panel-name">{path.split('/').pop()}</span>
         <span className="file-panel-path mono">{preview.path}</span>
         <span className="file-lang">{language}</span>
-        {isMarkdown ? (
-          <span className="file-mode-switch" role="group" aria-label="Markdown 显示模式">
+        {canPreview ? (
+          <span
+            className="file-mode-switch"
+            role="group"
+            aria-label={isHtml ? 'HTML 显示模式' : 'Markdown 显示模式'}
+          >
             <button
               className={mode === 'preview' ? 'is-active' : ''}
               type="button"
@@ -172,6 +178,14 @@ export function FileViewer({ preview, path, onSelectText }: FileViewerProps): Re
         <div className="file-markdown" data-no-i18n>
           <Markdown text={content} />
         </div>
+      ) : mode === 'preview' && isHtml ? (
+        <iframe
+          className="file-html"
+          title={preview.path}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          srcDoc={content}
+        />
       ) : (
         <CodeView code={content} path={path} onSelectText={onSelectText} />
       )}

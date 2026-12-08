@@ -155,6 +155,7 @@ const DICT: Record<string, string> = {
   预览: 'Preview',
   源码: 'Source',
   'Markdown 显示模式': 'Markdown display mode',
+  'HTML 显示模式': 'HTML display mode',
   全屏查看: 'Fullscreen',
   退出全屏: 'Exit fullscreen',
   跳到最新: 'Jump to latest',

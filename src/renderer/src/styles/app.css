@@ -7211,6 +7211,13 @@ body.is-sidebar-resizing {
   padding: 12px 18px 24px;
   user-select: text;
 }
+.file-html {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
 
 /* highlight.js 主题：只用语义色，浅色/深色共用一套 */
 .hljs-comment,
