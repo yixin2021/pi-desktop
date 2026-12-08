@@ -21,6 +21,36 @@ extensions and session history keep using `~/.pi/agent`.
 The UI is built around light/dark themes, 0.5px hairlines, compact density, and a single accent color
 used only for focus and send.
 
+## Subagents and execution trace
+
+Delegated work and the path that produced a result stay attached to the session instead of disappearing
+into raw tool output.
+
+### Subagents
+
+- Type `@` and choose **Subagents**, or let the model call its subagent tool, to start a delegated run.
+- The **Subagents** view lists every run in the current session with its agent, status, duration, task,
+  token usage, changed-file and command counts, and model.
+- A run detail shows its task, changed files, commands, residual risks, review findings, diff summary and
+  notes. Tabs expose the final result, execution transcript and original input.
+- Subagent tool cards and the in-chat subagent strip update while work is running and link directly to
+  the matching run detail.
+
+![Subagent run detail with execution summary, changed files, commands and review findings](docs/screenshots/en-subagents.png)
+
+### Execution trace
+
+- Open the **Trace** view from the header view menu, the Trace action on an assistant reply, or
+  `Cmd+Shift+2` (`Ctrl+Shift+2` outside macOS).
+- The overview summarizes turns, tool calls, failures, subagents, changed files, tokens, optional cost
+  and total time.
+- **By turn** groups the goal, final result, subagents, changed files, tool steps and collapsed
+  thinking/intermediate replies. **Timeline** shows the same events as a per-turn Gantt-style view.
+- Filter to errors, files, subagents or approvals. Select an event to inspect its timing, parameters and
+  output, jump back to the corresponding chat message, or open the linked subagent run.
+
+![Execution trace grouped by turn with statistics, filters, tool steps and subagent results](docs/screenshots/en-trace.png)
+
 ## Mobile browser access
 
 Pi Harness can serve its responsive interface to a phone browser. Enable it from
