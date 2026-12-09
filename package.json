@@ -21,6 +21,7 @@
     "web:start": "node out/web-server/index.cjs",
     "web": "npm run web:build && npm run web:start",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "node --test tests",
     "smoke": "ELECTRON_RUN_AS_NODE=1 electron scripts/pi-smoke.mjs",
     "icon": "electron scripts/make-icon.cjs build/icon.png && bash scripts/build-icns.sh",
     "prepare:cloudflared": "node scripts/prepare-cloudflared.mjs",

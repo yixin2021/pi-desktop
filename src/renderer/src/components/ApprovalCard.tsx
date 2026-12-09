@@ -58,9 +58,11 @@ export function ApprovalCard({
         <button className="btn btn-ghost" type="button" onClick={() => decide(request.requestId, 'deny', active ?? undefined)}>
           拒绝
         </button>
-        <button className="btn btn-ghost" type="button" onClick={() => decide(request.requestId, 'always', active ?? undefined)}>
-          本会话内始终允许 {request.toolName}
-        </button>
+        {request.canAlwaysAllow ? (
+          <button className="btn btn-ghost" type="button" onClick={() => decide(request.requestId, 'always', active ?? undefined)}>
+            {request.alwaysLabel ?? '本会话内始终允许'}
+          </button>
+        ) : null}
         <button className="btn btn-primary" type="button" onClick={() => decide(request.requestId, 'once', active ?? undefined)}>
           允许一次
         </button>

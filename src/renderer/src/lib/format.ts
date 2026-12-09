@@ -1,4 +1,5 @@
 import type { Locale } from './i18n'
+import type { SubagentRun } from '../../../shared/protocol'
 
 /** 日期时间格式化使用的区域设置，跟随界面语言 */
 export function dateLocale(locale: Locale): string {
@@ -23,4 +24,11 @@ export function formatTokens(value: number): string {
     return `${k >= 99.95 ? Math.round(k) : k.toFixed(1)}k`
   }
   return String(Math.round(n))
+}
+
+/** 运行中的子代理只有 totalTokens；终态产物才有 usage 明细 */
+export function subagentTokenCount(run: SubagentRun): number | null {
+  if (typeof run.totalTokens === 'number' && run.totalTokens > 0) return run.totalTokens
+  if (run.usage) return run.usage.input + run.usage.output
+  return null
 }

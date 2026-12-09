@@ -47,8 +47,8 @@ const PERMISSION_LABELS: Record<PermissionMode, string> = {
 
 const PERMISSION_HINTS: Record<PermissionMode, string> = {
   ask: '每次敏感操作前都先问你',
-  auto: '自动放行，破坏性命令仍会拦截',
-  full: '不再询问，也不再拦截'
+  auto: 'AI 先审一遍，拿不准再问你',
+  full: 'Shell 不再询问；文件工具仍限制在工作区'
 }
 
 const PERMISSION_ORDER: PermissionMode[] = ['ask', 'auto', 'full']
@@ -345,9 +345,9 @@ function PermissionMenu(): ReactElement {
               <Icon name="alert" size={15} /> 开启完全权限？
             </div>
             <div className="confirm-body permission-risk">
-              <p>开启后，pi 执行任何操作都不再询问你，也不再拦截命令和文件路径。</p>
+              <p>开启后，Shell 命令不再询问你；文件工具仍限制在当前工作区，且不能写入受保护的配置目录。</p>
               <ul>
-                <li>读取、修改或删除本机任意位置的文件</li>
+                <li>通过终端命令读取、修改或删除本机任意位置的文件</li>
                 <li>执行终端命令、安装软件、更改系统设置</li>
                 <li>联网访问网站，并通过已连接的应用和插件发送数据</li>
               </ul>
@@ -665,6 +665,18 @@ const BUILTIN_COMMANDS = [
   { id: 'settings', label: '/settings', desc: '打开设置' }
 ]
 
+const PLAN_AT_ALIASES = ['plan', '计划', '计划模式', '模式', '规划']
+
+/** @ 计划模式别名：单字母仍然走文件搜索，避免 @p 之类的输入被拦截 */
+function matchesPlanAtQuery(query: string): boolean {
+  const normalized = query.trim().toLowerCase()
+  if (!normalized) return false
+  return PLAN_AT_ALIASES.some((alias) => {
+    if (/^[a-z]/i.test(alias) && normalized.length < 2) return false
+    return alias.toLowerCase().startsWith(normalized)
+  })
+}
+
 export function Composer(): ReactElement {
   const sendPrompt = useAppStore((state) => state.sendPrompt)
   const abort = useAppStore((state) => state.abort)
@@ -682,6 +694,13 @@ export function Composer(): ReactElement {
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
   const [dragging, setDragging] = useState(false)
   const streaming = useAppStore((state) => (state.active ? state.slices[state.active]?.streaming ?? false : false))
+  const planMode = useAppStore((state) =>
+    state.active ? state.slices[state.active]?.planMode ?? false : false
+  )
+  const setPlanMode = useAppStore((state) => state.setPlanMode)
+  const plan = useAppStore((state) => (state.active ? state.slices[state.active]?.plan ?? null : null))
+  const setMainView = useAppStore((state) => state.setMainView)
+  const confirmPlan = useAppStore((state) => state.confirmPlan)
   const sessionId = useAppStore((state) => (state.active ? state.slices[state.active]?.session?.id ?? null : null))
   const text = useAppStore((state) => state.composerDraft)
   const setText = useAppStore((state) => state.setComposerDraft)
@@ -804,15 +823,28 @@ export function Composer(): ReactElement {
               key: 'at-group-files',
               kind: 'at-group' as const,
               label: '文件',
-              desc: '引用项目里的文件或目录'
+              desc: '引用项目里的文件或目录',
+              keywords: 'file files 文件 目录'
             },
             {
               key: 'at-group-subagents',
               kind: 'at-group' as const,
               label: '子代理',
-              desc: '让指定的子代理接手这段任务'
+              desc: '让指定的子代理接手这段任务',
+              keywords: 'subagent agent 子代理'
+            },
+            {
+              key: 'at-plan-mode',
+              kind: 'plan-mode' as const,
+              label: planMode ? '取消计划模式' : '计划模式',
+              desc: planMode ? '关闭计划模式，恢复直接执行' : '先只读检查并给出计划，确认后再执行',
+              keywords: 'plan plan mode 计划 模式 规划'
             }
-          ].filter((item) => !atQuery || `${item.label} ${item.desc}`.includes(atQuery))
+          ].filter(
+            (item) =>
+              !atQuery ||
+              `${item.label} ${item.desc} ${item.keywords}`.toLowerCase().includes(atQuery.toLowerCase())
+          )
         : atGroup === 'subagents'
           ? subagentProfiles
               .filter((profile) => profile.enabled !== false)
@@ -845,6 +877,16 @@ export function Composer(): ReactElement {
     const item = suggestionItems[index]
     if (!item) return
     if (suggestion.kind === 'file') {
+      if ('kind' in item && item.kind === 'plan-mode') {
+        setPlanMode(!planMode)
+        setText(
+          `${text.slice(0, suggestion.start)}${text.slice(suggestion.end)}`
+            .replace(/\s{2,}/g, ' ')
+            .trimStart()
+        )
+        setSuggestion(null)
+        return
+      }
       if (atGroup === 'root') {
         const group = item.key === 'at-group-subagents' ? 'subagents' : 'files'
         if (group === 'files') listDir('')
@@ -898,6 +940,18 @@ export function Composer(): ReactElement {
       const queryText = match[3]
       // 输入 @ 先给「文件 / 子代理」两个分组；输入关键字后直接进对应列表
       if (queryText) {
+        if (matchesPlanAtQuery(queryText)) {
+          setSuggestion({
+            kind: 'file',
+            atGroup: 'root',
+            start,
+            end: caret,
+            index: 0,
+            dir: '',
+            query: queryText
+          })
+          return
+        }
         if (subagentProfiles.some((profile) => profile.name.toLowerCase().startsWith(queryText.toLowerCase()))) {
           setSuggestion({
             kind: 'file',
@@ -1013,7 +1067,7 @@ export function Composer(): ReactElement {
           ) : suggestion.kind === 'file' && atGroup === 'subagents' ? (
             <div className="suggest-head">子代理</div>
           ) : suggestion.kind === 'file' ? (
-            <div className="suggest-head">引用文件或子代理</div>
+            <div className="suggest-head">{atQuery ? '计划模式' : '引用文件、子代理或计划模式'}</div>
           ) : (
             <div className="suggest-head">命令与技能</div>
           )}
@@ -1038,12 +1092,17 @@ export function Composer(): ReactElement {
                 ('kind' in item && item.kind === 'subagent') ? (
                   <Icon name="users" size={13} />
                 ) : null}
+                {'kind' in item && item.kind === 'plan-mode' ? (
+                  <Icon name="plan" size={13} />
+                ) : null}
                 <span className="suggest-label mono">{item.label}</span>
                 <span className="suggest-desc">{item.desc}</span>
                 {suggestion.kind === 'slash' ? (
                   <span className="tag">{'kind' in item && item.kind === 'skill' ? '技能' : '命令'}</span>
                 ) : 'kind' in item && item.kind === 'subagent' ? (
                   <span className="tag">子代理</span>
+                ) : 'kind' in item && item.kind === 'plan-mode' ? (
+                  <span className="tag">{planMode ? '已开启' : '模式'}</span>
                 ) : null}
               </button>
             ))}
@@ -1122,6 +1181,50 @@ export function Composer(): ReactElement {
         }}
       >
         <SessionTargetBar />
+        {plan && plan.plan.length > 0 ? (
+          <div className="composer-plan">
+            <div className="composer-plan-head">
+              <button
+                className="composer-plan-title"
+                type="button"
+                title="查看完整计划"
+                onClick={() => setMainView('tasks')}
+              >
+                <Icon name="plan" size={12} />
+                <span>计划</span>
+                <span className="composer-plan-progress">
+                  {plan.plan.filter((step) => step.status === 'completed').length}/{plan.plan.length}
+                </span>
+              </button>
+              {planMode ? (
+                <button
+                  className="composer-plan-confirm"
+                  type="button"
+                  disabled={streaming}
+                  title={streaming ? '等待当前回合结束后再确认计划' : '确认计划并开始执行'}
+                  onClick={() => confirmPlan()}
+                >
+                  {streaming ? '等待本轮结束' : '确认并继续'}
+                </button>
+              ) : (
+                <button className="composer-plan-more" type="button" onClick={() => setMainView('tasks')}>
+                  查看全部
+                </button>
+              )}
+            </div>
+            <ol className="composer-plan-steps">
+              {plan.plan.slice(0, 2).map((step, index) => (
+                <li key={`${index}-${step.step}`} className={`is-${step.status}`}>
+                  <span className="composer-plan-dot" />
+                  <span>{step.step}</span>
+                </li>
+              ))}
+              {plan.plan.length > 2 ? (
+                <li className="composer-plan-rest">还有 {plan.plan.length - 2} 步</li>
+              ) : null}
+            </ol>
+          </div>
+        ) : null}
         {editing ? (
           <div className="composer-edit">
             <Icon name="pencil" size={12} />
@@ -1147,14 +1250,30 @@ export function Composer(): ReactElement {
           >
             <Icon name="plus" size={14} />
           </button>
+          {planMode ? (
+            <button
+              className="plan-prefix"
+              type="button"
+              title="计划模式已开启，点击取消"
+              aria-label="取消计划模式"
+              onClick={() => setPlanMode(false)}
+            >
+              <span className="plan-prefix-label">/计划</span>
+              <span className="plan-prefix-cancel">
+                <Icon name="x" size={10} />
+              </span>
+            </button>
+          ) : null}
           <textarea
             ref={ref}
             value={text}
             rows={1}
             placeholder={
-              streaming
-                ? '给 pi 布置任务，Enter 加入队列'
-                : '给 pi 布置一个任务…'
+              planMode
+                ? '描述你的任务以生成计划…'
+                : streaming
+                  ? '给 pi 布置任务，Enter 加入队列'
+                  : '给 pi 布置一个任务…'
             }
             title="Enter 发送，Shift+Enter 换行"
             onChange={(event) => {

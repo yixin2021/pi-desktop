@@ -62,6 +62,9 @@
   --accent: #0f1115;
   --accent-hover: #43454a;
   --accent-soft: #f1f2f4;
+  /* 计划模式单独用蓝色，和普通强调色区分 */
+  --plan-accent: #2563eb;
+  --plan-accent-soft: #eff4ff;
   --ink-button: #0f1115;
   --ink-button-hover: #43454a;
   --success: #22c55e;
@@ -127,6 +130,8 @@
   --accent: #ffffff;
   --accent-hover: #d7d9dd;
   --accent-soft: rgba(255, 255, 255, 0.12);
+  --plan-accent: #7aa7ff;
+  --plan-accent-soft: rgba(122, 167, 255, 0.12);
   --ink-button: #f9fafb;
   --ink-button-hover: #ebeef2;
   --warn-text: #f7ad31;

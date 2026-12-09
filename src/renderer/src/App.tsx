@@ -11,6 +11,7 @@ import { FilePanel } from './components/FilePanel'
 import { SelectionQuote } from './components/SelectionQuote'
 import { TracePanel } from './components/TracePanel'
 import { SubagentsPanel } from './components/SubagentsPanel'
+import { TasksPanel } from './components/TasksPanel'
 import { ArtifactsPanel } from './components/ArtifactsPanel'
 import { UpdateNotice } from './components/UpdateNotice'
 import { ArchiveUndoNotice } from './components/ArchiveUndoNotice'
@@ -84,7 +85,7 @@ function Header(): ReactElement {
   // 新会话上方已有落点卡片，这里不再重复显示工作区名
   const conversationStarted = messages.some((item) => item.kind !== 'notice')
   const views: Array<{
-    id: 'chat' | 'trace' | 'subagents' | 'artifacts'
+    id: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts'
     label: string
     icon: string
     count?: number
@@ -92,6 +93,7 @@ function Header(): ReactElement {
   }> = [
     { id: 'chat', label: '对话', icon: 'message' },
     { id: 'trace', label: '轨迹', icon: 'thought', running: traceRunning },
+    { id: 'tasks', label: '任务', icon: 'list' },
     { id: 'subagents', label: '子代理', icon: 'users' },
     { id: 'artifacts', label: '产物', icon: 'layers', count: artifactCount }
   ]
@@ -404,6 +406,11 @@ export default function App(): ReactElement {
               ) : mainView === 'subagents' ? (
                 <>
                   <SubagentsPanel />
+                  <ApprovalDock />
+                </>
+              ) : mainView === 'tasks' ? (
+                <>
+                  <TasksPanel />
                   <ApprovalDock />
                 </>
               ) : mainView === 'artifacts' ? (

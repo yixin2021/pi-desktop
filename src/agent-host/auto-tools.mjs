@@ -71,6 +71,97 @@ function searchTerms(query) {
   return [...terms]
 }
 
+/** 中文没有空格，用 bigram 近似分词；英文仍按单词切。 */
+function tokenize(text) {
+  const value = String(text ?? '').toLowerCase()
+  const tokens = value.split(/[^a-z0-9]+/).filter(Boolean)
+  for (const match of value.matchAll(/[\u3400-\u9fff]+/g)) {
+    const chunk = match[0]
+    if (chunk.length === 1) tokens.push(chunk)
+    else for (let index = 0; index < chunk.length - 1; index += 1) tokens.push(chunk.slice(index, index + 2))
+  }
+  return tokens
+}
+
+function toolDocument(tool) {
+  const parameters = (() => {
+    try {
+      return JSON.stringify(tool.parameters ?? '').slice(0, 4000)
+    } catch {
+      return ''
+    }
+  })()
+  return [
+    tool.name,
+    tool.description ?? '',
+    tool.promptSnippet ?? '',
+    ...(Array.isArray(tool.promptGuidelines) ? tool.promptGuidelines : []),
+    parameters
+  ]
+    .join(' ')
+    .toLowerCase()
+}
+
+/**
+ * 轻量 BM25：工具数量通常在几十到几百，构建临时索引足够快。
+ * 名称命中仍保留额外权重，避免短查询被长描述淹没。
+ */
+export function rankTools(tools, query, { activeNames = [], metaTools = new Set(), limit = 10 } = {}) {
+  const raw = String(query ?? '').trim()
+  if (!raw) return []
+  const q = raw.toLowerCase()
+  const active = new Set(activeNames)
+  const candidates = tools.filter((tool) => !metaTools.has(tool.name))
+  const queryTerms = [...new Set([...searchTerms(raw), ...tokenize(raw)])]
+  const docs = candidates.map((tool) => {
+    const text = toolDocument(tool)
+    const tokens = tokenize(text)
+    const frequencies = new Map()
+    for (const token of tokens) frequencies.set(token, (frequencies.get(token) ?? 0) + 1)
+    return { tool, text, tokens, frequencies }
+  })
+  const averageLength =
+    docs.reduce((sum, doc) => sum + doc.tokens.length, 0) / Math.max(1, docs.length)
+  const documentFrequency = new Map()
+  for (const term of queryTerms) {
+    let count = 0
+    for (const doc of docs) if (doc.frequencies.has(term)) count += 1
+    documentFrequency.set(term, count)
+  }
+
+  const scored = []
+  for (const doc of docs) {
+    const name = doc.tool.name.toLowerCase()
+    const local = name.split('_').pop() ?? name
+    let score = 0
+    for (const term of queryTerms) {
+      const frequency = doc.frequencies.get(term) ?? 0
+      if (frequency === 0) continue
+      const df = documentFrequency.get(term) ?? 0
+      const idf = Math.log(1 + (docs.length - df + 0.5) / (df + 0.5))
+      const lengthNorm = 1.2 * (1 - 0.75 + (0.75 * doc.tokens.length) / Math.max(1, averageLength))
+      score += (idf * frequency * 2.2) / (frequency + lengthNorm)
+    }
+    if (name === q || local === q) score += 12
+    else if (name.includes(q)) score += 6
+    if (doc.text.includes(q)) score += 1.5
+    for (const term of queryTerms) {
+      if (term === name || term === local) score += 4
+      else if (name.includes(term)) score += 1.5
+    }
+    if (score > 0) {
+      scored.push({
+        name: doc.tool.name,
+        description: doc.tool.description ?? '',
+        score,
+        active: active.has(doc.tool.name)
+      })
+    }
+  }
+  scored.sort((left, right) => right.score - left.score || left.name.length - right.name.length)
+  return scored.slice(0, limit)
+}
+
 function summaryLine(text, limit = 140) {
   const line = String(text ?? '').replace(/\s+/g, ' ').trim()
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line
@@ -93,37 +184,11 @@ export function createAutoToolDefinitions(api) {
   const metaTools = new Set(api.metaTools ?? ['find_tools', 'use_tools'])
 
   const rank = (query, limit) => {
-    const raw = String(query ?? '').trim()
-    if (!raw) return []
-    const q = raw.toLowerCase()
-    const terms = searchTerms(raw)
-    const active = new Set(api.getActiveTools())
-    const tools = api.getAllTools().filter((tool) => !metaTools.has(tool.name))
-    const scored = []
-    for (const tool of tools) {
-      const name = tool.name.toLowerCase()
-      const local = name.split('_').pop() ?? name
-      const hay = `${name} ${tool.description ?? ''}`.toLowerCase()
-      let score = 0
-      if (name === q || local === q) score += 400
-      else if (name.includes(q)) score += 160
-      if (hay.includes(q)) score += 40
-      for (const term of terms) {
-        if (term === name || term === local) score += 120
-        else if (name.includes(term)) score += 45
-        if (hay.includes(term)) score += 8
-      }
-      if (score > 0) {
-        scored.push({
-          name: tool.name,
-          description: tool.description ?? '',
-          score,
-          active: active.has(tool.name)
-        })
-      }
-    }
-    scored.sort((a, b) => b.score - a.score || a.name.length - b.name.length)
-    return scored.slice(0, limit)
+    return rankTools(api.getAllTools(), query, {
+      activeNames: api.getActiveTools(),
+      metaTools,
+      limit
+    })
   }
 
   const findTools = {

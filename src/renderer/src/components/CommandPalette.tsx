@@ -144,6 +144,14 @@ export function CommandPalette({
         run: () => state.setMainView('trace')
       },
       {
+        id: 'tasks',
+        label: '切换到任务',
+        hint: '查看计划与待办进度',
+        icon: 'list',
+        group: '视图',
+        run: () => state.setMainView('tasks')
+      },
+      {
         id: 'artifacts',
         label: '切换到产物',
         hint: '查看本会话改动文件',

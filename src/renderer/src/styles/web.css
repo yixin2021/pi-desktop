@@ -42,6 +42,8 @@ html[data-runtime='web'][data-theme='light'] {
   --accent: #245bce;
   --accent-hover: #1d4ed8;
   --accent-soft: #edf2fd;
+  --plan-accent: var(--accent);
+  --plan-accent-soft: var(--accent-soft);
   --user-bg: #f7f8fa;
   --tool-bg: #f9fafb;
   --ink-button: #1a1a1a;
@@ -82,6 +84,8 @@ html[data-runtime='web'][data-theme='dark'] {
   --accent: #a4c2f4;
   --accent-hover: #c3d8fa;
   --accent-soft: rgba(164, 194, 244, 0.12);
+  --plan-accent: var(--accent);
+  --plan-accent-soft: var(--accent-soft);
   --user-bg: #292929;
   --tool-bg: #222222;
   --accent-contrast: #182234;

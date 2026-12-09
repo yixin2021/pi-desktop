@@ -9,6 +9,7 @@ import type {
   ContextDetails,
   DirEntry,
   ContextInfo,
+  ContextCheckpoint,
   CompactStrategy,
   DesktopSettings,
   HostCommand,
@@ -18,12 +19,14 @@ import type {
   NotifyInput,
   PackageUpdateInfo,
   PermissionMode,
+  PlanState,
   RefFileData,
   SessionMeta,
   SettingsSnapshot,
   ThinkingLevel,
   ToolItem,
   ToolTraceEvent,
+  TodoState,
   TraceEvent,
   TurnFile,
   UiItem,
@@ -144,10 +147,17 @@ export interface WsSlice {
   thinking: ThinkingLevel
   /** 工具权限档位：请求审批 / 帮我审批 / 完全权限 */
   permission: PermissionMode
+  /** Plan 模式：确认前只允许只读操作 */
+  planMode: boolean
+  plan: PlanState | null
+  todos: TodoState | null
+  contextCheckpoint: ContextCheckpoint | null
   streaming: boolean
   liveText: string
   liveThinking: string
   approvals: ApprovalRequest[]
+  /** 子代理 status.json 有变化时递增；面板据此按需重新拉取列表 */
+  subagentRevision: number
   activeTools: string[]
   modeId?: string
   modeName?: string
@@ -210,10 +220,15 @@ const EMPTY_SLICE: WsSlice = {
   currentModel: null,
   thinking: 'high',
   permission: 'ask',
+  planMode: false,
+  plan: null,
+  todos: null,
+  contextCheckpoint: null,
   streaming: false,
   liveText: '',
   liveThinking: '',
   approvals: [],
+  subagentRevision: 0,
   activeTools: [],
   turns: 0,
   steps: 0,
@@ -325,7 +340,7 @@ interface AppState {
   /** 内置终端面板高度（像素） */
   terminalHeight: number
   /** 主区域当前显示：对话 / 执行轨迹 / 本会话产物 */
-  mainView: 'chat' | 'trace' | 'subagents' | 'artifacts'
+  mainView: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts'
   /** 从轨迹跳到子代理面板时要选中的那次运行 */
   subagentFocusRunId: string | null
   filePreviews: Record<string, FilePreview>
@@ -381,6 +396,9 @@ interface AppState {
   setModel: (model: ModelInfo) => void
   setThinking: (level: ThinkingLevel) => void
   setPermission: (mode: PermissionMode) => void
+  setPlanMode: (enabled: boolean) => void
+  /** 确认当前计划并立即开始执行 */
+  confirmPlan: () => void
   renameSession: (name: string) => void
   renameSessionFile: (file: string, name: string) => void
   branchSessionFromFile: (file: string) => void
@@ -512,8 +530,8 @@ interface AppState {
   setSidebarWidth: (width: number, commit?: boolean) => void
   /** 收起 / 展开侧栏 */
   toggleSidebar: () => void
-  /** 在对话、执行轨迹、本会话产物之间切换 */
-  setMainView: (view: 'chat' | 'trace' | 'subagents' | 'artifacts') => void
+  /** 在对话、执行轨迹、子代理、任务与产物之间切换 */
+  setMainView: (view: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts') => void
   /** 打开子代理面板并选中指定运行 */
   openSubagentRun: (runId: string) => void
   openFilePanel: (path?: string) => void
@@ -972,7 +990,8 @@ export const useAppStore = create<AppState>((set, get) => {
         allSessions: mergeSessionMeta(get().allSessions, {
           ...activeSession,
           created: activeSession.created ?? now,
-          modified: now
+          modified: now,
+          messageCount: get().slices[workspace]?.messages.length ?? 1
         })
       }))
     } else {
@@ -1162,28 +1181,37 @@ export const useAppStore = create<AppState>((set, get) => {
           patchSlice(workspace, { models: event.models, currentModel: event.current ?? slice.currentModel })
           break
         case 'sessions': {
-          // 还没落盘的新会话不会出现在磁盘扫描结果里，保留当前打开的那条草稿
+          // 空白的“新会话”不放进侧栏；只有已经发过消息的草稿才保留，
+          // 等宿主把它写盘并出现在列表里后再换成正式条目。
+          const listedIds = new Set(event.sessions.map((item) => item.id))
+          const listedFiles = new Set(
+            event.sessions.map((item) => item.file).filter((file): file is string => Boolean(file))
+          )
           const drafts = get().allSessions.filter((item) => {
             if (!item.draft) return false
-            return get().slices[item.cwd]?.session?.file === item.file
+            if (listedIds.has(item.id) || (item.file && listedFiles.has(item.file))) return false
+            if ((item.messageCount ?? 0) > 0) return true
+            const slice = get().slices[item.cwd]
+            const current = slice?.session
+            const same =
+              current !== null &&
+              current !== undefined &&
+              (current.file ?? current.id) === (item.file ?? item.id)
+            return Boolean(same && (slice?.messages.length ?? 0) > 0)
           })
-          const listed = new Set(event.sessions.map((item) => item.file ?? item.id))
           set({
-            allSessions: sortSessions([
-              ...event.sessions,
-              ...drafts.filter(
-                (item, index, items) =>
-                  !listed.has(item.file ?? item.id) &&
-                  items.findIndex((other) => (other.file ?? other.id) === (item.file ?? item.id)) === index
-              )
-            ]),
+            allSessions: sortSessions([...event.sessions, ...drafts]),
             sessionsLoaded: true
           })
           patchSlice(workspace, { sessions: event.sessions, sessionsLoading: false, sessionsError: null })
           // 草稿已经写盘：换成正式条目，标题和修改时间跟着更新
           const draftSession = get().slices[workspace]?.session
           const persisted = draftSession?.draft
-            ? event.sessions.find((item) => item.file === draftSession.file)
+            ? event.sessions.find(
+                (item) =>
+                  item.id === draftSession.id ||
+                  (Boolean(draftSession.file) && item.file === draftSession.file)
+              )
             : undefined
           if (draftSession && persisted) {
             patchSlice(workspace, { session: { ...draftSession, ...persisted, draft: undefined } })
@@ -1246,20 +1274,12 @@ export const useAppStore = create<AppState>((set, get) => {
         case 'session': {
           // 新会话落盘后，把「#new」占位的草稿迁移到真实会话键下
           migrateDraftSession(workspace, slice.session, event.session)
-          if (event.session) {
-            const key = event.session.file ?? event.session.id
-            const known = get().allSessions.some((item) => (item.file ?? item.id) === key)
-            if (event.session.draft && !known) {
-              // 空白新会话也要立即出现在侧栏，才能看到当前所在项并再次点回它。
-              const now = Date.now()
-              set((state) => ({
-                allSessions: mergeSessionMeta(state.allSessions, {
-                  ...event.session,
-                  created: event.session.created ?? now,
-                  modified: event.session.modified ?? now
-                })
-              }))
-            } else if (event.session.file && !known && !event.session.draft) {
+          if (event.session && event.session.file && !event.session.draft) {
+            const session = event.session
+            const known = get().allSessions.some(
+              (item) => item.id === session.id || item.file === session.file
+            )
+            if (!known) {
               // 分支出来的会话还没进过列表：让宿主重新扫一遍，补上标题和时间
               window.pi.send(workspace, { type: 'list-sessions' })
             }
@@ -1270,6 +1290,10 @@ export const useAppStore = create<AppState>((set, get) => {
             currentModel: event.model ?? slice.currentModel,
             thinking: event.thinking,
             permission: event.permission ?? slice.permission,
+            planMode: event.planMode ?? slice.planMode,
+            plan: event.plan ?? null,
+            todos: event.todos ?? null,
+            contextCheckpoint: event.contextCheckpoint ?? null,
             context: event.context ?? null,
             // 恢复历史会话时用宿主算好的累计用量，否则状态栏要等到下一轮才有数
             sessionTokens: event.usage?.totalTokens ?? 0,
@@ -1396,7 +1420,8 @@ export const useAppStore = create<AppState>((set, get) => {
           // 草稿会话写盘后先以 session-meta 上报，这里同样迁移侧边栏
           migrateDraftSession(workspace, get().slices[workspace]?.session ?? null, event.session)
           patchSlice(workspace, { session: event.session })
-          if (event.session) {
+          // 空白草稿不进侧栏；写盘后的会话才合并进列表
+          if (event.session && !event.session.draft) {
             set({ allSessions: mergeSessionMeta(get().allSessions, event.session) })
           }
           break
@@ -1597,6 +1622,8 @@ export const useAppStore = create<AppState>((set, get) => {
                 toolCallId: event.toolCallId,
                 toolName: event.toolName,
                 args: event.args,
+                canAlwaysAllow: event.canAlwaysAllow,
+                alwaysLabel: event.alwaysLabel,
                 at: Date.now()
               }
             ]
@@ -1708,6 +1735,15 @@ export const useAppStore = create<AppState>((set, get) => {
           }
           break
         }
+        case 'subagents-changed':
+          updateSlice(workspace, (s) => ({ subagentRevision: s.subagentRevision + 1 }))
+          break
+        case 'working-state':
+          updateSlice(workspace, () => ({ plan: event.plan, todos: event.todos }))
+          break
+        case 'context-checkpoint':
+          updateSlice(workspace, () => ({ contextCheckpoint: event.checkpoint }))
+          break
         case 'run-end':
           if (get().suppressRunEnd) {
             set({ suppressRunEnd: false })
@@ -1839,6 +1875,7 @@ export const useAppStore = create<AppState>((set, get) => {
           if (event.model) patch.currentModel = event.model
           if (event.thinking) patch.thinking = event.thinking
           if (event.permission) patch.permission = event.permission
+          if (typeof event.planMode === 'boolean') patch.planMode = event.planMode
           if (event.usage) {
             patch.usage = event.usage
             updateSlice(workspace, (s) => ({
@@ -2093,10 +2130,11 @@ export const useAppStore = create<AppState>((set, get) => {
       const previous = get().slices[workspace]?.session
       if (previous) saveDraftFor(workspace, previous.file ?? previous.id)
       discardDraftPanel(workspace, previous)
-      // 上一个会话如果还是没落盘的草稿，换会话后就不该继续留在侧栏
+      // 上一个会话如果还是没发过消息的草稿，换会话后就不该继续留在侧栏；
+      // 已经发过消息的草稿要等宿主列表替换成正式条目。
       set((state) => ({
         allSessions: state.allSessions.filter(
-          (item) => !(item.draft && item.cwd === workspace)
+          (item) => !(item.draft && item.cwd === workspace && (item.messageCount ?? 0) === 0)
         )
       }))
       // 新会话没有轨迹可看，回到对话；顺带把 active 对齐到目标项目，
@@ -2247,9 +2285,11 @@ export const useAppStore = create<AppState>((set, get) => {
       saveDraft()
       // 当前是全新会话占位时，它的侧边栏不能被带进要打开的历史会话
       if (!current || current.draft) discardDraftPanel(workspace, current ?? null)
-      // 打开历史会话意味着放弃未落盘的新会话草稿
+      // 打开历史会话意味着放弃空白的新会话草稿；已经发过消息的条目保留
       set((state) => ({
-        allSessions: state.allSessions.filter((item) => !(item.draft && item.cwd === workspace))
+        allSessions: state.allSessions.filter(
+          (item) => !(item.draft && item.cwd === workspace && (item.messageCount ?? 0) === 0)
+        )
       }))
       // 轨迹是「看这个会话」的临时视图，换会话就回到对话，
       // 否则会拿上一个会话的轨迹页去配新会话的内容
@@ -3078,6 +3118,43 @@ export const useAppStore = create<AppState>((set, get) => {
       window.pi.send(workspace, { type: 'set-permission', mode })
     },
 
+    setPlanMode(enabled) {
+      const workspace = get().active
+      if (!workspace) return
+      patchSlice(workspace, { planMode: enabled })
+      window.pi.send(workspace, { type: 'set-plan-mode', enabled })
+    },
+
+    confirmPlan() {
+      const workspace = get().active
+      if (!workspace) return
+      const slice = get().slices[workspace]
+      if (slice?.streaming) return
+      const text =
+        get().locale === 'en' ? 'Start executing the current plan.' : '按当前计划开始执行。'
+      const userItem = {
+        kind: 'user' as const,
+        id: nextId('u'),
+        text,
+        at: Date.now()
+      }
+      updateSlice(workspace, (s) => ({
+        messages: [...s.messages, userItem],
+        planMode: false,
+        errorText: null,
+        traceTurn: s.traceTurn + 1,
+        trace: pushTrace(s.trace, {
+          id: traceId(),
+          turn: s.traceTurn + 1,
+          kind: 'user',
+          at: userItem.at,
+          label: plainTextForTrace(text),
+          itemId: userItem.id
+        })
+      }))
+      window.pi.send(workspace, { type: 'confirm-plan', text })
+    },
+
     renameSession(name) {
       const workspace = get().active
       if (!workspace) return
@@ -3442,13 +3519,25 @@ export const workspaceName = (workspace: string | null): string => basename(work
 /** 会话级状态（未读/待审批）的键：工作区与会话文件组合，避免同名会话串号 */
 export const sessionKey = (workspace: string, file: string): string => `${workspace}\u0000${file}`
 
-/** 按文件（或未落盘会话的 id）合并一条会话元数据，避免侧栏出现重复条目 */
+/** 按 id 或文件合并一条会话元数据，避免草稿落盘后侧栏出现重复条目 */
 export function mergeSessionMeta(list: SessionMeta[], incoming: SessionMeta): SessionMeta[] {
-  const key = incoming.file ?? incoming.id
-  const index = list.findIndex((item) => (item.file ?? item.id) === key)
+  // 草稿会话落盘后 file 从 null 变成真实路径，但 id 不变；
+  // 这里同时按 id 和 file 匹配，避免侧栏出现一条草稿加一条正式会话。
+  const index = list.findIndex(
+    (item) => item.id === incoming.id || (incoming.file !== null && item.file === incoming.file)
+  )
   if (index === -1) return sortSessions([incoming, ...list])
   const next = [...list]
-  next[index] = { ...next[index], ...incoming }
+  const previous = next[index]
+  const merged = { ...previous, ...incoming }
+  // 会话一旦落盘，晚到的草稿元数据不能把文件和正式状态覆盖回去
+  if (!previous.draft && incoming.draft) {
+    merged.file = previous.file
+    merged.draft = previous.draft
+  } else if (previous.file && !incoming.file) {
+    merged.file = previous.file
+  }
+  next[index] = merged
   return sortSessions(next)
 }
 

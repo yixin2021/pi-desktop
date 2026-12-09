@@ -2,21 +2,15 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { SubagentRun } from '../../../shared/protocol'
 import { useAppStore, useWorkspace } from '../store/app-store'
 import { Icon } from './Icon'
-import { formatTokens } from '../lib/format'
+import { formatTokens, subagentTokenCount } from '../lib/format'
 
-/**
- * 当前会话的全部子代理运行。
- * 产物是异步落盘的，所以流式期间轮询；跑完后再补一次，避免最后一批结果漏读。
- */
+/** 当前会话的全部子代理运行；主进程监听 status.json，变化时只发一次刷新通知。 */
 export function useSessionSubagentRuns(): SubagentRun[] {
   const workspace = useAppStore((state) => state.active)
-  const { session, streaming } = useWorkspace()
+  const { session, subagentRevision } = useWorkspace()
   const [runs, setRuns] = useState<SubagentRun[]>([])
   const sessionFile = session?.file ?? null
   const sessionId = session?.id ?? null
-  // 子代理是异步产物：父轮结束后流式已停止，但子代理可能还在跑，所以要单独判断是否继续轮询
-  const pending = runs.some((run) => run.status === 'unknown')
-  const shouldPoll = streaming || pending
 
   useEffect(() => {
     if (!sessionFile || !sessionId) {
@@ -33,15 +27,10 @@ export function useSessionSubagentRuns(): SubagentRun[] {
         .catch(() => undefined)
     }
     load()
-    if (!shouldPoll) return () => {
-      cancelled = true
-    }
-    const timer = setInterval(load, 2500)
     return () => {
       cancelled = true
-      clearInterval(timer)
     }
-  }, [workspace, sessionFile, sessionId, shouldPoll])
+  }, [workspace, sessionFile, sessionId, subagentRevision])
 
   return runs
 }
@@ -52,7 +41,7 @@ export function useSessionSubagentRuns(): SubagentRun[] {
  */
 export function useSubagentRun(runId?: string, agent?: string): SubagentRun | null {
   const workspace = useAppStore((state) => state.active)
-  const { session } = useWorkspace()
+  const { session, subagentRevision } = useWorkspace()
   const [run, setRun] = useState<SubagentRun | null>(null)
 
   useEffect(() => {
@@ -77,12 +66,10 @@ export function useSubagentRun(runId?: string, agent?: string): SubagentRun | nu
         .catch(() => undefined)
     }
     load()
-    const timer = setInterval(load, 3000)
     return () => {
       cancelled = true
-      clearInterval(timer)
     }
-  }, [runId, agent, workspace, session?.file, session?.id])
+  }, [runId, agent, workspace, session?.file, session?.id, subagentRevision])
 
   return run
 }
@@ -102,9 +89,9 @@ export function SubagentRunSummary({
         <span className="tool-section-label">子代理</span>
         <span className="tool-agent-name">{agentLabel}</span>
         {run ? <span className="tool-agent-model">{run.model ?? ''}</span> : null}
-        {run?.usage ? (
+        {run && subagentTokenCount(run) !== null ? (
           <span className="tool-agent-usage">
-            {`${formatTokens(run.usage.input + run.usage.output)} tok`}
+            {`${formatTokens(subagentTokenCount(run) ?? 0)} tok`}
           </span>
         ) : null}
         {onOpen ? (

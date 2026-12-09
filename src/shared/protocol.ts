@@ -9,8 +9,8 @@ export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhi
 /**
  * 工具权限档位：
  * - `ask`：沿用默认策略，bash / edit / write 等敏感工具逐个请求审批
- * - `auto`：敏感工具自动放行，但破坏性命令和越界写入仍然拦截
- * - `full`：不请求审批，也不做路径与命令拦截（仅保留进程内的硬保护）
+ * - `auto`：先由独立审批模型判断，明确低风险才放行，否则退回人工审批
+ * - `full`：不请求审批，Shell 完全放开；文件工具仍保留工作区与受保护目录边界
  */
 export type PermissionMode = 'ask' | 'auto' | 'full'
 
@@ -242,6 +242,26 @@ export interface ContextInfo {
   percent: number | null
 }
 
+/** 压缩后保留的结构化工作记忆，不替代原始消息 */
+export interface ContextCheckpoint {
+  id: string
+  previousId?: string
+  strategy: 'model' | 'fallback'
+  beforeTokens: number
+  afterTokens: number
+  sourceMessageCount: number
+  compactedMessageCount: number
+  createdAt: number
+  objective: string
+  constraints: string[]
+  decisions: string[]
+  completed: string[]
+  pending: string[]
+  blockers: string[]
+  nextAction: string
+  criticalContext?: string[]
+}
+
 export interface SessionMeta {
   /** 会话 JSONL 绝对路径；新会话可能暂时为空（尚未落盘） */
   file: string | null
@@ -330,6 +350,34 @@ export interface TurnFile {
   patch: string
 }
 
+export type PlanStepStatus = 'pending' | 'in_progress' | 'completed'
+
+export interface PlanStep {
+  step: string
+  status: PlanStepStatus
+}
+
+export interface PlanState {
+  plan: PlanStep[]
+  explanation?: string
+  updatedAt: number
+}
+
+export type TodoStatus = 'pending' | 'in_progress' | 'completed' | 'blocked' | 'cancelled'
+
+export interface TodoItem {
+  id: string
+  content: string
+  status: TodoStatus
+  planStepId?: string
+  evidence?: string[]
+}
+
+export interface TodoState {
+  todos: TodoItem[]
+  updatedAt: number
+}
+
 /**
  * 一次工具调用的轨迹节点。
  * 只记「发生了什么、什么时候」，具体内容放到 ToolItem 的字段里，
@@ -393,12 +441,22 @@ export interface SubagentRun {
   runId: string
   agent: string
   task: string
-  status: 'ok' | 'failed' | 'unknown'
+  status: 'ok' | 'failed' | 'unknown' | 'running' | 'queued' | 'paused' | 'stopped'
   exitCode: number | null
   model?: string
   startedAt: number
   endedAt: number
   durationMs: number
+  /** 直接来自 pi-subagents 的实时状态文件；运行中的条目没有终态产物 */
+  state?: string
+  live?: boolean
+  currentStep?: number
+  stepCount?: number
+  lastUpdate?: number
+  parentRunId?: string
+  childCount?: number
+  /** 子代理状态文件里的总 token；终态产物则回退到 usage 求和 */
+  totalTokens?: number
   usage?: {
     input: number
     output: number
@@ -505,6 +563,10 @@ export interface ApprovalRequest {
   toolCallId: string
   toolName: string
   args: unknown
+  /** 该请求能否收窄成“命令前缀 / 单文件 / 相同参数”的会话内授权 */
+  canAlwaysAllow?: boolean
+  /** 收窄后的完整按钮文案；不能收窄时为空 */
+  alwaysLabel?: string
   at: number
 }
 
@@ -565,6 +627,8 @@ export type HostCommand =
   | { type: 'set-model'; provider: string; modelId: string }
   | { type: 'set-thinking'; level: ThinkingLevel }
   | { type: 'set-permission'; mode: PermissionMode }
+  | { type: 'set-plan-mode'; enabled: boolean }
+  | { type: 'confirm-plan'; text?: string }
   | { type: 'approval'; requestId: string; decision: 'once' | 'always' | 'deny' }
   | { type: 'set-session-name'; name: string }
   | { type: 'settings-snapshot' }
@@ -681,6 +745,13 @@ export type HostEvent =
       modeName?: string
       /** 这个会话实际使用的工具权限档位 */
       permission?: PermissionMode
+      /** Plan 模式：确认前只允许只读操作 */
+      planMode?: boolean
+      /** 当前执行计划与 Todo，随会话恢复 */
+      plan?: PlanState | null
+      todos?: TodoState | null
+      /** 最近一次上下文压缩得到的结构化工作记忆 */
+      contextCheckpoint?: ContextCheckpoint | null
       /** 本次会话启动时实际注入的上下文（AGENTS.md、技能、提示模板、扩展、工具） */
       injection?: ContextInjection
     }
@@ -710,6 +781,9 @@ export type HostEvent =
     }
   | ({ type: 'approval-required' } & Omit<ApprovalRequest, 'at'>)
   | { type: 'approval-resolved'; requestId: string; decision: 'once' | 'always' | 'deny' }
+  | { type: 'working-state'; plan: PlanState | null; todos: TodoState | null }
+  | { type: 'context-checkpoint'; checkpoint: ContextCheckpoint | null }
+  | { type: 'subagents-changed'; runId?: string; state?: string }
   | {
       type: 'tool-permission'
       toolCallId: string
@@ -741,6 +815,7 @@ export type HostEvent =
       model?: ModelInfo
       thinking?: ThinkingLevel
       permission?: PermissionMode
+      planMode?: boolean
       usage?: UsageInfo
       context?: ContextInfo
     }
@@ -848,6 +923,15 @@ export interface PiBridge {
     runId: string
     agent: string
   }): Promise<SubagentRunDetail | null>
+  /** 停止或给一个仍在运行的后台子代理插话 */
+  controlSubagentRun(input: {
+    workspace: string
+    sessionFile: string | null
+    sessionId: string | null
+    runId: string
+    action: 'stop' | 'steer'
+    message?: string
+  }): Promise<{ ok: boolean; error?: string; state?: string }>
   /** 桌面端手机访问服务状态；Web 端不读取配对码 */
   getMobileAccessInfo(): Promise<MobileAccessInfo>
   /** 开启、关闭或调整桌面端手机访问服务 */

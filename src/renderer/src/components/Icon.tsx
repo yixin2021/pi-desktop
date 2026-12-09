@@ -213,6 +213,15 @@ const paths: Record<string, ReactElement> = {
       <path d="M11.1 4.9 9.4 9.4 4.9 11.1 6.6 6.6z" fill="currentColor" stroke="none" />
     </>
   ),
+  // 计划：带勾选和条目行的清单
+  plan: (
+    <>
+      <rect x="3.4" y="2.8" width="9.2" height="10.4" rx="1.4" />
+      <path d="M6.2 2.8V2h3.6v.8" />
+      <path d="m5.4 7.3 1.1 1.1 2-2.2" />
+      <path d="M5.4 10.9h5.2" />
+    </>
+  ),
   // 合并会话列表
   list: (
     <>

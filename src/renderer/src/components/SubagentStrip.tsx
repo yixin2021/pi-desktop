@@ -3,11 +3,14 @@ import { useAppStore, useWorkspace } from '../store/app-store'
 import { Icon } from './Icon'
 import { useSessionSubagentRuns } from './SubagentSummary'
 import { formatDuration } from '../lib/duration'
-import { formatTokens } from '../lib/format'
+import { formatTokens, subagentTokenCount } from '../lib/format'
 
 function statusLabel(status: string): string {
   if (status === 'ok') return '完成'
   if (status === 'failed') return '失败'
+  if (status === 'queued') return '排队中'
+  if (status === 'paused') return '已暂停'
+  if (status === 'stopped') return '已停止'
   return '进行中'
 }
 
@@ -35,7 +38,13 @@ export function SubagentStrip(): ReactElement | null {
 
   if (runs.length === 0) return null
 
-  const running = runs.filter((run) => run.status === 'unknown').length
+  const running = runs.filter(
+    (run) =>
+      run.status === 'unknown' ||
+      run.status === 'running' ||
+      run.status === 'queued' ||
+      run.status === 'paused'
+  ).length
   const failed = runs.filter((run) => run.status === 'failed').length
   const latest = runs[0]
 
@@ -80,7 +89,9 @@ export function SubagentStrip(): ReactElement | null {
                 <span className="subagent-strip-meta">
                   {statusLabel(run.status)}
                   {run.durationMs ? ` · ${formatDuration(run.durationMs)}` : ''}
-                  {run.usage ? ` · ${formatTokens(run.usage.input + run.usage.output)} tok` : ''}
+                  {subagentTokenCount(run) !== null
+                    ? ` · ${formatTokens(subagentTokenCount(run) ?? 0)} tok`
+                    : ''}
                 </span>
               </button>
             )

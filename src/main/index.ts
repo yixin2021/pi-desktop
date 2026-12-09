@@ -13,8 +13,8 @@ import {
   shell
 } from 'electron'
 import * as pty from 'node-pty'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, join } from 'node:path'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type {
   BrowserAction,
   BrowserBounds,
@@ -35,7 +35,12 @@ import { ensureScratchWorkspace } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
 import { listSystemFonts } from './fonts'
 import { initMarket, marketCatalog } from './market'
-import { listSubagentRuns, readSubagentRun } from './subagents'
+import {
+  controlSubagentRun,
+  listSubagentRuns,
+  readSubagentRun,
+  startSubagentWatcher
+} from './subagents'
 import { MobileAccessServer } from './mobile-access'
 import { CloudflareTunnel } from './cloudflare-tunnel'
 import {
@@ -101,6 +106,7 @@ if (debugPort) {
 
 let mainWindow: BrowserWindow | null = null
 let manager: WorkspaceManager | null = null
+let stopSubagentWatcher: (() => void) | null = null
 let mobileAccess: MobileAccessServer | null = null
 let cloudflareTunnel: CloudflareTunnel | null = null
 /** 正在跑 turn 的工作区；退出安装前用来提示会中断哪些对话 */
@@ -128,6 +134,31 @@ function broadcast(workspace: string, event: HostEvent): void {
     mainWindow.webContents.send('pi:event', { workspace, event })
   }
   mobileAccess?.broadcast(workspace, event)
+}
+
+function normalizedFsPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/** 子代理 status.json 里的 cwd 用来把变更事件路由回对应工作区的窗口 */
+function workspaceForSubagentCwd(cwd: string): string | null {
+  const settings = getSettings()
+  const candidates = [
+    settings.workspace,
+    settings.defaultWorkspace,
+    ...settings.recentWorkspaces,
+    ...(manager?.runningWorkspaces() ?? [])
+  ].filter((item): item is string => typeof item === 'string' && isExistingWorkspace(item))
+  const target = normalizedFsPath(cwd)
+  for (const workspace of [...new Set(candidates)]) {
+    const root = normalizedFsPath(workspace)
+    if (target === root || target.startsWith(`${root}${sep}`)) return workspace
+  }
+  return null
 }
 
 /** 浏览器错误跟随界面语言；未设置时与渲染进程一致，默认英文 */
@@ -1017,6 +1048,34 @@ function registerIpc(): void {
     }
   )
 
+  ipcMain.handle(
+    'pi:control-subagent-run',
+    (
+      _event,
+      input: {
+        workspace?: unknown
+        sessionFile?: unknown
+        sessionId?: unknown
+        runId?: unknown
+        action?: unknown
+        message?: unknown
+      }
+    ) => {
+      if (!input || typeof input !== 'object') {
+        return { ok: false, error: text('参数无效', 'Invalid parameters') }
+      }
+      const sessionFile = typeof input.sessionFile === 'string' ? input.sessionFile : null
+      const sessionId = typeof input.sessionId === 'string' ? input.sessionId : null
+      const runId = typeof input.runId === 'string' ? input.runId : ''
+      const action = input.action === 'stop' || input.action === 'steer' ? input.action : null
+      const message = typeof input.message === 'string' ? input.message : undefined
+      if (!sessionFile || !sessionId || !runId || !action) {
+        return { ok: false, error: text('参数无效', 'Invalid parameters') }
+      }
+      return controlSubagentRun({ sessionFile, sessionId, runId, action, message })
+    }
+  )
+
   ipcMain.handle('pi:mobile-access-info', () => currentMobileAccessInfo())
 
   ipcMain.handle(
@@ -1196,6 +1255,11 @@ if (hasSingleInstanceLock) {
         }
       }
     })
+    stopSubagentWatcher = startSubagentWatcher(({ cwd, runId, state }) => {
+      const workspace = workspaceForSubagentCwd(cwd)
+      if (!workspace) return
+      broadcast(workspace, { type: 'subagents-changed', runId, state })
+    })
     if (getSettings().mobileAccessEnabled) {
       void configureMobileAccess({
         enabled: true,
@@ -1218,6 +1282,8 @@ app.on('window-all-closed', () => {
 
 let shuttingDown = false
 app.on('before-quit', () => {
+  stopSubagentWatcher?.()
+  stopSubagentWatcher = null
   void cloudflareTunnel?.stop()
   void mobileAccess?.stop()
   manager?.disposeAll()

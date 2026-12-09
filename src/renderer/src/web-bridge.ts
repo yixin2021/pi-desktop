@@ -365,6 +365,12 @@ export function installWebBridge(): void {
       })
       return api(`/api/subagent-run?${query}`)
     },
+    async controlSubagentRun(input) {
+      return api('/api/subagent-control', {
+        method: 'POST',
+        body: JSON.stringify(input)
+      })
+    },
     getMobileAccessInfo(): Promise<MobileAccessInfo> {
       return Promise.resolve(webMobileAccessInfo())
     },

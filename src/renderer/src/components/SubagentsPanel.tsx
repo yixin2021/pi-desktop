@@ -3,11 +3,15 @@ import type { SubagentRun, SubagentRunDetail } from '../../../shared/protocol'
 import { useAppStore, useWorkspace } from '../store/app-store'
 import { Icon } from './Icon'
 import { formatDuration } from '../lib/duration'
-import { dateLocale, formatTokens } from '../lib/format'
+import { dateLocale, formatTokens, subagentTokenCount } from '../lib/format'
 
 function statusOf(run: SubagentRun): { label: string; tone: string } {
   if (run.status === 'ok') return { label: '完成', tone: 'ok' }
   if (run.status === 'failed') return { label: '失败', tone: 'bad' }
+  if (run.status === 'queued') return { label: '排队中', tone: 'live' }
+  if (run.status === 'paused') return { label: '已暂停', tone: 'muted' }
+  if (run.status === 'stopped') return { label: '已停止', tone: 'muted' }
+  if (run.status === 'running' || run.status === 'unknown') return { label: '运行中', tone: 'live' }
   return { label: '未知', tone: 'muted' }
 }
 
@@ -83,7 +87,7 @@ function RunDetail({ detail, loading }: { detail: SubagentRunDetail | null; load
 }
 
 export function SubagentsPanel(): ReactElement {
-  const { session, sessionLoading, streaming, messages } = useWorkspace()
+  const { session, sessionLoading, streaming, messages, subagentRevision } = useWorkspace()
   const setMainView = useAppStore((state) => state.setMainView)
   const locale = useAppStore((state) => state.locale)
   const focusRunId = useAppStore((state) => state.subagentFocusRunId)
@@ -93,6 +97,10 @@ export function SubagentsPanel(): ReactElement {
   const [detail, setDetail] = useState<SubagentRunDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
+  const [controlBusy, setControlBusy] = useState<'stop' | 'steer' | null>(null)
+  const [controlError, setControlError] = useState<string | null>(null)
+  const [controlNotice, setControlNotice] = useState<string | null>(null)
+  const [steerText, setSteerText] = useState('')
   const wasStreaming = useRef(streaming)
 
   const sessionFile = session?.file ?? null
@@ -129,14 +137,7 @@ export function SubagentsPanel(): ReactElement {
     return () => {
       cancelled = true
     }
-  }, [sessionFile, sessionId, session?.cwd, focusRunId, reloadToken])
-
-  // 运行中子代理产物会陆续落盘：面板打开时定时重扫，跑完后再补一次
-  useEffect(() => {
-    if (!sessionFile || !sessionId || !streaming) return
-    const timer = setInterval(() => setReloadToken((value) => value + 1), 2500)
-    return () => clearInterval(timer)
-  }, [sessionFile, sessionId, streaming])
+  }, [sessionFile, sessionId, session?.cwd, focusRunId, reloadToken, subagentRevision])
 
   // 运行结束瞬间再补扫一次，避免最后一批产物刚好落在停止轮询之后
   useEffect(() => {
@@ -168,13 +169,52 @@ export function SubagentsPanel(): ReactElement {
     return () => {
       cancelled = true
     }
-  }, [selected, sessionFile, sessionId, session?.cwd, reloadToken])
+  }, [selected, sessionFile, sessionId, session?.cwd, reloadToken, subagentRevision])
+
+  useEffect(() => {
+    setControlError(null)
+    setControlNotice(null)
+    setSteerText('')
+  }, [selected?.runId])
+
+  const controlRun = async (action: 'stop' | 'steer'): Promise<void> => {
+    if (!selected || !sessionFile || !sessionId || controlBusy) return
+    const message = action === 'steer' ? steerText.trim() : undefined
+    if (action === 'steer' && !message) {
+      setControlError('先输入要补充的内容')
+      return
+    }
+    setControlBusy(action)
+    setControlError(null)
+    setControlNotice(null)
+    try {
+      const result = await window.pi.controlSubagentRun({
+        workspace: session?.cwd ?? '',
+        sessionFile,
+        sessionId,
+        runId: selected.runId,
+        action,
+        message
+      })
+      if (!result.ok) {
+        setControlError(result.error ?? '操作失败')
+        return
+      }
+      if (action === 'steer') setSteerText('')
+      setControlNotice(action === 'stop' ? '已发送停止请求' : '已发送插话，等待子代理读取')
+      setReloadToken((value) => value + 1)
+    } catch (error) {
+      setControlError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setControlBusy(null)
+    }
+  }
 
   const totals = useMemo(
     () => ({
       ok: runs.filter((item) => item.status === 'ok').length,
       failed: runs.filter((item) => item.status === 'failed').length,
-      tokens: runs.reduce((sum, item) => sum + (item.usage?.input ?? 0) + (item.usage?.output ?? 0), 0),
+      tokens: runs.reduce((sum, item) => sum + (subagentTokenCount(item) ?? 0), 0),
       cost: runs.reduce((sum, item) => sum + (item.usage?.cost ?? 0), 0)
     }),
     [runs]
@@ -250,7 +290,12 @@ export function SubagentsPanel(): ReactElement {
                   {taskByRun.get(run.runId) || (run.task !== '[prompt redacted]' ? run.task : '') || '（没有记录任务）'}
                 </p>
                 <div className="subagent-card-meta">
-                  {run.usage ? <span>{`${formatTokens(run.usage.input + run.usage.output)} tok`}</span> : null}
+                  {subagentTokenCount(run) !== null ? (
+                    <span>{`${formatTokens(subagentTokenCount(run) ?? 0)} tok`}</span>
+                  ) : null}
+                  {run.live && run.stepCount ? (
+                    <span>{`步骤 ${Math.min(run.stepCount, (run.currentStep ?? 0) + 1)}/${run.stepCount}`}</span>
+                  ) : null}
                   {run.changedFiles.length > 0 ? <span>{`${run.changedFiles.length} 文件`}</span> : null}
                   {run.commandsRun.length > 0 ? <span>{`${run.commandsRun.length} 命令`}</span> : null}
                   {run.model ? <span className="subagent-model">{run.model}</span> : null}
@@ -277,6 +322,44 @@ export function SubagentsPanel(): ReactElement {
                       : '—'}
                   </span>
                 </div>
+                {selected.live ? (
+                  <div className="subagent-controls">
+                    <form
+                      className="subagent-steer"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        void controlRun('steer')
+                      }}
+                    >
+                      <input
+                        value={steerText}
+                        onChange={(event) => setSteerText(event.target.value)}
+                        placeholder="给子代理补充一条要求…"
+                        disabled={controlBusy !== null}
+                        aria-label="给子代理插话"
+                      />
+                      <button
+                        type="submit"
+                        className="subagent-control-button"
+                        disabled={controlBusy !== null || !steerText.trim()}
+                      >
+                        {controlBusy === 'steer' ? '发送中…' : '插话'}
+                      </button>
+                    </form>
+                    <button
+                      type="button"
+                      className="subagent-control-button is-danger"
+                      disabled={controlBusy !== null}
+                      onClick={() => void controlRun('stop')}
+                    >
+                      {controlBusy === 'stop' ? '停止中…' : '停止'}
+                    </button>
+                    {controlNotice ? <span className="subagent-control-note">{controlNotice}</span> : null}
+                    {controlError ? (
+                      <span className="subagent-control-note is-error">{controlError}</span>
+                    ) : null}
+                  </div>
+                ) : null}
                 {(() => {
                   const task = taskByRun.get(selected.runId) || (selected.task !== '[prompt redacted]' ? selected.task : '')
                   if (!task) return null

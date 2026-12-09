@@ -84,9 +84,49 @@ button {
   display: flex;
 }
 
-/* 侧栏收起：只留最左侧主导航栏，会话区占满 */
-.app-main.is-sidebar-collapsed .sidebar {
-  display: none;
+/*
+ * 侧栏收起：只留最左侧主导航栏，会话区占满。
+ * 用负外边距把侧栏整体滑出，而不是 display:none，让桌面端收放有过渡。
+ */
+@media (min-width: 761px) {
+  /* 侧栏滑出时会越过 app-main 左边界，这里裁掉横向溢出 */
+  .app-main {
+    overflow: hidden;
+  }
+
+  .sidebar {
+    margin-left: 0;
+    transition:
+      margin-left 0.22s var(--ease),
+      opacity 0.18s var(--ease);
+    visibility: visible;
+  }
+
+  /* 拖拽调整宽度时不能走动画，否则跟手性变差 */
+  .sidebar.is-resizing,
+  body.is-sidebar-resizing .sidebar {
+    transition: none;
+  }
+
+  .app-main.is-sidebar-collapsed .sidebar {
+    display: flex;
+    margin-left: calc(-1 * var(--sidebar-width));
+    opacity: 0;
+    pointer-events: none;
+    /* 动画结束后再隐藏，避免收起过程中焦点跳进不可见区域 */
+    visibility: hidden;
+    transition:
+      margin-left 0.22s var(--ease),
+      opacity 0.18s var(--ease),
+      visibility 0s linear 0.22s;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sidebar,
+    .app-main.is-sidebar-collapsed .sidebar {
+      transition: none;
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ 主导航 */
@@ -2172,7 +2212,7 @@ body.is-sidebar-resizing {
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 50%;
   background: transparent;
   color: var(--label-4);
   cursor: pointer;
@@ -2180,6 +2220,47 @@ body.is-sidebar-resizing {
 .composer-attach:hover {
   background: var(--hover);
   color: var(--label-1);
+}
+.composer-input-row textarea {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+/* 计划模式：/计划 作为输入框内联前缀，悬浮显示取消 */
+.plan-prefix {
+  flex: none;
+  height: 30px;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 1px;
+  border: 0;
+  background: transparent;
+  color: var(--plan-accent);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.plan-prefix .plan-prefix-cancel {
+  display: none;
+  align-items: center;
+  color: var(--danger);
+}
+.plan-prefix:hover .plan-prefix-label {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.plan-prefix:hover .plan-prefix-cancel {
+  display: inline-flex;
+}
+.plan-prefix:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .composer textarea {
@@ -2285,6 +2366,113 @@ body.is-sidebar-resizing {
 .chip.is-open {
   background: var(--active);
   color: var(--label-1);
+}
+
+/* 计划卡放在输入框内部：生成后直接显示步骤和确认按钮 */
+.composer-plan {
+  margin: 0 0 6px;
+  padding: 6px 9px;
+  border: 0.5px solid color-mix(in srgb, var(--plan-accent) 24%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--plan-accent) 7%, transparent);
+  font-size: var(--ui-size);
+}
+.composer-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.composer-plan-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--label-1);
+  font: inherit;
+  cursor: pointer;
+}
+.composer-plan-title svg {
+  flex: none;
+  color: var(--plan-accent);
+}
+.composer-plan-progress {
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+}
+.composer-plan-confirm {
+  flex: none;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--plan-accent);
+  color: var(--label-invert);
+  font: inherit;
+  font-size: calc(var(--ui-size) - 1px);
+  cursor: pointer;
+}
+.composer-plan-confirm:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.composer-plan-more {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--label-3);
+  font: inherit;
+  font-size: calc(var(--ui-size) - 1px);
+  cursor: pointer;
+}
+.composer-plan-more:hover {
+  color: var(--label-1);
+}
+.composer-plan-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.composer-plan-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--label-3);
+  font-size: calc(var(--ui-size) - 1px);
+}
+.composer-plan-steps li > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-plan-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--label-4);
+}
+.composer-plan-steps li.is-in_progress .composer-plan-dot {
+  background: var(--plan-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--plan-accent) 18%, transparent);
+}
+.composer-plan-steps li.is-completed .composer-plan-dot {
+  background: var(--success, #1f9d55);
+}
+.composer-plan-steps li.is-completed > span:last-child {
+  color: var(--label-4);
+  text-decoration: line-through;
+}
+.composer-plan-steps .composer-plan-rest {
+  color: var(--label-4);
 }
 
 /* 运行设置：思考、权限与工具模式共用一个入口 */
@@ -8304,6 +8492,11 @@ body.is-sidebar-resizing {
 .subagent-strip-dot.is-failed {
   background: var(--danger);
 }
+.subagent-strip-dot.is-running,
+.subagent-strip-dot.is-queued,
+.subagent-strip-dot.is-paused {
+  background: var(--accent);
+}
 .subagent-strip-dot.is-unknown {
   background: var(--accent);
 }
@@ -8414,6 +8607,9 @@ body.is-sidebar-resizing {
 .subagent-status.is-bad {
   color: var(--danger);
 }
+.subagent-status.is-live {
+  color: var(--accent);
+}
 .subagent-card-time {
   margin-left: auto;
   font-family: var(--font-mono);
@@ -8474,6 +8670,279 @@ body.is-sidebar-resizing {
 }
 .subagent-summary-time {
   margin-left: auto;
+}
+.subagent-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 0.5px solid var(--border-3);
+}
+.subagent-steer {
+  display: flex;
+  flex: 1;
+  min-width: 220px;
+  gap: 6px;
+}
+.subagent-steer input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 7px;
+  background: var(--bg-1);
+  color: var(--label-1);
+  font-size: var(--ui-size);
+}
+.subagent-steer input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-2));
+}
+.subagent-control-button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.subagent-control-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--label-1);
+}
+.subagent-control-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.subagent-control-button.is-danger {
+  color: var(--danger);
+}
+.subagent-control-note {
+  flex-basis: 100%;
+  font-size: var(--ui-size);
+  color: var(--label-4);
+}
+.subagent-control-note.is-error {
+  color: var(--danger);
+}
+.tasks-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tasks-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px 28px;
+}
+.task-plan-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 18px;
+  padding: 8px 10px;
+  border: 0.5px solid color-mix(in srgb, var(--accent) 35%, var(--border-3));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--label-2);
+  font-size: var(--ui-size);
+}
+.task-plan-mode span {
+  flex: 1;
+  line-height: 1.5;
+}
+.task-plan-mode button {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-1);
+  font-size: var(--ui-size);
+  cursor: pointer;
+}
+.task-plan-mode button:hover {
+  background: var(--hover);
+}
+.task-section {
+  margin-bottom: 22px;
+  padding: 12px 14px;
+  border: 0.5px solid var(--border-3);
+  border-radius: 9px;
+  background: var(--bg-2);
+}
+.task-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.task-section-head h2 {
+  margin: 0;
+  font-size: 1em;
+  font-weight: 600;
+  color: var(--label-1);
+}
+.task-section-head span {
+  font-family: var(--font-mono);
+  font-size: var(--ui-size);
+  color: var(--label-4);
+}
+.task-run {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.task-run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--ui-size);
+  color: var(--label-3);
+}
+.task-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--bg-1);
+}
+.task-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.task-explanation {
+  margin: 9px 0 0;
+  font-size: var(--ui-size);
+  line-height: 1.55;
+  color: var(--label-3);
+}
+.task-plan-list,
+.task-todo-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.task-plan-list li,
+.task-todo-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 20px;
+  color: var(--label-2);
+  font-size: var(--ui-size);
+  line-height: 1.5;
+}
+.task-plan-list li.is-completed .task-plan-text,
+.task-todo-list li.is-completed .task-todo-text {
+  color: var(--label-4);
+  text-decoration: line-through;
+}
+.task-plan-list li.is-in_progress .task-plan-text,
+.task-todo-list li.is-in_progress .task-todo-text {
+  color: var(--label-1);
+}
+.task-plan-list svg,
+.task-todo-list svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--success, #2f9e64);
+}
+.task-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin: 5px 3px 0;
+  border: 1.2px solid var(--border-2);
+  border-radius: 50%;
+}
+.task-spinner {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-top: 3px;
+}
+.task-plan-text,
+.task-todo-text {
+  flex: 1;
+  min-width: 0;
+}
+.task-status {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--ui-size);
+  color: var(--label-4);
+}
+.task-continue {
+  margin-top: 12px;
+  height: 28px;
+  padding: 0 11px;
+  border: 0.5px solid var(--border-2);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-1);
+  font-size: var(--ui-size);
+  cursor: pointer;
+}
+.task-continue:hover {
+  background: var(--hover);
+}
+.task-checkpoint-objective {
+  margin: 0 0 10px;
+  font-size: var(--ui-size);
+  line-height: 1.6;
+  color: var(--label-1);
+}
+.task-checkpoint-next {
+  display: flex;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--bg-1);
+  font-size: var(--ui-size);
+  line-height: 1.55;
+}
+.task-checkpoint-next > span {
+  flex: none;
+  color: var(--label-4);
+}
+.task-checkpoint-next p {
+  margin: 0;
+  color: var(--label-2);
+}
+.task-checkpoint-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.task-checkpoint-group > span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--ui-size);
+  color: var(--label-4);
+}
+.task-checkpoint-group ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: var(--ui-size);
+  line-height: 1.55;
+  color: var(--label-2);
 }
 .subagent-facts {
   margin-top: 10px;
@@ -9539,7 +10008,7 @@ body.is-sidebar-resizing {
 }
 
 .composer textarea {
-  min-height: 42px;
+  min-height: 38px;
   /* 首行光标中心与左侧 30px 加号按钮中心对齐 */
   padding: 4px 6px 0;
   font-size: 15px;
@@ -9550,12 +10019,32 @@ body.is-sidebar-resizing {
   width: 30px;
   height: 30px;
   margin-top: 0;
-  border-radius: 9px;
+  border-radius: 50%;
   color: var(--label-3);
 }
 
+/*
+ * 聊天列始终在侧栏右侧的主区域里居中。
+ * 不要再按窗口中心做反向补偿，否则拖动侧栏宽度时会话区会被抵消在原地。
+ */
+.app-main {
+  --chat-center-shift: 0px;
+}
+
+.chat-column,
+.composer-dock,
+.subagent-strip,
+.status-wrap {
+  position: relative;
+  left: var(--chat-center-shift);
+}
+
+.chat-jump {
+  margin-left: var(--chat-center-shift);
+}
+
 .composer-bar {
-  padding-top: 8px;
+  padding-top: 4px;
 }
 
 .composer-chips {
@@ -9935,6 +10424,15 @@ html[data-runtime='web'] .web-unsupported {
 
   .composer {
     border-radius: 15px;
+  }
+
+  /* 手机宽度下工具栏可能放不下四个芯片：允许换行，保证 Plan 入口始终可见 */
+  .composer-bar {
+    align-items: flex-end;
+  }
+
+  .composer-chips {
+    flex-wrap: wrap;
   }
 
   .composer-chips > .chip-wrap:first-child > .model-chip {

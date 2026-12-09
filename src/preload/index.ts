@@ -190,6 +190,16 @@ const bridge: PiBridge = {
   }): Promise<SubagentRunDetail | null> {
     return ipcRenderer.invoke('pi:read-subagent-run', input)
   },
+  controlSubagentRun(input: {
+    workspace: string
+    sessionFile: string | null
+    sessionId: string | null
+    runId: string
+    action: 'stop' | 'steer'
+    message?: string
+  }): Promise<{ ok: boolean; error?: string; state?: string }> {
+    return ipcRenderer.invoke('pi:control-subagent-run', input)
+  },
   getMobileAccessInfo(): Promise<MobileAccessInfo> {
     return ipcRenderer.invoke('pi:mobile-access-info')
   },

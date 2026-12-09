@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   writeFileSync
 } from 'node:fs'
@@ -27,7 +28,12 @@ import { listAvailableOpeners, openWithApp } from '../main/openers'
 import { ensureScratchWorkspace } from '../main/scratch'
 import { getSettings, initSettings, rememberWorkspace, updateSettings } from '../main/settings'
 import { isExistingWorkspace, WorkspaceManager } from '../main/workspace-manager'
-import { listSubagentRuns, readSubagentRun } from '../main/subagents'
+import {
+  controlSubagentRun,
+  listSubagentRuns,
+  readSubagentRun,
+  startSubagentWatcher
+} from '../main/subagents'
 
 const execFileAsync = promisify(execFile)
 const MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -407,6 +413,33 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
       if (client.readyState === WebSocket.OPEN) client.send(payload)
     }
   }
+
+  const normalizedFsPath = (path: string): string => {
+    try {
+      return realpathSync(path)
+    } catch {
+      return resolve(path)
+    }
+  }
+
+  /** status.json 里的 cwd 只用于路由通知，最终仍按工作区维度广播。 */
+  const workspaceForSubagentCwd = (cwd: string): string | null => {
+    const settings = getSettings()
+    const candidates = [
+      settings.workspace,
+      settings.defaultWorkspace,
+      ...settings.recentWorkspaces,
+      ...manager.runningWorkspaces()
+    ].filter((item): item is string => typeof item === 'string' && isExistingWorkspace(item))
+    const target = normalizedFsPath(cwd)
+    for (const workspace of [...new Set(candidates)]) {
+      const root = normalizedFsPath(workspace)
+      if (target === root || target.startsWith(`${root}${sep}`)) return workspace
+    }
+    return null
+  }
+
+  let stopSubagentWatcher: (() => void) | null = null
 
   const authorized = (req: IncomingMessage): boolean => {
     if (!token) return true
@@ -818,6 +851,28 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
       return
     }
 
+    if (path === '/api/subagent-control' && method === 'POST') {
+      const input = await readJson<{
+        workspace?: unknown
+        sessionFile?: unknown
+        sessionId?: unknown
+        runId?: unknown
+        action?: unknown
+        message?: unknown
+      }>(req)
+      const sessionFile = typeof input.sessionFile === 'string' ? input.sessionFile : null
+      const sessionId = typeof input.sessionId === 'string' ? input.sessionId : null
+      const runId = typeof input.runId === 'string' ? input.runId : ''
+      const action = input.action === 'stop' || input.action === 'steer' ? input.action : null
+      const message = typeof input.message === 'string' ? input.message : undefined
+      if (!sessionFile || !sessionId || !runId || !action) {
+        sendJson(res, 400, { ok: false, error: 'invalid subagent control request' })
+        return
+      }
+      sendJson(res, 200, controlSubagentRun({ sessionFile, sessionId, runId, action, message }))
+      return
+    }
+
     if (path === '/api/open-path' && method === 'POST') {
       const input = await readJson<{ path?: unknown }>(req)
       const candidate = typeof input.path === 'string' ? resolve(input.path) : ''
@@ -1089,6 +1144,12 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
     })
   })
 
+  stopSubagentWatcher = startSubagentWatcher(({ cwd, runId, state }) => {
+    const workspace = workspaceForSubagentCwd(cwd)
+    if (!workspace) return
+    broadcast(workspace, { type: 'subagents-changed', runId, state })
+  })
+
   const displayHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host
   const resolvedPort = (server.address() as { port: number }).port
   const url = `http://${displayHost}:${resolvedPort}`
@@ -1105,6 +1166,8 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
     clearInterval(heartbeat)
     for (const client of eventClients) client.close(1001, 'server stopping')
     eventClients.clear()
+    stopSubagentWatcher?.()
+    stopSubagentWatcher = null
     manager.disposeAll()
     eventWss.close()
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()))
