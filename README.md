@@ -9,7 +9,7 @@ it. macOS · Electron · React · TypeScript.
 
 Latest release: **[v20261208155106.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0)** (macOS arm64, unsigned).
 
-![Pi Desktop](docs/screenshots/en-home-20261208155924.png)
+![Pi Desktop](docs/screenshots/en-home-20261210222210.png)
 
 ## What is this
 
