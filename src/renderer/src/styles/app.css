@@ -6061,17 +6061,36 @@ body.is-sidebar-resizing {
 .file-panel {
   /* 宽度由内联样式控制（可拖拽），这里只兜底 */
   width: min(420px, 38%);
-  min-width: 320px;
+  min-width: 0;
   flex: none;
   position: relative;
   display: flex;
   flex-direction: column;
   border-left: 0.5px solid var(--border-3);
   background: var(--bg-layer-1);
+  overflow: hidden;
+  transition:
+    width 0.22s var(--ease),
+    opacity 0.18s var(--ease),
+    visibility 0s linear;
 }
 
 .file-panel.is-hidden {
-  display: none;
+  border-left-color: transparent;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    width 0.22s var(--ease),
+    opacity 0.18s var(--ease),
+    visibility 0s linear 0.22s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-panel,
+  .file-panel.is-hidden {
+    transition: none;
+  }
 }
 
 /* 左边缘的拖拽把手：命中区域比视觉宽度大，方便抓 */

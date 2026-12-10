@@ -270,10 +270,11 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
 
   return (
     <aside
-      className={`file-panel ${fullscreen ? 'is-fullscreen' : ''} ${
+      className={`file-panel ${fullscreen && open ? 'is-fullscreen' : ''} ${
         resizing ? 'is-resizing' : ''
       } ${open ? '' : 'is-hidden'}`}
-      style={fullscreen ? undefined : { width: `${width}px` }}
+      aria-hidden={!open}
+      style={fullscreen && open ? undefined : { width: open ? `${width}px` : 0 }}
     >
       {/* 拖拽把手：贴左边缘，全屏时不需要 */}
       {fullscreen ? null : (

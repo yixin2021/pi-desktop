@@ -6,9 +6,14 @@ import type {
   SessionMeta
 } from '../../../shared/protocol'
 import { useAppStore, workspaceLabel, workspaceName } from '../store/app-store'
+import { dateLocale } from '../lib/format'
+import type { Locale } from '../lib/i18n'
 import { Icon } from './Icon'
 
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const WEEKDAYS: Record<Locale, string[]> = {
+  zh: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
+  en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+}
 const REFRESH_MS = 30_000
 
 interface EditorState {
@@ -44,6 +49,10 @@ function clockOf(schedule: ScheduledTaskSchedule | undefined): string {
   return `${pad(now.getHours())}:${pad(now.getMinutes())}`
 }
 
+function invalidTimeError(locale: Locale): Error {
+  return new Error(locale === 'en' ? 'Invalid run time' : '运行时间无效')
+}
+
 function emptyEditor(workspace: string): EditorState {
   return {
     taskId: null,
@@ -74,17 +83,17 @@ function editorOf(task: ScheduledTaskRecord): EditorState {
   }
 }
 
-function scheduleOf(editor: EditorState): ScheduledTaskSchedule {
+function scheduleOf(editor: EditorState, locale: Locale): ScheduledTaskSchedule {
   if (editor.frequency === 'once') {
     const date = new Date(editor.onceAt)
-    if (!editor.onceAt || Number.isNaN(date.getTime())) throw new Error('运行时间无效')
+    if (!editor.onceAt || Number.isNaN(date.getTime())) throw invalidTimeError(locale)
     return { kind: 'once', at: date.toISOString() }
   }
   const [hourText, minuteText] = editor.clock.split(':')
   const hour = Number(hourText)
   const minute = Number(minuteText)
   if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-    throw new Error('运行时间无效')
+    throw invalidTimeError(locale)
   }
   if (editor.frequency === 'weekly') {
     return { kind: 'weekly', days: editor.days, hour, minute }
@@ -92,18 +101,21 @@ function scheduleOf(editor: EditorState): ScheduledTaskSchedule {
   return { kind: 'daily', hour, minute }
 }
 
-function scheduleLabel(schedule: ScheduledTaskSchedule): string {
-  if (schedule.kind === 'once') return '仅一次'
+function scheduleLabel(schedule: ScheduledTaskSchedule, locale: Locale): string {
+  if (schedule.kind === 'once') return locale === 'en' ? 'Once' : '仅一次'
   const clock = `${pad(schedule.hour)}:${pad(schedule.minute)}`
-  if (schedule.kind === 'daily') return `每天 ${clock}`
-  return `${schedule.days.map((day) => WEEKDAYS[day]).join('、')} ${clock}`
+  if (schedule.kind === 'daily') {
+    return locale === 'en' ? `Daily ${clock}` : `每天 ${clock}`
+  }
+  const separator = locale === 'en' ? ', ' : '、'
+  return `${schedule.days.map((day) => WEEKDAYS[locale][day]).join(separator)} ${clock}`
 }
 
-function formatDate(iso: string | undefined): string {
+function formatDate(iso: string | undefined, locale: Locale): string {
   if (!iso) return '—'
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleString('zh-CN', {
+  return date.toLocaleString(dateLocale(locale), {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -116,12 +128,30 @@ function errorText(error: unknown): string {
   return text.replace(/^Error:\s*/, '')
 }
 
-function StatusBadge({ status }: { status: ScheduledTaskRecord['status'] }): ReactElement {
-  const label = status === 'active' ? '运行中' : status === 'paused' ? '已暂停' : '已完成'
+function StatusBadge({
+  status,
+  locale
+}: {
+  status: ScheduledTaskRecord['status']
+  locale: Locale
+}): ReactElement {
+  const label =
+    status === 'active'
+      ? locale === 'en'
+        ? 'Active'
+        : '运行中'
+      : status === 'paused'
+        ? locale === 'en'
+          ? 'Paused'
+          : '已暂停'
+        : locale === 'en'
+          ? 'Completed'
+          : '已完成'
   return <span className={`scheduled-status is-${status}`}>{label}</span>
 }
 
 export function ScheduledTasksPanel(): ReactElement {
+  const locale = useAppStore((state) => state.locale)
   const active = useAppStore((state) => state.active)
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
@@ -178,26 +208,26 @@ export function ScheduledTasksPanel(): ReactElement {
   const save = async (): Promise<void> => {
     if (!editor) return
     if (!editor.title.trim() || !editor.instruction.trim()) {
-      setError('请填写标题和指令')
+      setError(locale === 'en' ? 'Enter a title and instruction' : '请填写标题和指令')
       return
     }
     if (!editor.workspace) {
-      setError('请选择工作区')
+      setError(locale === 'en' ? 'Choose a workspace' : '请选择工作区')
       return
     }
     if (editor.target === 'existing' && !editor.sessionFile) {
-      setError('请选择要写入的现有会话')
+      setError(locale === 'en' ? 'Choose the existing chat to write to' : '请选择要写入的现有会话')
       return
     }
     if (editor.frequency === 'weekly' && editor.days.length === 0) {
-      setError('每周任务至少选择一天')
+      setError(locale === 'en' ? 'Select at least one day for a weekly task' : '每周任务至少选择一天')
       return
     }
     let schedule: ScheduledTaskSchedule
     try {
-      schedule = scheduleOf(editor)
+      schedule = scheduleOf(editor, locale)
     } catch {
-      setError('运行时间格式无效')
+      setError(locale === 'en' ? 'Invalid run time format' : '运行时间格式无效')
       return
     }
     const target = {
@@ -255,7 +285,11 @@ export function ScheduledTasksPanel(): ReactElement {
   }
 
   const remove = async (task: ScheduledTaskRecord): Promise<void> => {
-    if (!window.confirm(`删除定时任务「${task.title}」？`)) return
+    const message =
+      locale === 'en'
+        ? `Delete scheduled task "${task.title}"?`
+        : `删除定时任务「${task.title}」？`
+    if (!window.confirm(message)) return
     setBusyId(task.id)
     setError(null)
     try {
@@ -302,8 +336,8 @@ export function ScheduledTasksPanel(): ReactElement {
           <div>
             <h2>本机定时执行</h2>
             <p>
-              应用打开时在本机按计划运行，不会在云端执行；退出应用后任务不会触发。
-              每个任务使用独立的后台 agent 会话，不占用当前窗口。
+              <span>应用打开时在本机按计划运行，不会在云端执行；退出应用后任务不会触发。</span>{' '}
+              <span>每个任务使用独立的后台 agent 会话，不占用当前窗口。</span>
             </p>
           </div>
           <button type="button" className="btn btn-primary" onClick={openCreate}>
@@ -449,7 +483,7 @@ export function ScheduledTasksPanel(): ReactElement {
               )}
               {editor.frequency === 'weekly' ? (
                 <div className="scheduled-days">
-                  {WEEKDAYS.map((label, day) => (
+                  {WEEKDAYS[locale].map((label, day) => (
                     <button
                       key={label}
                       type="button"
@@ -494,14 +528,22 @@ export function ScheduledTasksPanel(): ReactElement {
               <header className="scheduled-card-head">
                 <div className="scheduled-card-title">
                   <strong>{task.title}</strong>
-                  <StatusBadge status={task.status} />
+                  <StatusBadge status={task.status} locale={locale} />
                 </div>
                 <div className="scheduled-card-actions">
                   {task.status !== 'completed' ? (
                     <button
                       type="button"
                       className="icon-button"
-                      title={task.status === 'active' ? '暂停' : '恢复'}
+                      title={
+                        task.status === 'active'
+                          ? locale === 'en'
+                            ? 'Pause'
+                            : '暂停'
+                          : locale === 'en'
+                            ? 'Resume'
+                            : '恢复'
+                      }
                       disabled={busyId === task.id}
                       onClick={() => void toggle(task)}
                     >
@@ -531,9 +573,12 @@ export function ScheduledTasksPanel(): ReactElement {
               <div className="scheduled-card-meta">
                 <span>
                   <Icon name="clock" size={12} />
-                  {scheduleLabel(task.schedule)}
+                  {scheduleLabel(task.schedule, locale)}
                 </span>
-                <span>下次：{task.nextRunAt ? formatDate(task.nextRunAt) : '—'}</span>
+                <span>
+                  {locale === 'en' ? 'Next:' : '下次：'}
+                  {task.nextRunAt ? formatDate(task.nextRunAt, locale) : '—'}
+                </span>
                 <span>
                   {task.target.sessionFile ? '现有会话' : '每次新建会话'} ·{' '}
                   {workspaceLabel(task.target.workspace, scratchWorkspace)}
@@ -542,20 +587,30 @@ export function ScheduledTasksPanel(): ReactElement {
               {task.lastError ? (
                 <p className="scheduled-card-error">
                   <Icon name="alert" size={12} />
-                  最近失败：{task.lastError}
+                  {locale === 'en' ? 'Last failure:' : '最近失败：'} {task.lastError}
                 </p>
               ) : null}
               {task.runs.length > 0 ? (
                 <details className="scheduled-runs">
-                  <summary>运行记录（{task.runs.length}）</summary>
+                  <summary>
+                    {locale === 'en' ? `Run history (${task.runs.length})` : `运行记录（${task.runs.length}）`}
+                  </summary>
                   <ul>
                     {[...task.runs]
                       .reverse()
                       .slice(0, 6)
                       .map((run) => (
                         <li key={run.id} className={run.outcome === 'failed' ? 'is-failed' : ''}>
-                          <span>{formatDate(run.firedAt)}</span>
-                          <span>{run.outcome === 'failed' ? '失败' : '已完成'}</span>
+                          <span>{formatDate(run.firedAt, locale)}</span>
+                          <span>
+                            {run.outcome === 'failed'
+                              ? locale === 'en'
+                                ? 'Failed'
+                                : '失败'
+                              : locale === 'en'
+                                ? 'Completed'
+                                : '已完成'}
+                          </span>
                           {run.error ? <span className="scheduled-run-error">{run.error}</span> : null}
                         </li>
                       ))}
