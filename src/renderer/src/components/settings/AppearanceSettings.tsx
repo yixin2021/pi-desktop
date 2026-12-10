@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useAppStore, type ThemeMode } from '../../store/app-store'
+import { THEME_PRESETS } from '../../lib/theme-presets'
 import { Icon } from '../Icon'
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string }> = [
@@ -152,6 +153,8 @@ function SizeStepper({ value, onChange }: { value: number; onChange: (size: numb
 export function AppearanceSettings(): ReactElement {
   const theme = useAppStore((state) => state.theme)
   const setTheme = useAppStore((state) => state.setTheme)
+  const themePreset = useAppStore((state) => state.themePreset)
+  const setThemePreset = useAppStore((state) => state.setThemePreset)
   const uiFontFamily = useAppStore((state) => state.uiFontFamily)
   const uiFontSize = useAppStore((state) => state.uiFontSize)
   const codeFontFamily = useAppStore((state) => state.codeFontFamily)
@@ -185,6 +188,38 @@ export function AppearanceSettings(): ReactElement {
                 onClick={() => setTheme(option.id)}
               >
                 {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="settings-row is-column">
+          <div className="settings-row-main">
+            <div className="settings-row-title">配色预设</div>
+            <div className="settings-row-sub">只改变页面底色与强调色，排版和对比度保持不变</div>
+          </div>
+          <div className="theme-preset-grid">
+            {THEME_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                className={`theme-preset-card ${themePreset === preset.id ? 'is-active' : ''}`}
+                type="button"
+                onClick={() => setThemePreset(preset.id)}
+              >
+                <span
+                  className="theme-preset-swatch"
+                  style={{
+                    background: preset.light.surface,
+                    borderColor: preset.light.accent
+                  }}
+                >
+                  <span style={{ background: preset.light.sidebar }} />
+                  <span style={{ background: preset.light.accent }} />
+                </span>
+                <span className="theme-preset-copy">
+                  <span className="theme-preset-name">{preset.name}</span>
+                  <span className="theme-preset-desc">{preset.description}</span>
+                </span>
+                {themePreset === preset.id ? <Icon name="check" size={13} /> : null}
               </button>
             ))}
           </div>

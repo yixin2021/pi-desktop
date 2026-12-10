@@ -39,15 +39,6 @@ export const MUTATING_TOOLS = new Set(['write', 'edit', 'ast_grep_replace'])
 export const NEVER_AI_APPROVE = new Set(['memory_forget'])
 export const NEVER_ALWAYS_ALLOW = new Set(['memory_forget'])
 
-/**
- * Plan 模式只放行只读/计划类工具。子代理可能在子会话里继续写文件，
- * 因此编排工具也不在放行范围内。
- */
-export function isToolAllowedInPlanMode(toolName) {
-  const name = String(toolName ?? '')
-  return AUTO_ALLOW.has(name) && name !== 'subagent' && name !== 'subagents_enable'
-}
-
 const MAX_PREFIX_PARTS = 16
 const MAX_PREFIX_PART_LENGTH = 256
 

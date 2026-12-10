@@ -86,7 +86,7 @@ function webMobileAccessInfo(): MobileAccessInfo {
 export function installWebBridge(): void {
   if (window.pi) return
   document.documentElement.dataset.runtime = 'web'
-  document.title = 'pi-web'
+  document.title = 'Pi Desktop'
 
   const hostListeners = new Set<(envelope: HostEnvelope) => void>()
   const notifyClickListeners = new Set<(target: NotifyTarget) => void>()
@@ -256,6 +256,21 @@ export function installWebBridge(): void {
         body: JSON.stringify(input)
       })
     },
+    async gitReview(path: string) {
+      return api(`/api/git/review?repo=${encodeURIComponent(path)}`)
+    },
+    async gitReviewFile(input) {
+      return api('/api/git/review-file', {
+        method: 'POST',
+        body: JSON.stringify(input)
+      })
+    },
+    async gitStage(input) {
+      return api('/api/git/stage', {
+        method: 'POST',
+        body: JSON.stringify(input)
+      })
+    },
     async scratchWorkspace(): Promise<string> {
       const result = await api<{ path: string }>('/api/scratch')
       return result.path
@@ -327,7 +342,7 @@ export function installWebBridge(): void {
       return () => notifyClickListeners.delete(listener)
     },
     setBadgeCount(count: number): void {
-      document.title = count > 0 ? `(${count}) pi-web` : 'pi-web'
+      document.title = count > 0 ? `(${count}) Pi Desktop` : 'Pi Desktop'
     },
     async checkForUpdates() {
       const info = await api<{ version: string }>('/api/info')
@@ -369,6 +384,26 @@ export function installWebBridge(): void {
       return api('/api/subagent-control', {
         method: 'POST',
         body: JSON.stringify(input)
+      })
+    },
+    async scheduledTasks() {
+      return api('/api/scheduled-tasks')
+    },
+    async createScheduledTask(input) {
+      return api('/api/scheduled-tasks', {
+        method: 'POST',
+        body: JSON.stringify(input)
+      })
+    },
+    async updateScheduledTask(input) {
+      return api('/api/scheduled-tasks', {
+        method: 'PATCH',
+        body: JSON.stringify(input)
+      })
+    },
+    async deleteScheduledTask(id: string) {
+      return api(`/api/scheduled-tasks?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE'
       })
     },
     getMobileAccessInfo(): Promise<MobileAccessInfo> {

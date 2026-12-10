@@ -24,10 +24,8 @@ function PlanMark({ status }: { status: PlanStepStatus }): ReactElement {
 }
 
 export function TasksPanel(): ReactElement {
-  const { plan, todos, planMode, contextCheckpoint, streaming, turns, steps, tokensPerSec } =
-    useWorkspace()
+  const { plan, todos, contextCheckpoint, streaming, turns, steps, tokensPerSec } = useWorkspace()
   const setMainView = useAppStore((state) => state.setMainView)
-  const confirmPlan = useAppStore((state) => state.confirmPlan)
   const setComposerDraft = useAppStore((state) => state.setComposerDraft)
 
   const planSteps = plan?.plan ?? []
@@ -53,24 +51,6 @@ export function TasksPanel(): ReactElement {
           回到对话
         </button>
       </div>
-
-      {planMode ? (
-        <div className="task-plan-mode">
-          <Icon name="shield" size={14} />
-          <span>Plan 模式只允许只读检查。确认计划后会退出 Plan 模式，并填入继续执行的指令。</span>
-          <button
-            type="button"
-            disabled={streaming}
-            title={streaming ? '等待当前回合结束后再确认计划' : '确认计划并开始执行'}
-            onClick={() => {
-              confirmPlan()
-              setMainView('chat')
-            }}
-          >
-            {streaming ? '等待本轮结束' : '确认并继续'}
-          </button>
-        </div>
-      ) : null}
 
       <div className="tasks-body">
         <section className="task-section task-run">
@@ -111,7 +91,7 @@ export function TasksPanel(): ReactElement {
                 </li>
               ))}
             </ol>
-            {!planMode && planSteps.length > 0 ? (
+            {planSteps.length > 0 ? (
               <button
                 type="button"
                 className="task-continue"

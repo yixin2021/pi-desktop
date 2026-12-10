@@ -1,4 +1,4 @@
-# Pi Harness
+# Pi Desktop
 
 [English](README.md) | **中文**
 
@@ -8,11 +8,11 @@
 
 最新版本：**[v20261208155106.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0)**（macOS arm64，未签名）。
 
-![Pi Harness](docs/screenshots/en-home-20261208155924.png)
+![Pi Desktop](docs/screenshots/en-home-20261208155924.png)
 
 ## 这是什么
 
-Pi Harness 把 pi 的终端体验搬进桌面：每个项目一个独立的 agent 进程，对话、工具调用、审批、
+Pi Desktop 把 pi 的终端体验搬进桌面：每个项目一个独立的 agent 进程，对话、工具调用、审批、
 文件变更和会话历史都在同一个窗口里完成。应用内置 pi SDK，运行在 Electron 自带的 Node 上，
 不需要额外安装 pi CLI；模型、密钥、扩展和历史会话继续复用 `~/.pi/agent`。
 
@@ -46,18 +46,18 @@ Pi Harness 把 pi 的终端体验搬进桌面：每个项目一个独立的 agen
 
 ## 手机浏览器访问
 
-Pi Harness 可以把响应式界面提供给手机浏览器。在 **设置 › 远程访问** 中开启服务，用页面显示的
+Pi Desktop 可以把响应式界面提供给手机浏览器。在 **设置 › 远程访问** 中开启服务，用页面显示的
 配对码完成首次连接，然后在同一局域网内打开地址。需要在外网访问时，可以启用 Cloudflare Quick Tunnel
 获得临时 HTTPS 地址，不需要域名或路由器配置。
 
 <p align="center">
-  <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Harness 手机浏览器界面">
+  <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Desktop 手机浏览器界面">
 </p>
 
-## Web 版（pi-web）
+## Web 版
 
 同一套界面也可以作为独立 Web 服务运行，不需要启动 Electron。Web 版复用现有的 agent-host、
-工作区管理、会话历史、设置、插件、MCP、子代理与文件能力；界面采用 pi-web 风格的白色画布、
+工作区管理、会话历史、设置、插件、MCP、子代理与文件能力；界面采用白色画布、
 浅灰侧栏、细边框和蓝色强调色。
 
 Web 版只保留文件面板。右侧边栏打开后直接显示当前项目的文件树，不提供内置终端与内置浏览器。
@@ -144,7 +144,7 @@ Vite 前端默认监听 `30141`，把 `/api` 代理到 `30142` 后端；渲染�
 ## 下载安装
 
 从 [最新 Release](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0) 下载 `.dmg`，打开后把
-**Pi Harness** 拖进「应用程序」即可。
+**Pi Desktop** 拖进「应用程序」即可。
 
 当前构建未签名，首次打开会被系统拦截：右键点应用选「打开」，或在「系统设置 › 隐私与安全性」里放行。
 更新走同一条路径：应用会把新的 `.dmg` 下载到 `~/Downloads`，自动打开并退出当前应用，拖拽覆盖旧版本即可。
@@ -248,9 +248,8 @@ Vite 前端默认监听 `30141`，把 `/api` 代理到 `30142` 后端；渲染�
 - **远程访问**：局域网手机访问、端口、配对码，以及可选的 Cloudflare Quick Tunnel。
 - **模型**：模型列表、添加/编辑、默认模型、厂商图标。
 - **技能**：创建、从本地目录（可直接选文件夹）或 GitHub 安装（需 `SKILL.md`）、仅手动调用开关。
-- **子代理**：内置启停与并发上限；默认播种 `general-purpose` / `explore` / `plan`；
-  新建时工具模式可选**自动**（内置工具全挂 + `find_tools` / `use_tools`，不用勾选）或手动勾选，
-  并配置技能/扩展/MCP 资源、代码模式、模型、思考级别、最大轮次、继承父会话上下文与后台运行。
+- **子代理**：`pi-subagents` 随应用内置，无需安装扩展，也不再提供单独的设置入口；
+  内置 profiles 由 `pi-subagents` 自带，模型会自主判断何时委派，运行状态在会话的「子代理」视图查看。
 - **插件**：安装/卸载 `npm:` / `git:` 包；插件市场内置精选并在线同步 pi.dev 目录；每个插件可单独启用/禁用；
   插件管理页自动检查更新，支持重新检查和单个插件手动更新；
   安装/卸载/更新不写入会话；从 Finder 启动时自动发现 npm，避免 `spawn npm ENOENT`。
@@ -291,8 +290,8 @@ Vite 前端默认监听 `30141`，把 `/api` 代理到 `30142` 后端；渲染�
 - 一个可用的 pi agent 配置：`~/.pi/agent/models.json` 与对应凭据（应用不自带 API Key）
 
 ```bash
-git clone https://github.com/yixin2021/pi-harness.git
-cd pi-harness
+git clone https://github.com/yixin2021/pi-harness.git pi-desktop
+cd pi-desktop
 npm install
 npm run dev
 ```
@@ -338,7 +337,7 @@ build/                         应用图标
 
 - 目前只提供 macOS arm64 打包，构建未签名，安装和更新都需要手动确认。
 - 没有内置 PTY 终端。
-- 子代理的工具由 subagent 扩展提供；桌面端负责管理 profile，未安装扩展时模型侧不会有 agent 工具。
+- `pi-subagents` 随应用内置，`subagent` 等工具默认可用；模型会根据任务自行判断是否委派子代理。
 - 模型 OAuth 登录仍走 pi 自身；桌面端只编辑 `models.json`。
 - 插件市场从 pi.dev 在线同步目录并缓存 6 小时；离线或同步失败时回退到内置精选清单。
 - 内置终端使用登录 shell 与当前工作区目录；macOS 打包版依赖 `node-pty` 原生模块，跨架构或系统升级后需重新打包验证。

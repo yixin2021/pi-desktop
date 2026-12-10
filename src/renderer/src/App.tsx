@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { startI18n } from './lib/i18n'
-import { useAppStore, useWorkspace, workspaceLabel, workspaceName, type ThemeMode } from './store/app-store'
+import { useAppStore, useWorkspace, workspaceName, type ThemeMode } from './store/app-store'
 import { ChatView } from './components/ChatView'
 import { Icon } from './components/Icon'
 import { ToolsDialog } from './components/ToolsDialog'
@@ -13,9 +13,11 @@ import { TracePanel } from './components/TracePanel'
 import { SubagentsPanel } from './components/SubagentsPanel'
 import { TasksPanel } from './components/TasksPanel'
 import { ArtifactsPanel } from './components/ArtifactsPanel'
+import { ScheduledTasksPanel } from './components/ScheduledTasksPanel'
 import { UpdateNotice } from './components/UpdateNotice'
 import { ArchiveUndoNotice } from './components/ArchiveUndoNotice'
 import { CommandPalette } from './components/CommandPalette'
+import { ThreadSwitcher } from './components/ThreadSwitcher'
 import { ApprovalDock } from './components/ApprovalDock'
 import { PiLogo } from './components/PiLogo'
 import { WorkspacePicker } from './components/WorkspacePicker'
@@ -35,8 +37,6 @@ const MOBILE_THEME_ICONS: Record<ThemeMode, string> = {
 
 function Header(): ReactElement {
   const webRuntime = window.pi.runtime === 'web'
-  const active = useAppStore((state) => state.active)
-  const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
   const filePanelOpen = useAppStore((state) => state.panelState().open)
   const openBrowser = useAppStore((state) => state.openBrowser)
@@ -80,12 +80,8 @@ function Header(): ReactElement {
   const firstUser = messages.find((item) => item.kind === 'user')
   const fallback = firstUser && firstUser.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ') : '新会话'
   const title = session?.name || (fallback.length > 42 ? `${fallback.slice(0, 42)}…` : fallback)
-  // 默认工作区不属于任何项目，用统一名称而不是目录名
-  const workspaceLabelText = workspaceLabel(active, scratchWorkspace)
-  // 新会话上方已有落点卡片，这里不再重复显示工作区名
-  const conversationStarted = messages.some((item) => item.kind !== 'notice')
   const views: Array<{
-    id: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts'
+    id: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled'
     label: string
     icon: string
     count?: number
@@ -112,11 +108,6 @@ function Header(): ReactElement {
         <span className="header-name" title={title}>
           {title}
         </span>
-        {conversationStarted ? (
-          <span className="header-path" title={active ?? ''}>
-            {workspaceLabelText}
-          </span>
-        ) : null}
       </div>
       <div className="header-actions">
         {streaming ? (
@@ -216,7 +207,7 @@ function Welcome(): ReactElement {
         <div className="welcome-mark">
           <PiLogo size={30} />
         </div>
-        <h1>Pi Harness</h1>
+        <h1>Pi Desktop</h1>
         <p>选择一个工作区开始。pi 会在这个目录里读写文件、执行命令，并在动手前征求你的同意。</p>
         <button className="welcome-button" type="button" onClick={() => void chooseWorkspace()}>
           <Icon name="folder" size={16} />
@@ -375,6 +366,7 @@ export default function App(): ReactElement {
         </div>
         <SettingsPanel />
         <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
+        <ThreadSwitcher />
         {webRuntime ? <WorkspacePicker /> : null}
         <UpdateNotice />
         <ArchiveUndoNotice />
@@ -418,6 +410,11 @@ export default function App(): ReactElement {
                   <ArtifactsPanel />
                   <ApprovalDock />
                 </>
+              ) : mainView === 'scheduled' ? (
+                <>
+                  <ScheduledTasksPanel />
+                  <ApprovalDock />
+                </>
               ) : (
                 <ChatView />
               )}
@@ -433,6 +430,7 @@ export default function App(): ReactElement {
       <UpdateNotice />
       <ArchiveUndoNotice />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
+      <ThreadSwitcher />
     </div>
   )
 }

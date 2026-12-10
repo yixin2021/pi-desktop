@@ -1,7 +1,13 @@
 import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import type { GitRepoInfo, WorktreeResult } from '../shared/protocol'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import type {
+  GitRepoInfo,
+  ReviewFile,
+  ReviewFileDiff,
+  ReviewState,
+  WorktreeResult
+} from '../shared/protocol'
 import { getSettings } from './settings'
 
 /** git 命令超时：仓库很大时 status 也可能慢，给足时间但不无限等待 */
@@ -193,6 +199,215 @@ export async function checkoutBranch(input: {
   const result = await runGit(input.repo, args)
   if (!result.ok) {
     return { ok: false, error: errorLine(result.stderr) || text('切换分支失败', 'Failed to switch branch') }
+  }
+  return { ok: true }
+}
+
+interface StatusEntry {
+  indexStatus: string
+  worktreeStatus: string
+  path: string
+  previousPath?: string
+}
+
+/** 解析 `git status --porcelain=v1 -z`，重命名记录后面紧跟旧路径 */
+function parseStatus(output: string): StatusEntry[] {
+  const records = output.split('\u0000')
+  const entries: StatusEntry[] = []
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]
+    if (!record) continue
+    const indexStatus = record[0] ?? ' '
+    const worktreeStatus = record[1] ?? ' '
+    const path = record.slice(3)
+    if (!path) continue
+    const renameOrCopy = /[RC]/.test(`${indexStatus}${worktreeStatus}`)
+    const previousPath = renameOrCopy ? records[index + 1] || undefined : undefined
+    if (previousPath) index += 1
+    entries.push({ indexStatus, worktreeStatus, path, ...(previousPath ? { previousPath } : {}) })
+  }
+  return entries
+}
+
+/** numstat 的路径可能与 status 不完全一致，这里只用来补增删行数 */
+function parseNumstat(output: string): Map<string, { additions: number; deletions: number }> {
+  const counts = new Map<string, { additions: number; deletions: number }>()
+  for (const line of output.split('\n')) {
+    const [addText, delText, ...pathParts] = line.split('\t')
+    const path = pathParts.join('\t')
+    if (!path) continue
+    const additions = Number(addText)
+    const deletions = Number(delText)
+    counts.set(path, {
+      additions: Number.isFinite(additions) ? additions : 0,
+      deletions: Number.isFinite(deletions) ? deletions : 0
+    })
+  }
+  return counts
+}
+
+function countPatchLines(patch: string): { additions: number; deletions: number } {
+  let additions = 0
+  let deletions = 0
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) additions += 1
+    else if (line.startsWith('-') && !line.startsWith('---')) deletions += 1
+  }
+  return { additions, deletions }
+}
+
+function isBinaryPatch(patch: string): boolean {
+  return /^(Binary files|GIT binary patch)/m.test(patch)
+}
+
+/** 校验相对路径没有越出仓库根目录 */
+function insideRepo(root: string, path: string): boolean {
+  const absolute = resolve(root, path)
+  return absolute === root || absolute.startsWith(`${root}${sep}`)
+}
+
+function mergeCounts(
+  target: Map<string, { additions: number; deletions: number }>,
+  source: Map<string, { additions: number; deletions: number }>
+): void {
+  for (const [path, counts] of source) {
+    const current = target.get(path)
+    if (!current) {
+      target.set(path, { ...counts })
+      continue
+    }
+    current.additions += counts.additions
+    current.deletions += counts.deletions
+  }
+}
+
+/** 读取工作区的变更文件列表与暂存状态 */
+export async function readReview(path: string): Promise<ReviewState> {
+  const empty: ReviewState = { repo: false, root: null, branch: null, files: [], changedFiles: 0 }
+  if (!path || !isDirectory(path)) {
+    return { ...empty, error: text('目录不存在', 'Folder not found') }
+  }
+  const info = await readGitInfo(path)
+  if (!info.repo) return { ...empty, error: info.error ?? text('不是 git 仓库', 'Not a git repository') }
+  const root = info.root ?? path
+
+  const status = await runGit(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+  if (!status.ok) {
+    return { ...empty, error: errorLine(status.stderr) || text('读取 git 状态失败', 'Failed to read git status') }
+  }
+
+  const [unstagedStats, stagedStats] = await Promise.all([
+    runGit(root, ['diff', '--numstat', '--no-renames', '--no-color']),
+    runGit(root, ['diff', '--cached', '--numstat', '--no-renames', '--no-color'])
+  ])
+  const counts = new Map<string, { additions: number; deletions: number }>()
+  if (unstagedStats.ok) mergeCounts(counts, parseNumstat(unstagedStats.stdout))
+  if (stagedStats.ok) mergeCounts(counts, parseNumstat(stagedStats.stdout))
+
+  const files: ReviewFile[] = parseStatus(status.stdout).map((entry) => {
+    const staged = entry.indexStatus !== ' ' && entry.indexStatus !== '?'
+    const unstaged = entry.worktreeStatus !== ' ' || entry.indexStatus === '?'
+    const countsForFile = counts.get(entry.path) ?? counts.get(entry.previousPath ?? '')
+    return {
+      path: entry.path,
+      relativePath: entry.previousPath ? `${entry.previousPath} → ${entry.path}` : entry.path,
+      indexStatus: entry.indexStatus,
+      worktreeStatus: entry.worktreeStatus,
+      additions: countsForFile?.additions ?? 0,
+      deletions: countsForFile?.deletions ?? 0,
+      binary: false,
+      staged,
+      unstaged
+    }
+  })
+
+  return {
+    repo: true,
+    root,
+    branch: info.branch,
+    files,
+    changedFiles: files.length
+  }
+}
+
+/** 读取单个文件的暂存/未暂存 diff；未跟踪文件按空文件对比生成补丁 */
+export async function readReviewFile(input: {
+  repo: string
+  path: string
+  staged: boolean
+  unstaged: boolean
+}): Promise<ReviewFileDiff> {
+  const path = input.path.trim()
+  const base: ReviewFileDiff = {
+    path,
+    patch: '',
+    stagedPatch: '',
+    additions: 0,
+    deletions: 0,
+    binary: false
+  }
+  if (!path || path.startsWith('/') || path.includes('\u0000')) {
+    return { ...base, error: text('路径无效', 'Invalid path') }
+  }
+  const info = await readGitInfo(input.repo)
+  if (!info.repo) return { ...base, error: info.error ?? text('不是 git 仓库', 'Not a git repository') }
+  const root = info.root ?? input.repo
+  if (!insideRepo(root, path)) return { ...base, error: text('路径无效', 'Invalid path') }
+
+  let patch = ''
+  let stagedPatch = ''
+  if (input.unstaged) {
+    const unstaged = await runGit(root, ['diff', '--no-color', '--', path])
+    patch = unstaged.stdout
+    if (!patch.trim() && !input.staged) {
+      const untracked = await runGit(root, ['diff', '--no-index', '--no-color', '--', '/dev/null', path])
+      patch = untracked.stdout
+    }
+  }
+  if (input.staged) {
+    const staged = await runGit(root, ['diff', '--cached', '--no-color', '--', path])
+    stagedPatch = staged.stdout
+  }
+
+  const combined = `${patch}\n${stagedPatch}`
+  const counts = countPatchLines(combined)
+  return {
+    ...base,
+    patch,
+    stagedPatch,
+    additions: counts.additions,
+    deletions: counts.deletions,
+    binary: isBinaryPatch(combined)
+  }
+}
+
+/** 暂存或取消暂存单个文件 */
+export async function stageReviewFile(input: {
+  repo: string
+  path: string
+  staged: boolean
+}): Promise<{ ok: boolean; error?: string }> {
+  const path = input.path.trim()
+  if (!path || path.startsWith('/') || path.includes('\u0000')) {
+    return { ok: false, error: text('路径无效', 'Invalid path') }
+  }
+  const info = await readGitInfo(input.repo)
+  if (!info.repo) return { ok: false, error: info.error ?? text('不是 git 仓库', 'Not a git repository') }
+  const root = info.root ?? input.repo
+  if (!insideRepo(root, path)) return { ok: false, error: text('路径无效', 'Invalid path') }
+
+  const args = input.staged
+    ? ['restore', '--staged', '--', path]
+    : ['add', '--', path]
+  const result = await runGit(root, args)
+  // 仓库还没有首个提交时 restore 找不到 HEAD，退回到从索引里移除
+  if (input.staged && !result.ok && /HEAD|ambiguous argument/i.test(result.stderr)) {
+    const fallback = await runGit(root, ['rm', '--cached', '--', path])
+    if (fallback.ok) return { ok: true }
+    return { ok: false, error: errorLine(fallback.stderr) || text('操作失败', 'Operation failed') }
+  }
+  if (!result.ok) {
+    return { ok: false, error: errorLine(result.stderr) || text('操作失败', 'Operation failed') }
   }
   return { ok: true }
 }

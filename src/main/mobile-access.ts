@@ -141,8 +141,8 @@ type PairingError = 'blocked' | 'invalid'
 
 function pairingPage(error?: PairingError): string {
   const en = getSettings().locale !== 'zh'
-  const title = en ? 'Connect to Pi Harness' : 'Pi Harness 手机访问'
-  const heading = en ? 'Connect to Pi Harness' : '连接 Pi Harness'
+  const title = en ? 'Connect to Pi Desktop' : 'Pi Desktop 手机访问'
+  const heading = en ? 'Connect to Pi Desktop' : '连接 Pi Desktop'
   const instructions = en
     ? 'Enable mobile access in Settings → Remote Access on your computer, then enter the pairing code shown there.'
     : '在电脑的“设置 → 远程访问”中开启服务，然后输入页面显示的配对码。'
@@ -593,6 +593,12 @@ export class MobileAccessServer {
         return
       }
       this.options.manager.disposeWorkspace(input.workspace)
+      // 与桌面端一致：关闭项目同时写回设置，刷新后不再恢复
+      const settings = getSettings()
+      updateSettings({
+        recentWorkspaces: settings.recentWorkspaces.filter((item) => item !== input.workspace),
+        ...(settings.workspace === input.workspace ? { workspace: null, lastSessionFile: null } : {})
+      })
       sendJson(res, 200, { ok: true })
       return
     }

@@ -1,5 +1,5 @@
 {
-  "name": "pi-harness",
+  "name": "pi-desktop",
   "version": "20261208155106.0.0",
   "private": true,
   "description": "A macOS desktop client for the pi coding agent",
@@ -37,6 +37,7 @@
     "@xterm/xterm": "^6.0.0",
     "electron-updater": "^6.8.11",
     "node-pty": "^1.1.0",
+    "pi-subagents": "0.90.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
@@ -58,9 +59,9 @@
     "zustand": "^5.0.2"
   },
   "build": {
-    "appId": "dev.piharness.app",
-    "productName": "Pi Harness",
-    "copyright": "Pi Harness",
+    "appId": "dev.pidesktop.app",
+    "productName": "Pi Desktop",
+    "copyright": "Pi Desktop",
     "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "release",
@@ -82,7 +83,7 @@
       }
     ],
     "mac": {
-      "artifactName": "pi-harness-${version}-${arch}.${ext}",
+      "artifactName": "pi-desktop-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dir",
@@ -110,7 +111,7 @@
       "minimumSystemVersion": "12.0"
     },
     "dmg": {
-      "title": "Pi Harness ${version}"
+      "title": "Pi Desktop ${version}"
     },
     "publish": [
       {

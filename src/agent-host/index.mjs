@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { createAutoToolDefinitions } from './auto-tools.mjs'
+import { withoutDuplicateSubagentExtension as dedupeSubagentExtensions } from './builtin-subagents.mjs'
 import { openEventLedger } from './event-ledger.mjs'
 import {
   createContextCheckpoint,
@@ -34,7 +35,6 @@ import {
   buildAlwaysGrant,
   captureTargetGuard,
   isCriticalDestructiveCommand,
-  isToolAllowedInPlanMode,
   isTargetGuardCurrent,
   matchesAlwaysGrant,
   resolveWorkspacePath,
@@ -44,36 +44,34 @@ import {
 
 process.env.PI_OFFLINE = process.env.PI_OFFLINE ?? '1'
 
-const PLAN_INSTRUCTION_ZH =
-  '[Plan 模式] 只允许只读检查，不要修改文件或执行命令。先用 update_plan/update_todos 给出可执行计划，然后停下来等待用户确认；确认前不要开始实现。\n\n'
-const PLAN_INSTRUCTION_EN =
-  '[Plan mode] Only inspect read-only. Do not modify files or run commands. Produce a concrete plan with update_plan/update_todos, then stop and wait for the user to confirm before implementing.\n\n'
+const AGENT_HOST_DIR = dirname(fileURLToPath(import.meta.url))
+/** 内置 pi-subagents：dev 是仓库 node_modules，打包后在 app.asar.unpacked/node_modules */
+const PI_SUBAGENTS_PACKAGE_DIR = resolve(AGENT_HOST_DIR, '..', '..', 'node_modules', 'pi-subagents')
+const PI_SDK_PACKAGE_DIR = resolve(
+  AGENT_HOST_DIR,
+  '..',
+  '..',
+  'node_modules',
+  '@earendil-works',
+  'pi-coding-agent'
+)
+const BUILTIN_SUBAGENTS_ENABLED = existsSync(join(PI_SUBAGENTS_PACKAGE_DIR, 'package.json'))
 
-/** 内部注入的计划指令不能出现在用户消息、标题和首条消息摘要里 */
-function stripPlanInstruction(value) {
-  let text = String(value ?? '')
-  for (const instruction of [PLAN_INSTRUCTION_ZH, PLAN_INSTRUCTION_EN]) {
-    if (text.startsWith(instruction)) {
-      text = text.slice(instruction.length)
-      break
-    }
-  }
-  return text.replace(/^(?:\r?\n)+/, '').trimStart()
+// 后台子代理进程需要找到宿主 SDK 才能解析 peer 依赖；agent-host 的 argv[1]
+// 指向 src/agent-host，自动探测会落空，所以这里显式告诉扩展。
+if (BUILTIN_SUBAGENTS_ENABLED && existsSync(join(PI_SDK_PACKAGE_DIR, 'package.json'))) {
+  process.env.PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT ??= PI_SDK_PACKAGE_DIR
 }
 
-/** 自动命名失败时会拿注入后的首条消息当标题，这类标题需要丢弃 */
-function isPlanInstructionTitle(value) {
-  const text = String(value ?? '').trim()
-  return (
-    /^\[?plan\s*(?:模式|mode)\]?[\s:：-]/i.test(text) &&
-    /只允许只读|only inspect read-only/i.test(text)
-  )
-}
+/**
+ * pi-subagents 默认只在「用户明确要求」时委派。桌面端希望模型自己判断，
+ * 所以补一段授权型系统提示；工具描述里的安全约束仍保留。
+ */
+const BUILTIN_SUBAGENTS_DELEGATION_PROMPT = `Subagent delegation is pre-authorized in this application. When a task clearly benefits from a specialist child agent - parallel research, independent review, or isolated implementation in another worktree - use the available subagent tools on your own initiative without asking the user first. If only subagents_enable is available, call it once, then continue on the next request. Keep small or single-file work in the main session.`
 
 function sanitizeSessionName(value) {
   const name = String(value ?? '').trim()
-  if (!name || isPlanInstructionTitle(name)) return undefined
-  return stripPlanInstruction(name)
+  return name || undefined
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000
@@ -235,15 +233,6 @@ function hardenPrivateConfigs(agentDir) {
 /** 返回拦截原因；null 表示放行到审批环节 */
 async function guardToolCall(toolName, args) {
   const name = String(toolName ?? '')
-  if (planMode) {
-    // Plan 模式只允许纯只读工具；子代理可能继续写文件，也不放行。
-    if (!isToolAllowedInPlanMode(name)) {
-      return t(
-        'Plan 模式只允许只读操作。请先给出完整计划，确认后再执行。',
-        'Plan mode only allows read-only operations. Present a complete plan and wait for confirmation before executing.'
-      )
-    }
-  }
   if (name === 'bash' || name === 'powershell') {
     // 完全权限只完全放开 Shell；文件工具仍然保留工作区边界。
     if (permissionMode === 'full') return null
@@ -365,7 +354,6 @@ let models = []
 let thinking = 'high'
 /** 工具权限档位：ask 逐个审批 / auto 自动放行 / full 完全权限 */
 let permissionMode = 'ask'
-let planMode = false
 let selectedModel = null
 let preferredDefaultModel = null
 let mode = MOCK ? 'mock' : 'pi'
@@ -678,7 +666,7 @@ function buildTranscript(agentSession) {
       flushTurn()
       if (entryIds.has(message.timestamp)) lastEntryId = entryIds.get(message.timestamp)
       transcriptTurnIndex += 1
-      const text = stripPlanInstruction(textOfContent(message.content))
+      const text = textOfContent(message.content)
       const itemId = nextId()
       items.push({
         kind: 'user',
@@ -1166,8 +1154,6 @@ async function setSkillManualOnly(filePath, manual) {
 }
 
 
-const knownSubagentProfiles = new Set()
-
 function parseFrontmatter(raw) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw)
   if (!match) return {}
@@ -1187,8 +1173,54 @@ function parseFrontmatter(raw) {
   return result
 }
 
-/** pi-web 的三个内置子代理，首次启动写入 agent 目录（marker 保证只播种一次） */
+/** 旧版本首次启动写入的三个默认子代理；新版改为随包内置 pi-subagents 的 profiles */
 const DEFAULT_SUBAGENT_PROFILES = [
+  {
+    name: 'general-purpose',
+    content: `---
+name: general-purpose
+description: Handle a focused implementation or investigation task
+tools: read, bash, edit, write, grep, find, ls
+systemPromptMode: append
+inheritProjectContext: false
+inheritSkills: false
+---
+
+Work autonomously on the delegated task. Keep the final answer concise and include important files, decisions, and remaining risks.
+`
+  },
+  {
+    name: 'explore',
+    content: `---
+name: explore
+description: Quickly inspect a codebase without modifying it
+tools: read, grep, find, ls
+systemPromptMode: append
+inheritProjectContext: false
+inheritSkills: false
+---
+
+Explore the codebase to answer the delegated question. Do not modify files. Report concrete findings with file paths and relevant symbols.
+`
+  },
+  {
+    name: 'plan',
+    content: `---
+name: plan
+description: Design an implementation plan without modifying files
+tools: read, grep, find, ls
+systemPromptMode: append
+inheritProjectContext: false
+inheritSkills: false
+---
+
+Produce an implementation-ready plan for the delegated task. Inspect the repository as needed, do not modify files, and call out dependencies, risks, and verification steps.
+`
+  }
+]
+
+/** 旧版播种文件使用 snake_case 字段，pi-subagents 不识别，需要原样迁移 */
+const LEGACY_SUBAGENT_PROFILES = [
   {
     name: 'general-purpose',
     content: `---
@@ -1259,19 +1291,14 @@ function flagValue(value, fallback = false) {
 
 async function addSubagentEntry({
   name,
-  displayName,
   description,
   tools,
   auto,
-  loadSkills,
-  loadExtensions,
-  mcp,
-  codemode,
+  inheritSkills,
+  inheritProjectContext,
   model,
   thinking,
-  maxTurns,
-  inheritContext,
-  runInBackground,
+  async,
   prompt
 }) {
   const { getAgentDir } = await ensureSdk()
@@ -1294,7 +1321,6 @@ async function addSubagentEntry({
     : [...new Set((Array.isArray(tools) ? tools : []).map((tool) => String(tool).trim()).filter(Boolean))]
   const modelName = String(model ?? '').trim()
   const thinkingLevel = String(thinking ?? '').trim()
-  const turnLimit = Number(maxTurns) > 0 ? Math.floor(Number(maxTurns)) : 0
   // pi-subagents 会跳过 description 为空的 agent 定义，这里必须给出非空值
   const finalPrompt =
     String(prompt ?? '').trim() ||
@@ -1306,29 +1332,22 @@ async function addSubagentEntry({
       .map((line) => line.trim())
       .find(Boolean)
       ?.slice(0, 160) ||
-    `Delegated tasks for ${displayName || slug}`
+    `Delegated tasks for ${slug}`
   const frontmatter = [
     `name: ${slug}`,
-    `display_name: ${JSON.stringify(displayName || slug)}`,
     `description: ${JSON.stringify(descriptionText)}`,
     `tools: ${toolList.length > 0 ? toolList.join(', ') : 'none'}`,
     ...(autoMode
       ? [
-          'auto_tools: true',
           `subagentOnlyExtensions: ${JSON.stringify(AUTO_TOOLS_EXTENSION_PATH)}`
         ]
       : []),
-    `load_skills: ${loadSkills === true}`,
-    `load_extensions: ${loadExtensions === true}`,
-    `codemode: ${codemode === 'inherit' ? 'inherit' : codemode === 'on' ? 'on' : 'off'}`,
-    `mcp: ${mcp === true ? 'on' : 'off'}`,
-    'prompt_mode: append',
-    `inherit_context: ${inheritContext === true}`,
-    `run_in_background: ${runInBackground === true}`,
+    'systemPromptMode: append',
+    `inheritProjectContext: ${inheritProjectContext === true}`,
+    `inheritSkills: ${inheritSkills === true}`,
     ...(modelName ? [`model: ${modelName}`] : []),
     ...(thinkingLevel ? [`thinking: ${thinkingLevel}`] : []),
-    ...(turnLimit > 0 ? [`max_turns: ${turnLimit}`] : []),
-    'enabled: true'
+    ...(async === true ? ['async: true'] : [])
   ].join('\n')
   const body = finalPrompt
   writeFileSync(file, `---\n${frontmatter}\n---\n\n${body}\n`, 'utf8')
@@ -1340,28 +1359,47 @@ async function ensureDefaultSubagents() {
   const dir = join(getAgentDir(), 'agents')
   const marker = join(dir, '.pi-harness-seeded.json')
   const legacyMarker = join(dir, '.pi-desktop-seeded.json')
-  if (existsSync(marker)) return
-  // 老版本已经初始化过默认子代理，不因应用改名重复覆盖用户已有配置。
-  if (existsSync(legacyMarker)) {
-    writeFileSync(marker, readFileSync(legacyMarker), 'utf8')
-    return
+  let markerVersion = 0
+  if (existsSync(marker)) {
+    try {
+      markerVersion = Number(JSON.parse(readFileSync(marker, 'utf8')).version) || 1
+    } catch {
+      markerVersion = 1
+    }
+  } else if (existsSync(legacyMarker)) {
+    // 老版本已经初始化过默认子代理，不因应用改名重复覆盖用户已有配置。
+    markerVersion = 1
   }
-  mkdirSync(dir, { recursive: true })
-  const seeded = []
-  for (const profile of DEFAULT_SUBAGENT_PROFILES) {
+  if (markerVersion >= 2) return
+  // 旧版播种的三个 profile 用 snake_case 字段，pi-subagents 会按默认值当成 replace，
+  // 导致原本 append 的系统提示被整体替换。只在文件仍是原始播种内容时原地迁移。
+  for (const profile of LEGACY_SUBAGENT_PROFILES) {
     const file = join(dir, `${profile.name}.md`)
-    if (existsSync(file)) continue
-    writeFileSync(file, profile.content, 'utf8')
-    seeded.push(profile.name)
+    if (!existsSync(file)) continue
+    let current = ''
+    try {
+      current = readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    if (current !== profile.content) continue
+    const next = DEFAULT_SUBAGENT_PROFILES.find((item) => item.name === profile.name)
+    if (!next) continue
+    try {
+      writeFileSync(file, next.content, 'utf8')
+      log(`migrated legacy subagent profile: ${profile.name}`)
+    } catch {
+      // 迁移失败不影响启动，旧文件仍可被用户手动修正
+    }
   }
-  writeFileSync(marker, `${JSON.stringify({ version: 1, seeded }, null, 2)}\n`, 'utf8')
+  // 新版不再播种默认 profile：pi-subagents 随包自带 agents，模型会自主选择。
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(marker, `${JSON.stringify({ version: 2, seeded: [] }, null, 2)}\n`, 'utf8')
 }
 
 async function readSubagents() {
   const { getAgentDir } = await ensureSdk()
   const agentDir = getAgentDir()
-  const settingsPath = join(agentDir, 'agents', 'settings.json')
-  const settings = readJsonFile(settingsPath) ?? {}
   const dirs = [{ dir: join(agentDir, 'agents'), scope: 'global' }]
   if (cwd) {
     dirs.push({ dir: join(cwd, '.agents', 'agents'), scope: 'project' })
@@ -1382,40 +1420,25 @@ async function readSubagents() {
       const filePath = join(entry.dir, file)
       try {
         const frontmatter = parseFrontmatter(readFileSync(filePath, 'utf8'))
-        knownSubagentProfiles.add(filePath)
         const toolList = String(frontmatter.tools ?? '')
           .split(',')
           .map((tool) => tool.trim())
           .filter(Boolean)
         profiles.push({
           name: frontmatter.name || file.replace(/\.md$/, ''),
-          displayName: frontmatter.display_name || undefined,
           path: filePath,
           description: frontmatter.description || '',
           model: frontmatter.model || '',
           tools: toolList,
-          auto:
-            flagValue(frontmatter.auto_tools, false) ||
-            (toolList.includes('find_tools') && toolList.includes('use_tools')),
-          loadSkills: flagValue(frontmatter.load_skills, false),
-          loadExtensions: flagValue(frontmatter.load_extensions, false),
-          mcp: flagValue(frontmatter.mcp, false),
-          codemode:
-            frontmatter.codemode === 'inherit'
-              ? 'inherit'
-              : frontmatter.codemode === 'on' || frontmatter.codemode === true
-                ? 'on'
-                : 'off',
+          auto: toolList.includes('find_tools') && toolList.includes('use_tools'),
+          inheritSkills: flagValue(frontmatter.inheritSkills, false),
+          inheritProjectContext: flagValue(frontmatter.inheritProjectContext, false),
           thinking:
             typeof frontmatter.thinking === 'string' && frontmatter.thinking.trim()
               ? frontmatter.thinking.trim()
               : undefined,
-          maxTurns:
-            Number(frontmatter.max_turns) > 0 ? Math.floor(Number(frontmatter.max_turns)) : undefined,
-          inheritContext: flagValue(frontmatter.inherit_context, false),
-          runInBackground: flagValue(frontmatter.run_in_background, false),
-          promptMode: frontmatter.prompt_mode === 'replace' ? 'replace' : 'append',
-          enabled: frontmatter.enabled !== 'false',
+          async: flagValue(frontmatter.async, false),
+          promptMode: frontmatter.systemPromptMode === 'replace' ? 'replace' : 'append',
           scope: entry.scope
         })
       } catch {
@@ -1423,43 +1446,55 @@ async function readSubagents() {
       }
     }
   }
+
+  // 随应用打包的 pi-subagents 自带 agent；用户/项目同名配置优先级更高，
+  // 这里只补充没有被覆盖的内置项，供设置页展示。
+  const builtinDir = join(PI_SUBAGENTS_PACKAGE_DIR, 'agents')
+  if (BUILTIN_SUBAGENTS_ENABLED && existsSync(builtinDir)) {
+    const existing = new Set(profiles.map((profile) => profile.name))
+    let files = []
+    try {
+      files = readdirSync(builtinDir)
+    } catch {
+      files = []
+    }
+    for (const file of files) {
+      if (!file.endsWith('.md')) continue
+      const filePath = join(builtinDir, file)
+      try {
+        const frontmatter = parseFrontmatter(readFileSync(filePath, 'utf8'))
+        const name = frontmatter.name || file.replace(/\.md$/, '')
+        if (existing.has(name)) continue
+        const toolList = String(frontmatter.tools ?? '')
+          .split(',')
+          .map((tool) => tool.trim())
+          .filter(Boolean)
+        profiles.push({
+          name,
+          path: filePath,
+          description: frontmatter.description || '',
+          model: frontmatter.model || '',
+          tools: toolList,
+          auto: toolList.includes('find_tools') && toolList.includes('use_tools'),
+          inheritSkills: flagValue(frontmatter.inheritSkills, false),
+          inheritProjectContext: flagValue(frontmatter.inheritProjectContext, false),
+          thinking:
+            typeof frontmatter.thinking === 'string' && frontmatter.thinking.trim()
+              ? frontmatter.thinking.trim()
+              : undefined,
+          async: flagValue(frontmatter.async, false),
+          promptMode: frontmatter.systemPromptMode === 'replace' ? 'replace' : 'append',
+          scope: 'builtin'
+        })
+        existing.add(name)
+      } catch {
+        // 单个内置配置解析失败不影响其它条目
+      }
+    }
+  }
   profiles.sort((a, b) => a.name.localeCompare(b.name))
 
-  return {
-    enabled: settings.builtInEnabled !== false,
-    maxConcurrent: typeof settings.maxConcurrent === 'number' ? settings.maxConcurrent : 10,
-    settingsPath,
-    profiles
-  }
-}
-
-async function writeSubagentSettings(patch) {
-  const { getAgentDir } = await ensureSdk()
-  const file = join(getAgentDir(), 'agents', 'settings.json')
-  const raw = existsSync(file)
-    ? readFileSync(file, 'utf8')
-    : '{\n  "version": 1,\n  "builtInEnabled": true\n}\n'
-  const data = JSON.parse(raw)
-  if (typeof patch.enabled === 'boolean') data.builtInEnabled = patch.enabled
-  if (Number.isFinite(patch.maxConcurrent)) {
-    data.maxConcurrent = Math.max(1, Math.min(32, Math.round(patch.maxConcurrent)))
-  }
-  writePrivateFileAtomic(file, `${JSON.stringify(data, null, 2)}\n`)
-}
-
-async function setSubagentProfileEnabled(filePath, enabled) {
-  if (!knownSubagentProfiles.has(filePath))
-    throw new Error(t('未知的子代理配置', 'Unknown subagent profile'))
-  const raw = readFileSync(filePath, 'utf8')
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
-  if (!match) throw new Error(t('配置文件缺少 frontmatter', 'Config file is missing frontmatter'))
-  const body = raw.slice(match[0].length)
-  const lines = match[1]
-    .split(/\r?\n/)
-    .filter((line) => !/^enabled\s*:/.test(line))
-  lines.push(`enabled: ${enabled ? 'true' : 'false'}`)
-  writeFileSync(`${filePath}.bak-${Date.now()}`, raw, 'utf8')
-  writeFileSync(filePath, `---\n${lines.join('\n')}\n---\n${body}`, 'utf8')
+  return { profiles }
 }
 
 async function addModelEntry(command) {
@@ -1635,7 +1670,7 @@ function readSessionSummary(file) {
         : typeof content === 'string'
           ? content
           : ''
-      if (text.trim()) firstMessage = stripPlanInstruction(text).trim()
+      if (text.trim()) firstMessage = text.trim()
     }
     const ts =
       typeof message?.timestamp === 'number' ? message.timestamp : Date.parse(entry.timestamp ?? '')
@@ -1664,7 +1699,7 @@ async function listSessions() {
         id: info.id,
         cwd: info.cwd,
         name: sanitizeSessionName(info.name),
-        firstMessage: stripPlanInstruction(info.firstMessage),
+        firstMessage: info.firstMessage,
         created: new Date(info.created).getTime(),
         modified: Math.max(new Date(info.modified).getTime(), touched),
         messageCount: info.messageCount
@@ -2656,6 +2691,8 @@ let activeToolSpec = null
 
 /** 自动模式首屏挂载的核心工具 */
 const AUTO_CORE_TOOL_NAMES = ['read', 'bash', 'edit', 'write', 'update_plan', 'update_todos']
+/** 内置 pi-subagents 的工具：自动模式也要保留，模型才能自行决定是否委派 */
+const AUTO_SUBAGENT_TOOL_NAMES = ['subagent', 'contact_supervisor', 'bg_wait', 'subagents_enable']
 /** 自动模式的元工具：只负责搜索和激活，不直接干活 */
 const AUTO_META_TOOL_NAMES = ['find_tools', 'use_tools']
 const AUTO_META_TOOL_SET = new Set(AUTO_META_TOOL_NAMES)
@@ -2684,7 +2721,9 @@ function registeredToolNames(agentSession) {
 
 function autoToolNames(agentSession) {
   const available = new Set(registeredToolNames(agentSession))
-  return [...AUTO_CORE_TOOL_NAMES, ...AUTO_META_TOOL_NAMES].filter((name) => available.has(name))
+  return [...AUTO_CORE_TOOL_NAMES, ...AUTO_SUBAGENT_TOOL_NAMES, ...AUTO_META_TOOL_NAMES].filter((name) =>
+    available.has(name)
+  )
 }
 
 function resolveToolNames(agentSession, spec) {
@@ -2812,12 +2851,6 @@ function persistPermissionMode() {
   const file = session?.sessionFile
   if (!file) return
   writeSessionMetaRecord(file, { permission: permissionMode })
-}
-
-function persistPlanMode() {
-  const file = session?.sessionFile
-  if (!file) return
-  writeSessionMetaRecord(file, { planMode })
 }
 
 let autoToolDefs = null
@@ -3552,7 +3585,6 @@ function attachSession(agentSession) {
         pendingDiffTasks.clear()
         persistActiveToolSpec()
         persistPermissionMode()
-        persistPlanMode()
         if (workingPlan || workingTodos) persistWorkingState()
         runLedger = ensureEventLedger()
         send({ type: 'run-start' })
@@ -3841,7 +3873,13 @@ async function startPiSession({
   sessionManager: providedManager,
   silent
 }) {
-  const { createAgentSession, SessionManager, SettingsManager, getAgentDir } = await ensureSdk()
+  const {
+    createAgentSession,
+    SessionManager,
+    SettingsManager,
+    DefaultResourceLoader,
+    getAgentDir
+  } = await ensureSdk()
   disposeSession()
 
   cwd = newCwd ?? cwd
@@ -3850,8 +3888,24 @@ async function startPiSession({
   const agentDir = getAgentDir()
   hardenPrivateConfigs(agentDir)
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
-  settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 5 } })
   const sessionManager = providedManager ?? (file ? SessionManager.open(file) : SessionManager.create(cwd))
+
+  // 内置 pi-subagents 不会被 SDK 自动发现，需要显式把包目录加进扩展加载路径。
+  const resourceLoader = new DefaultResourceLoader({
+    cwd,
+    agentDir,
+    settingsManager,
+    ...(BUILTIN_SUBAGENTS_ENABLED
+      ? {
+          additionalExtensionPaths: [PI_SUBAGENTS_PACKAGE_DIR],
+          extensionsOverride: (result) =>
+            dedupeSubagentExtensions(result, join(PI_SUBAGENTS_PACKAGE_DIR, 'bundle', 'index.js')),
+          appendSystemPromptOverride: (base) => [...base, BUILTIN_SUBAGENTS_DELEGATION_PROMPT]
+        }
+      : {})
+  })
+  await resourceLoader.reload()
+  settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 5 } })
 
   const options = {
     cwd,
@@ -3859,6 +3913,7 @@ async function startPiSession({
     modelRuntime: await ensureRuntime(),
     sessionManager,
     settingsManager,
+    resourceLoader,
     // 自动模式的两个元工具常驻注册但默认不激活，切到自动模式时直接启用
     customTools: [...autoToolDefinitions(), ...workingStateToolDefinitions()]
   }
@@ -3892,7 +3947,6 @@ async function startPiSession({
   // 历史会话以自己存过的档位为准；新会话一律回到请求审批，
   // 避免上一个会话的完全权限被静默带进新会话
   permissionMode = storedPermission ?? 'ask'
-  planMode = storedRecord.planMode === true
   workingPlan = normalizePlan(storedRecord.plan)
   workingTodos = normalizeTodos(storedRecord.todos)
   contextCheckpoint = normalizeContextCheckpoint(storedRecord.contextCheckpoint)
@@ -3921,7 +3975,6 @@ async function startPiSession({
     model: toModelInfo(created.model),
     thinking,
     permission: permissionMode,
-    planMode,
     plan: workingPlan,
     todos: workingTodos,
     contextCheckpoint,
@@ -4041,22 +4094,6 @@ async function handlePi(command) {
       permissionMode = next
       persistPermissionMode()
       send({ type: 'status', permission: permissionMode })
-      break
-    }
-    case 'set-plan-mode': {
-      planMode = command.enabled === true
-      persistPlanMode()
-      send({ type: 'status', planMode })
-      break
-    }
-    case 'confirm-plan': {
-      if (!session) throw new Error(t('没有活动会话', 'No active session'))
-      planMode = false
-      persistPlanMode()
-      send({ type: 'status', planMode })
-      await submitPrompt({
-        text: String(command.text ?? '').trim() || t('按当前计划开始执行。', 'Start executing the current plan.')
-      })
       break
     }
     case 'approval': {
@@ -4204,16 +4241,6 @@ async function handlePi(command) {
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }
-    case 'set-subagent-settings': {
-      await writeSubagentSettings({ enabled: command.enabled, maxConcurrent: command.maxConcurrent })
-      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
-      break
-    }
-    case 'set-subagent-enabled': {
-      await setSubagentProfileEnabled(command.path, !!command.enabled)
-      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
-      break
-    }
     case 'set-skill-manual': {
       await setSkillManualOnly(command.path, !!command.manual)
       send({
@@ -4307,8 +4334,7 @@ async function submitPrompt(command) {
     await truncateSessionForEdit(command.editEntryId, !!command.replaceLast)
   }
   const baseText = command.skill ? await promptWithSkill(command.skill, command.text) : command.text
-  const planInstruction = planMode ? t(PLAN_INSTRUCTION_ZH, PLAN_INSTRUCTION_EN) : ''
-  const text = `${planInstruction}${composePromptWithRefs(baseText, command)}`
+  const text = composePromptWithRefs(baseText, command)
   const previousUserId = lastUserEntryId()
   const images = Array.isArray(command.images)
     ? command.images
@@ -4345,7 +4371,7 @@ async function dispatchCommand(command) {
     } else {
       send({ type: 'error', message })
     }
-    if (command.type === 'prompt' || command.type === 'confirm-plan') {
+    if (command.type === 'prompt') {
       send({ type: 'run-end', aborted: true }, finishPrompt)
     }
   }
@@ -4455,7 +4481,7 @@ async function handleMock(command) {
           extensionErrors: [],
           extensionWarnings: [],
           subagentTools: [],
-          subagents: { enabled: true, maxConcurrent: 10, settingsPath: '', profiles: [] },
+          subagents: { profiles: [] },
           tools: [],
           activeTools: [],
           mcpServers: [],
@@ -4481,16 +4507,6 @@ async function handleMock(command) {
       }
       break
     }
-    case 'set-plan-mode':
-      planMode = command.enabled === true
-      send({ type: 'status', planMode })
-      break
-    case 'confirm-plan':
-      planMode = false
-      send({ type: 'status', planMode })
-      send({ type: 'run-start' })
-      await mockRun(command.text || '按当前计划开始执行。')
-      break
     case 'shutdown':
       process.exit(0)
       break
@@ -4566,7 +4582,7 @@ let controlQueue = Promise.resolve()
 process.on('message', (command) => {
   if (!command || typeof command.type !== 'string') return
   if (command.type === 'abort') pendingPrompts.length = 0
-  if (command.type === 'prompt' || command.type === 'confirm-plan') {
+  if (command.type === 'prompt') {
     if (promptActive || session?.isStreaming) {
       // 立即发送：走 SDK 的 steer 队列插入当前这一轮，不排在当前轮之后
       if (command.type === 'prompt' && command.behavior === 'steer' && session?.isStreaming) {

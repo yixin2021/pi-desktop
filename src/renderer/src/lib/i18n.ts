@@ -178,6 +178,10 @@ const DICT: Record<string, string> = {
     'Ask pi to do something — Enter to send, Shift+Enter for a new line',
   '给 pi 布置一个任务…': 'Give pi a task…',
   '给 pi 布置任务，Enter 加入队列': 'Give pi a task; Enter queues it',
+  '输入任务；@ 引用文件或子代理，/ 使用命令与技能':
+    'Enter a task; @ references files or subagents, / opens commands and skills',
+  '输入任务；@ 引用文件或子代理，/ 使用命令与技能（Enter 加入队列）':
+    'Enter a task; @ references files or subagents, / opens commands and skills (Enter queues it)',
   'Enter 发送，Shift+Enter 换行': 'Enter to send, Shift+Enter for a new line',
   发送: 'Send',
   停止: 'Stop',
@@ -323,7 +327,7 @@ const DICT: Record<string, string> = {
   下载安装包: 'Download installer',
   打开安装包: 'Open installer',
   '安装包已打开，拖到「应用程序」完成更新':
-    'Installer opened; drag Pi Harness into Applications to finish',
+    'Installer opened; drag Pi Desktop into Applications to finish',
   重启并安装: 'Restart and install',
   版本更新: 'Version updates',
   检查更新: 'Check for updates',

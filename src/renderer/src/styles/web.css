@@ -6,7 +6,8 @@
 html[data-runtime='web'] {
   --accent-contrast: #ffffff;
   --chat-max-width: 840px;
-  --radius-panel: 18px;
+  --radius-panel: 12px;
+  --border: var(--border-2);
   --shadow-soft: 0 0 0 0.5px var(--border-2), 0 6px 20px rgba(0, 0, 0, 0.04);
   --shadow-pop: 0 0 0 0.5px var(--border-2), 0 12px 36px rgba(0, 0, 0, 0.12);
 }
@@ -102,9 +103,7 @@ html[data-runtime='web'][data-theme='dark'] {
 
 html[data-runtime='web'] body {
   background: var(--bg-base);
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
 }
 
 html[data-runtime='web'] ::selection {
@@ -195,23 +194,10 @@ html[data-runtime='web'] .sidebar::after {
 }
 
 html[data-runtime='web'] .sidebar-top {
-  height: 52px;
-  min-height: 52px;
-  padding: 0 12px;
-  justify-content: flex-end;
-}
-
-html[data-runtime='web'] .sidebar-brand {
-  display: none;
-}
-
-html[data-runtime='web'] .sidebar-toggle {
-  position: static;
-  top: auto;
-  right: auto;
-  transform: none;
-  flex: none;
-  margin-left: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+  justify-content: center;
 }
 
 html[data-runtime='web'] .sidebar-actions {
@@ -224,7 +210,7 @@ html[data-runtime='web'] .new-chat {
   justify-content: flex-start;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   box-shadow: none;
   font-weight: 500;
@@ -251,8 +237,8 @@ html[data-runtime='web'] .sidebar-scroll {
 html[data-runtime='web'] .workspace-item,
 html[data-runtime='web'] .session-item,
 html[data-runtime='web'] .flat-session-main {
-  min-height: 32px;
-  border-radius: 7px;
+  min-height: 30px;
+  border-radius: var(--radius-md);
 }
 
 html[data-runtime='web'] .workspace-item.is-active,
@@ -262,26 +248,37 @@ html[data-runtime='web'] .session-item.is-active {
 
 html[data-runtime='web'] .sidebar-web-tools {
   display: flex;
+  align-items: center;
+  justify-content: stretch;
   flex: none;
-  gap: 2px;
+  gap: 4px;
   margin-top: auto;
   padding: 8px 10px 10px;
   border-top: 1px solid var(--border-1);
 }
 
 html[data-runtime='web'] .sidebar-web-tools button {
-  flex: 1;
-  min-height: 32px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 28px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 9px;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--label-3);
-  font: inherit;
+  font-family: inherit;
+  font-size: calc(var(--ui-size) - 1px);
+  font-weight: var(--font-medium);
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 html[data-runtime='web'] .sidebar-web-tools button:hover {
@@ -291,30 +288,47 @@ html[data-runtime='web'] .sidebar-web-tools button:hover {
 
 /* Top bar: compact, one hairline, no decorative fills. */
 html[data-runtime='web'] .main-header {
-  height: 52px;
-  padding: 0 12px 0 16px;
+  height: 40px;
+  padding: 0 10px 0 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-base);
 }
 
-html[data-runtime='web'] .mobile-menu-button {
-  display: grid;
+/* 侧栏展开时自带收起按钮，顶栏这个入口是重复的；只在收起后作为展开入口保留 */
+@media (min-width: 761px) {
+  html[data-runtime='web'] .app-main:not(.is-sidebar-collapsed) .mobile-menu-button {
+    display: none;
+  }
+
+  html[data-runtime='web'] .app-main.is-sidebar-collapsed .mobile-menu-button {
+    display: grid;
+  }
 }
 
 html[data-runtime='web'] .main-header .icon-button {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+/* 侧栏收起按钮与顶栏图标按钮保持同一尺寸和圆角 */
+html[data-runtime='web'] .sidebar-toggle {
+  width: 28px;
+  height: 28px;
   border-radius: 7px;
 }
 
 html[data-runtime='web'] .header-name {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: calc(var(--ui-size) - 1px);
+  font-weight: var(--font-medium);
+  letter-spacing: -0.01em;
+  line-height: 1.3;
 }
 
 html[data-runtime='web'] .header-path {
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: calc(var(--ui-size) - 2px);
+  line-height: 1.2;
 }
 
 html[data-runtime='web'] .header-view-menu,
@@ -337,9 +351,9 @@ html[data-runtime='web'] .msg {
 }
 
 html[data-runtime='web'] .msg.user .user-bubble {
-  padding: 9px 13px;
+  padding: 12px 16px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: var(--user-bg, var(--bubble));
 }
 
@@ -379,9 +393,9 @@ html[data-runtime='web'] .empty-state {
 
 html[data-runtime='web'] .empty-state h1 {
   margin-top: 16px;
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
+  font-size: 28px;
+  font-weight: var(--font-semibold);
+  letter-spacing: var(--tracking-tight);
 }
 
 html[data-runtime='web'] .empty-sub {
@@ -399,7 +413,7 @@ html[data-runtime='web'] .empty-card {
   min-height: 102px;
   padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--bg-layer-1);
 }
 
@@ -414,21 +428,25 @@ html[data-runtime='web'] .composer-mask {
 }
 
 html[data-runtime='web'] .composer {
-  padding: 10px 11px 9px 15px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--border-3);
+  border-radius: 22px;
   background: var(--input-major);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bg-base) 55%, transparent);
+  /* 失焦时只保留 1px 边框，避免这圈底色光晕被误认成第二条边框 */
+  box-shadow: none;
+  transition:
+    border-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
 }
 
 html[data-runtime='web'] .composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-3));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
 }
 
 html[data-runtime='web'] .composer textarea {
   min-height: 40px;
-  padding: 3px 6px 0;
+  padding: 6px 6px 0;
   font-size: 14px;
   line-height: 1.55;
 }
@@ -436,42 +454,38 @@ html[data-runtime='web'] .composer textarea {
 html[data-runtime='web'] .composer-attach {
   width: 28px;
   height: 28px;
-  margin-top: 1px;
-  border-radius: 7px;
+  margin-top: 0;
+  border-radius: 50%;
 }
 
 html[data-runtime='web'] .composer-bar {
-  padding-top: 7px;
+  padding-top: 2px;
 }
 
 html[data-runtime='web'] .chip,
 html[data-runtime='web'] .mode-chip {
   min-height: 28px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
 }
 
 html[data-runtime='web'] .send-button {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-html[data-runtime='web'][data-theme='dark'] .send-button {
-  color: #182234;
+  border-radius: 50%;
+  background: var(--ink-button);
+  color: var(--bg-base);
 }
 
 html[data-runtime='web'] .send-button:disabled {
-  background: var(--border-2);
-  color: var(--label-4);
+  background: color-mix(in srgb, var(--label-4) 40%, var(--hover-solid));
+  color: var(--bg-base);
 }
 
 html[data-runtime='web'] .status-bar {
   padding: 0 6px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 
 html[data-runtime='web'] .settings-overlay,
@@ -514,6 +528,50 @@ html[data-runtime='web'] .settings-panel {
 
 html[data-runtime='web'] .welcome {
   background: var(--bg-base);
+}
+
+/* 弹层统一：模型/审批/模式/命令面板/会话切换器共用同一套圆角、边框和遮罩 */
+html[data-runtime='web'] .popover,
+html[data-runtime='web'] .command-palette,
+html[data-runtime='web'] .thread-switcher-panel {
+  border: 1px solid var(--border-3);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+}
+
+html[data-runtime='web'] .command-overlay {
+  background: color-mix(in srgb, #0b1220 30%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+html[data-runtime='web'] .empty-card {
+  background: var(--bg-layer-1);
+  border-color: var(--border-2);
+  box-shadow: var(--shadow-soft);
+}
+
+html[data-runtime='web'] .empty-card:hover {
+  background: var(--hover);
+  border-color: var(--border-4);
+}
+
+html[data-runtime='web'] .empty-card-text {
+  color: var(--label-2);
+}
+
+/* 窄屏时输入框弹层可能比对话区还宽：贴左侧展开并限制宽度 */
+@media (max-width: 760px) {
+  html[data-runtime='web'] .composer .popover {
+    left: 0;
+    right: auto;
+    width: min(320px, calc(100vw - 32px));
+    max-height: min(50vh, 380px);
+  }
+
+  html[data-runtime='web'] .composer .model-popover {
+    left: auto;
+    right: 0;
+  }
 }
 
 /* ------------------------------------------------------------------ 目录选择器 */
@@ -616,7 +674,7 @@ html[data-runtime='web'] .workspace-picker-place {
   border-radius: 7px;
   background: transparent;
   color: var(--label-2);
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
@@ -712,7 +770,7 @@ html[data-runtime='web'] .workspace-picker-enter:hover {
 
 html[data-runtime='web'] .workspace-picker-empty {
   margin: 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--label-3);
 }
 

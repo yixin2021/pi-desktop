@@ -13,8 +13,8 @@ import {
   shell
 } from 'electron'
 import * as pty from 'node-pty'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, join, resolve, sep } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { basename, extname, join, resolve, sep } from 'node:path'
 import type {
   BrowserAction,
   BrowserBounds,
@@ -30,7 +30,14 @@ import type {
 } from '../shared/protocol'
 import { getSettings, initSettings, rememberWorkspace, updateSettings } from './settings'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
-import { createWorktree, checkoutBranch, readGitInfo } from './git'
+import {
+  createWorktree,
+  checkoutBranch,
+  readGitInfo,
+  readReview,
+  readReviewFile,
+  stageReviewFile
+} from './git'
 import { ensureScratchWorkspace } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
 import { listSystemFonts } from './fonts'
@@ -51,46 +58,39 @@ import {
   quitAndInstall,
   setRunningConversationsProvider
 } from './updater'
+import {
+  createScheduledTask,
+  deleteScheduledTask,
+  initScheduledTasks,
+  listScheduledTasks,
+  scheduledTasksPath,
+  startScheduledTasks,
+  stopScheduledTasks,
+  updateScheduledTask
+} from './scheduled-tasks'
+import { mergeLegacyUserData } from './user-data'
 
 const isDev = !app.isPackaged
+
+// 显示名用 Pi Desktop，但数据目录固定为 pi-desktop：既延续旧版本数据，
+// 也避免 Electron 在 ready 之后改名时把 Chromium 缓存写到另一个目录。
+app.setName('Pi Desktop')
+const canonicalUserData = join(app.getPath('appData'), 'pi-desktop')
 
 /**
  * 旧版本使用 package name 作为 userData 目录。应用改名后把旧目录复制到新位置，
  * 避免工作区、设置和手机配对码看起来丢失；旧目录保留，便于回退旧版本。
  */
-function migrateLegacyUserData(): void {
-  if (
-    process.platform !== 'darwin' ||
-    process.env.PI_HARNESS_USER_DATA ||
-    process.env.PI_DESKTOP_USER_DATA
-  ) {
-    return
-  }
-  const current = app.getPath('userData')
-  if (existsSync(current)) return
-  const parent = dirname(current)
-  const legacy = ['pi-desktop', 'Pi Desktop']
-    .map((name) => join(parent, name))
-    .find((path) => path !== current && existsSync(path))
-  if (!legacy) return
-  try {
-    cpSync(legacy, current, {
-      recursive: true,
-      force: false,
-      errorOnExist: false,
-      filter: (source) => !/[\\/](SingletonLock|SingletonSocket|SingletonCookie|DevToolsActivePort)$/.test(source)
-    })
-  } catch (error) {
-    console.error(`[userData] legacy migration failed: ${String(error)}`)
-  }
-}
-
 // 开发/并行测试：用独立 userData，避免和已运行实例抢单实例锁
 const customUserData = process.env.PI_HARNESS_USER_DATA ?? process.env.PI_DESKTOP_USER_DATA
 if (customUserData) {
   app.setPath('userData', customUserData)
+} else {
+  app.setPath('userData', canonicalUserData)
 }
-migrateLegacyUserData()
+if (process.platform === 'darwin' && !customUserData) {
+  mergeLegacyUserData(canonicalUserData)
+}
 
 initSettings(app.getPath('userData'))
 initMarket({
@@ -367,7 +367,7 @@ function createWindow(): void {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 15 },
     backgroundColor: '#ffffff',
-    title: 'Pi Harness',
+    title: 'Pi Desktop',
     // 打包后由 .app 自带 icns 决定图标；dev 下这里让窗口本身也带上图标（Linux/Windows 生效）
     ...(process.platform === 'darwin' || !devIconPath() ? {} : { icon: devIconPath() as string }),
     webPreferences: {
@@ -433,15 +433,15 @@ function buildMenu(): void {
   const en = getSettings().locale === 'en'
   const template: Electron.MenuItemConstructorOptions[] = [
     {
-      label: 'Pi Harness',
+      label: 'Pi Desktop',
       submenu: [
         { role: 'about' },
         { type: 'separator' },
-        { role: 'hide', label: en ? 'Hide Pi Harness' : '隐藏 Pi Harness' },
+        { role: 'hide', label: en ? 'Hide Pi Desktop' : '隐藏 Pi Desktop' },
         { role: 'hideOthers', label: en ? 'Hide Others' : '隐藏其他' },
         { role: 'unhide', label: en ? 'Show All' : '全部显示' },
         { type: 'separator' },
-        { role: 'quit', label: en ? 'Quit Pi Harness' : '退出 Pi Harness' }
+        { role: 'quit', label: en ? 'Quit Pi Desktop' : '退出 Pi Desktop' }
       ]
     },
     {
@@ -1010,6 +1010,47 @@ function registerIpc(): void {
     return checkoutBranch({ repo, branch })
   })
 
+  ipcMain.handle('pi:git-review', async (_event, path: unknown) => {
+    if (typeof path !== 'string' || !path) {
+      return { repo: false, root: null, branch: null, files: [], changedFiles: 0 }
+    }
+    return readReview(path)
+  })
+
+  ipcMain.handle('pi:git-review-file', async (_event, input: unknown) => {
+    if (!input || typeof input !== 'object') return { path: '', patch: '', stagedPatch: '', additions: 0, deletions: 0, binary: false }
+    const { repo, path, staged, unstaged } = input as {
+      repo?: unknown
+      path?: unknown
+      staged?: unknown
+      unstaged?: unknown
+    }
+    if (typeof repo !== 'string' || typeof path !== 'string') {
+      return { path: '', patch: '', stagedPatch: '', additions: 0, deletions: 0, binary: false }
+    }
+    return readReviewFile({
+      repo,
+      path,
+      staged: staged === true,
+      unstaged: unstaged === true
+    })
+  })
+
+  ipcMain.handle('pi:git-stage', async (_event, input: unknown) => {
+    if (!input || typeof input !== 'object') {
+      return { ok: false, error: text('参数无效', 'Invalid parameters') }
+    }
+    const { repo, path, staged } = input as {
+      repo?: unknown
+      path?: unknown
+      staged?: unknown
+    }
+    if (typeof repo !== 'string' || typeof path !== 'string') {
+      return { ok: false, error: text('参数无效', 'Invalid parameters') }
+    }
+    return stageReviewFile({ repo, path, staged: staged === true })
+  })
+
   ipcMain.handle('pi:scratch-workspace', () => ensureScratchWorkspace())
 
   ipcMain.handle(
@@ -1105,6 +1146,20 @@ function registerIpc(): void {
     return currentMobileAccessInfo()
   })
 
+  ipcMain.handle('pi:scheduled-tasks', () => listScheduledTasks())
+  ipcMain.handle('pi:scheduled-task-create', (_event, input: unknown) => {
+    if (!input || typeof input !== 'object') throw new Error(text('参数无效', 'Invalid parameters'))
+    return createScheduledTask(input as Parameters<typeof createScheduledTask>[0])
+  })
+  ipcMain.handle('pi:scheduled-task-update', (_event, input: unknown) => {
+    if (!input || typeof input !== 'object') throw new Error(text('参数无效', 'Invalid parameters'))
+    return updateScheduledTask(input as Parameters<typeof updateScheduledTask>[0])
+  })
+  ipcMain.handle('pi:scheduled-task-delete', (_event, id: unknown) => {
+    if (typeof id !== 'string' || !id) throw new Error(text('参数无效', 'Invalid parameters'))
+    return deleteScheduledTask(id)
+  })
+
   ipcMain.on('pi:notify', (_event, input: NotifyInput) => {
     showNotification(input)
   })
@@ -1134,7 +1189,7 @@ function registerIpc(): void {
   ipcMain.handle('pi:export-diagnostics', async () => {
     const dir = join(app.getPath('userData'), 'logs')
     mkdirSync(dir, { recursive: true })
-    const path = join(dir, `pi-harness-diagnostics-${Date.now()}.txt`)
+    const path = join(dir, `pi-desktop-diagnostics-${Date.now()}.txt`)
     const lines: string[] = [
       `generatedAt: ${new Date().toISOString()}`,
       `version: ${app.getVersion()}`,
@@ -1207,7 +1262,6 @@ if (hasSingleInstanceLock) {
   })
 
   app.whenReady().then(() => {
-    app.setName('Pi Harness')
     // macOS 的 Dock 图标只能运行时用 setIcon 换，dev 下补上项目自带的图标
     const icon = devIconPath()
     if (icon && process.platform === 'darwin') app.dock?.setIcon(icon)
@@ -1255,6 +1309,15 @@ if (hasSingleInstanceLock) {
         }
       }
     })
+    const hostPath = app.isPackaged
+      ? join(process.resourcesPath, 'app.asar.unpacked', 'src', 'agent-host', 'index.mjs')
+      : join(app.getAppPath(), 'src', 'agent-host', 'index.mjs')
+    initScheduledTasks(scheduledTasksPath(app.getPath('userData')), {
+      hostPath,
+      settingsPath: () => join(app.getPath('userData'), 'settings.json'),
+      onLog: log
+    })
+    startScheduledTasks()
     stopSubagentWatcher = startSubagentWatcher(({ cwd, runId, state }) => {
       const workspace = workspaceForSubagentCwd(cwd)
       if (!workspace) return
@@ -1282,6 +1345,7 @@ app.on('window-all-closed', () => {
 
 let shuttingDown = false
 app.on('before-quit', () => {
+  stopScheduledTasks()
   stopSubagentWatcher?.()
   stopSubagentWatcher = null
   void cloudflareTunnel?.stop()

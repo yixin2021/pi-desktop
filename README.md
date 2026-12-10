@@ -1,4 +1,4 @@
-# Pi Harness
+# Pi Desktop
 
 **English** | [中文](README.zh-CN.md)
 
@@ -9,11 +9,11 @@ it. macOS · Electron · React · TypeScript.
 
 Latest release: **[v20261208155106.0.0](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0)** (macOS arm64, unsigned).
 
-![Pi Harness](docs/screenshots/en-home-20261208155924.png)
+![Pi Desktop](docs/screenshots/en-home-20261208155924.png)
 
 ## What is this
 
-Pi Harness brings the pi coding agent into a desktop app: one independent agent process per project,
+Pi Desktop brings the pi coding agent into a desktop app: one independent agent process per project,
 with chat, tool calls, approvals, file changes and session history in a single window. The app bundles
 the pi SDK and runs it on Electron's built-in Node, so no separate pi CLI is required. Models, keys,
 extensions and session history keep using `~/.pi/agent`.
@@ -53,20 +53,20 @@ into raw tool output.
 
 ## Mobile browser access
 
-Pi Harness can serve its responsive interface to a phone browser. Enable it from
+Pi Desktop can serve its responsive interface to a phone browser. Enable it from
 **Settings › Remote access**, pair the phone with the displayed code, then open the LAN address.
 Cloudflare Quick Tunnel adds a temporary HTTPS address for access outside the local network without a
 domain or router configuration.
 
 <p align="center">
-  <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Harness mobile browser interface">
+  <img src="docs/screenshots/en-mobile-20261208155924.png" width="360" alt="Pi Desktop mobile browser interface">
 </p>
 
-## Web app (pi-web)
+## Web app
 
 The same interface can run as a standalone web server without launching Electron, reusing the existing
-agent host, workspaces, sessions, settings, plugins, MCP, subagents and file tooling. The web skin follows
-pi-web's white canvas, light sidebar, hairline borders and blue accent.
+agent host, workspaces, sessions, settings, plugins, MCP, subagents and file tooling. The web skin uses a
+white canvas, light sidebar, hairline borders and blue accent.
 
 The web app keeps only the file panel. Opening the right sidebar shows the project tree directly. The
 embedded terminal and built-in browser are not exposed on the web. HTTP(S) links and HTML file previews
@@ -149,7 +149,7 @@ the service to pick up server changes. `npm run web` performs the rebuild and re
 ## Download
 
 Grab the `.dmg` from the [latest release](https://github.com/yixin2021/pi-harness/releases/tag/v20261208155106.0.0),
-open it and drag **Pi Harness** into `Applications`.
+open it and drag **Pi Desktop** into `Applications`.
 
 The build is unsigned, so macOS will refuse the first launch. Either right-click the app and choose
 **Open**, or allow it under **System Settings › Privacy & Security**. Updates follow the same path:
@@ -275,10 +275,9 @@ and 512 KB of inlined text per message. Anything rejected is shown on the card w
 - **Remote access**: LAN mobile access, port, pairing code and optional Cloudflare Quick Tunnel.
 - **Models**: list, add/edit, default model, vendor icons.
 - **Skills**: create, install from a local folder (folder picker built in) or GitHub (`SKILL.md`), manual-only switch.
-- **Subagents**: enable/disable built-ins and concurrency; seeds `general-purpose`, `explore`, `plan`; the create
-  form offers an **Auto** tool mode (all built-in tools plus `find_tools` / `use_tools`, nothing to tick) or manual
-  tool selection, and configures skills/extensions/MCP resources, code mode, model, thinking level, max turns,
-  inherit parent context and background execution.
+- **Subagents**: `pi-subagents` ships with the app, no extension install and no dedicated settings page needed; its
+  built-in profiles come with the package and the model decides on its own when to delegate. Run status stays in the
+  session's Subagents view.
 - **Plugins**: install/uninstall `npm:` / `git:` packages; a curated marketplace that also syncs the pi.dev catalog; per-plugin enable/disable switch;
   automatic update checks in Plugin manager with a manual recheck and per-plugin update button;
   install/uninstall/update never writes into the conversation; npm is discovered automatically when launched from Finder.
@@ -321,8 +320,8 @@ Requirements:
 - A working pi agent configuration: `~/.pi/agent/models.json` plus credentials (the app does not ship API keys)
 
 ```bash
-git clone https://github.com/yixin2021/pi-harness.git
-cd pi-harness
+git clone https://github.com/yixin2021/pi-harness.git pi-desktop
+cd pi-desktop
 npm install
 npm run dev
 ```
@@ -372,8 +371,8 @@ and restores its session. The UI depends only on the app's own `HostEvent` proto
 - Plugin update checks use the pi SDK and depend on npm/git network availability.
 - The embedded terminal uses a login shell in the current workspace. macOS builds depend on the `node-pty`
   native module and must be repackaged and verified after architecture or OS upgrades.
-- Subagent tools come from a subagent extension; the desktop manages profiles, but without the extension the
-  model has no agent tools.
+- `pi-subagents` ships with the app, so the `subagent` tools are available by default; the model decides on its own
+  when a delegated run is worthwhile.
 - OAuth login still goes through pi; the app only edits `models.json`.
 - The plugin marketplace syncs the pi.dev catalog and caches it for 6 hours, falling back to a built-in curated list when offline; version updates are checked separately.
 - When launched from Finder, PATH is narrow: npm is discovered automatically, but `rg` / `fd` availability still

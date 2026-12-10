@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type {
   ArchivedSession,
-  ChatMode,
   CompactStrategy,
   McpServerInfo,
   ModelInfo,
@@ -10,13 +9,12 @@ import type {
   UpdateState
 } from '../../../shared/protocol'
 import { mergeMarketPackages, PACKAGE_MARKET, type MarketPackage } from '../lib/marketplace'
-import { PRESET_MODES, useAppStore, workspaceName } from '../store/app-store'
+import { useAppStore, workspaceName } from '../store/app-store'
 import { COMPACT_STRATEGIES } from '../lib/compact-strategies'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { AppearanceSettings } from './settings/AppearanceSettings'
 import { RemoteAccessSettings } from './settings/RemoteAccessSettings'
-import { ToolChecklist } from './ToolChecklist'
 import { PiLogo } from './PiLogo'
 import { UpdateNotesDialog } from './UpdateNotesDialog'
 
@@ -25,10 +23,8 @@ type Tab =
   | 'appearance'
   | 'remote'
   | 'shortcuts'
-  | 'modes'
   | 'models'
   | 'skills'
-  | 'subagents'
   | 'plugin-manage'
   | 'plugin-market'
   | 'mcp'
@@ -41,28 +37,16 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'appearance', label: '外观', icon: 'sun' },
   { id: 'remote', label: '远程访问', icon: 'globe' },
   { id: 'shortcuts', label: '快捷键', icon: 'command' },
-  { id: 'modes', label: '模式', icon: 'mode' },
   { id: 'models', label: '模型', icon: 'cpu' },
   { id: 'skills', label: '技能', icon: 'book' },
-  { id: 'subagents', label: '子代理', icon: 'users' },
   { id: 'mcp', label: 'MCP', icon: 'plug' },
   { id: 'context', label: '上下文', icon: 'database' },
   { id: 'archive', label: '归档', icon: 'archive' },
   { id: 'about', label: '关于', icon: 'info' }
 ]
 
-const SUBAGENT_TOOL_OPTIONS = ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']
-
-const SUBAGENT_THINKING_OPTIONS = [
-  { value: '', label: '跟随父会话' },
-  { value: 'off', label: '不启用' },
-  { value: 'minimal', label: '极简' },
-  { value: 'low', label: '低' },
-  { value: 'medium', label: '中' },
-  { value: 'high', label: '高' },
-  { value: 'xhigh', label: '极高' },
-  { value: 'max', label: '最高' }
-]
+/** 插件页不显示在设置导航里，但仍是合法页签 */
+const PLUGIN_TABS: Tab[] = ['plugin-manage', 'plugin-market']
 
 function openPath(path?: string): void {
   if (path) void window.pi.openPath(path)
@@ -324,6 +308,8 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
   const setLocale = useAppStore((state) => state.setLocale)
   const notificationsEnabled = useAppStore((state) => state.notificationsEnabled)
   const setNotificationsEnabled = useAppStore((state) => state.setNotificationsEnabled)
+  const notificationPreferences = useAppStore((state) => state.notificationPreferences)
+  const setNotificationPreferences = useAppStore((state) => state.setNotificationPreferences)
   const fileOpener = useAppStore((state) => state.fileOpener)
   const setFileOpener = useAppStore((state) => state.setFileOpener)
   const [openers, setOpeners] = useState<Array<{ id: string; label: string; icon?: string }>>([])
@@ -441,162 +427,41 @@ function GeneralTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement 
             <span />
           </button>
         </div>
-      </div>
-
-    </>
-  )
-}
-
-function ModesTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
-  const modes = useAppStore((state) => state.modes)
-  const saveMode = useAppStore((state) => state.saveMode)
-  const deleteMode = useAppStore((state) => state.deleteMode)
-  const [editing, setEditing] = useState<ChatMode | null>(null)
-  const [form, setForm] = useState({ name: '', description: '', tools: [] as string[] })
-
-  const beginNew = (): void => {
-    setEditing({ id: `mode-${Date.now()}`, name: '', tools: [] })
-    setForm({ name: '', description: '', tools: [] })
-  }
-
-  const beginEdit = (mode: ChatMode): void => {
-    setEditing(mode)
-    setForm({ name: mode.name, description: mode.description ?? '', tools: [...mode.tools] })
-  }
-
-  const save = (): void => {
-    if (!editing || !form.name.trim()) return
-    saveMode({
-      ...editing,
-      name: form.name.trim(),
-      description: form.description.trim() || undefined,
-      tools: form.tools
-    })
-    setEditing(null)
-  }
-
-  const isNewMode = !!editing && !modes.some((mode) => mode.id === editing.id)
-
-  return (
-    <>
-      <SectionHead
-        title="模式"
-        hint="新建会话时可选的工作方式；内置模式不可修改"
-        action={
-          <button className="settings-ghost" type="button" onClick={beginNew}>
-            新建模式
-          </button>
-        }
-      />
-
-      {editing ? (
-        <div
-          className="modal-overlay"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setEditing(null)
-          }}
-        >
-          <div className="modal add-modal" role="dialog" aria-label={isNewMode ? '新建模式' : '编辑模式'}>
-            <div className="modal-head">
-              <span className="modal-title">{isNewMode ? '新建模式' : '编辑模式'}</span>
-              <button className="icon-button" type="button" title="关闭" onClick={() => setEditing(null)}>
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-            <div className="add-modal-body">
-              <div className="settings-add-panel">
-                <div className="settings-form-grid">
-                  <input
-                    className="settings-input"
-                    placeholder="模式名称，如 审查"
-                    value={form.name}
-                    onChange={(event) => setForm({ ...form, name: event.target.value })}
-                  />
-                  <input
-                    className="settings-input"
-                    placeholder="一句话描述（可选）"
-                    value={form.description}
-                    onChange={(event) => setForm({ ...form, description: event.target.value })}
-                  />
-                  <div className="settings-form-field is-wide">
-                    <div className="mode-custom-head">
-                      <span>工具（不选 = 全部）</span>
-                      <span className="settings-toolbar-count">
-                        {form.tools.length > 0 ? `${form.tools.length} 个` : '全部'}
-                      </span>
-                    </div>
-                    <ToolChecklist
-                      tools={snapshot.tools}
-                      selected={form.tools}
-                      onChange={(tools) => setForm({ ...form, tools })}
-                    />
-                  </div>
+        <div className="settings-row is-column">
+          <div className="settings-row-main">
+            <div className="settings-row-title">通知类型</div>
+            <div className="settings-row-sub">总开关关闭时全部静默；这里分别控制三类提醒</div>
+          </div>
+          <div className="settings-list is-nested">
+            {(
+              [
+                { key: 'completion', title: '会话完成', hint: '一轮回复结束且你不在该会话时提醒' },
+                { key: 'approval', title: '等待授权', hint: '工具调用需要你确认时提醒' },
+                { key: 'failure', title: '运行失败', hint: '出错或异常中断时提醒' }
+              ] as const
+            ).map((item) => (
+              <div className="settings-row" key={item.key}>
+                <div className="settings-row-main">
+                  <div className="settings-row-title">{item.title}</div>
+                  <div className="settings-row-sub">{item.hint}</div>
                 </div>
-                <div className="settings-form-footer">
-                  <p className="settings-form-hint">新建会话时可选择这个模式</p>
-                  <div className="settings-actions">
-                    <button className="settings-ghost" type="button" onClick={() => setEditing(null)}>
-                      取消
-                    </button>
-                    <button className="settings-button" type="button" disabled={!form.name.trim()} onClick={save}>
-                      保存模式
-                    </button>
-                  </div>
-                </div>
+                <button
+                  className={`switch ${notificationPreferences[item.key] ? 'is-on' : ''}`}
+                  type="button"
+                  aria-pressed={notificationPreferences[item.key]}
+                  disabled={!notificationsEnabled}
+                  onClick={() =>
+                    setNotificationPreferences({ [item.key]: !notificationPreferences[item.key] })
+                  }
+                >
+                  <span />
+                </button>
               </div>
-            </div>
+            ))}
           </div>
         </div>
-      ) : null}
-
-      <div className="settings-list">
-        {modes.map((mode) => {
-          const preset = PRESET_MODES.some((item) => item.id === mode.id)
-          return (
-            <div className="settings-row" key={mode.id}>
-              <div className="settings-row-main">
-                <div className="settings-row-title">
-                  {mode.name}
-                  <span className="tag">
-                    {mode.auto
-                      ? '按需启用'
-                      : mode.all
-                        ? '全部工具'
-                        : mode.tools.length === 0
-                          ? '不使用工具'
-                          : `${mode.tools.length} 个工具`}
-                  </span>
-                  {preset ? <span className="tag">内置</span> : null}
-                </div>
-                <div className="settings-row-sub">{mode.description || '没有描述'}</div>
-                <div className="settings-row-sub mode-tools-line">
-                  {mode.auto
-                    ? '工具：核心 4 个 + 按需搜索'
-                    : mode.all
-                      ? '工具：全部'
-                      : mode.tools.length > 0
-                        ? `工具：${mode.tools.join(' · ')}`
-                        : '工具：无（仅聊天）'}
-                </div>
-              </div>
-              {preset ? null : (
-                <>
-                  <button className="settings-ghost" type="button" onClick={() => beginEdit(mode)}>
-                    编辑
-                  </button>
-                  <button
-                    className="settings-ghost is-danger-text"
-                    type="button"
-                    onClick={() => deleteMode(mode.id)}
-                  >
-                    删除
-                  </button>
-                </>
-              )}
-            </div>
-          )
-        })}
       </div>
+
     </>
   )
 }
@@ -1161,431 +1026,6 @@ function SkillsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
           ))}
         </div>
       ) : null}
-    </>
-  )
-}
-
-function SubagentsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
-  const reloadSession = useAppStore((state) => state.reloadSession)
-  const setSubagentSettings = useAppStore((state) => state.setSubagentSettings)
-  const setSubagentEnabled = useAppStore((state) => state.setSubagentEnabled)
-  const addSubagent = useAppStore((state) => state.addSubagent)
-  const busy = useAppStore((state) => state.settingsBusy)
-  const subagents = snapshot.subagents
-  const [showAdd, setShowAdd] = useState(false)
-  const emptyForm = {
-    name: '',
-    displayName: '',
-    description: '',
-    tools: ['read', 'grep', 'find', 'ls'] as string[],
-    auto: true,
-    loadSkills: false,
-    loadExtensions: false,
-    mcp: false,
-    codemode: 'off' as 'off' | 'inherit' | 'on',
-    model: '',
-    thinking: '',
-    maxTurns: '',
-    inheritContext: false,
-    runInBackground: false,
-    prompt: ''
-  }
-  const [form, setForm] = useState(emptyForm)
-
-  const toggleTool = (tool: string): void => {
-    setForm((prev) => ({
-      ...prev,
-      tools: prev.tools.includes(tool)
-        ? prev.tools.filter((item) => item !== tool)
-        : [...prev.tools, tool]
-    }))
-  }
-
-  const submit = (): void => {
-    if (!form.name.trim()) return
-    addSubagent({
-      name: form.name.trim(),
-      displayName: form.displayName.trim() || undefined,
-      description: form.description.trim() || undefined,
-      tools: form.tools,
-      auto: form.auto,
-      loadSkills: form.loadSkills,
-      loadExtensions: form.loadExtensions,
-      mcp: form.mcp,
-      codemode: form.codemode,
-      model: form.model.trim() || undefined,
-      thinking: form.thinking || undefined,
-      maxTurns: Number(form.maxTurns) > 0 ? Number(form.maxTurns) : undefined,
-      inheritContext: form.inheritContext,
-      runInBackground: form.runInBackground,
-      prompt: form.prompt.trim() || undefined
-    })
-    setForm(emptyForm)
-    setShowAdd(false)
-  }
-
-  return (
-    <>
-      <SectionHead
-        title="子代理"
-        hint="子代理的运行设置与配置；具体工具由内置运行时或扩展提供"
-        action={
-          <div className="settings-actions">
-            <button className="settings-ghost" type="button" onClick={() => setShowAdd(true)}>
-              添加子代理
-            </button>
-            <button className="settings-ghost" type="button" onClick={reloadSession}>
-              重载会话
-            </button>
-          </div>
-        }
-      />
-
-      {showAdd ? (
-        <div
-          className="modal-overlay"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowAdd(false)
-          }}
-        >
-          <div className="modal add-modal" role="dialog" aria-label="添加子代理">
-            <div className="modal-head">
-              <span className="modal-title">添加子代理</span>
-              <button className="icon-button" type="button" title="关闭" onClick={() => setShowAdd(false)}>
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-            <div className="add-modal-body">
-              <div className="settings-add-panel subagent-form">
-          <div className="settings-form-grid">
-            <input
-              className="settings-input"
-              placeholder="名称（slug），如 reviewer"
-              value={form.name}
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-            />
-            <input
-              className="settings-input"
-              placeholder="显示名（可选）"
-              value={form.displayName}
-              onChange={(event) => setForm({ ...form, displayName: event.target.value })}
-            />
-            <input
-              className="settings-input is-wide"
-              placeholder="一句话描述（模型据此选择子代理）"
-              value={form.description}
-              onChange={(event) => setForm({ ...form, description: event.target.value })}
-            />
-          </div>
-
-          <div className="subagent-section">
-            <div className="subagent-label">系统指令</div>
-            <textarea
-              className="settings-textarea is-wide"
-              rows={5}
-              placeholder="Work autonomously on the delegated task. Keep the final answer concise and include important files, decisions, and remaining risks."
-              value={form.prompt}
-              onChange={(event) => setForm({ ...form, prompt: event.target.value })}
-            />
-          </div>
-
-          <div className="subagent-section">
-            <div className="subagent-label">工具模式</div>
-            <div className="subagent-options">
-              <label className="subagent-option">
-                <input
-                  className="subagent-checkbox"
-                  type="radio"
-                  name="subagent-tool-mode"
-                  checked={form.auto}
-                  onChange={() => setForm({ ...form, auto: true })}
-                />
-                <span>自动（内置工具 + 按需搜索）</span>
-              </label>
-              <label className="subagent-option">
-                <input
-                  className="subagent-checkbox"
-                  type="radio"
-                  name="subagent-tool-mode"
-                  checked={!form.auto}
-                  onChange={() => setForm({ ...form, auto: false })}
-                />
-                <span>手动选择</span>
-              </label>
-            </div>
-            {form.auto ? (
-              <div className="settings-row-sub">
-                自动挂载内置工具（read、bash、edit、write、grep、find、ls），扩展工具由子代理用 find_tools 搜索、use_tools 激活，不用手动勾选。
-              </div>
-            ) : null}
-          </div>
-
-          {form.auto ? null : (
-            <div className="subagent-section">
-              <div className="subagent-label">工具</div>
-              <div className="subagent-options">
-                {SUBAGENT_TOOL_OPTIONS.map((tool) => (
-                  <label className="subagent-option" key={tool}>
-                    <input
-                      className="subagent-checkbox"
-                      type="checkbox"
-                      checked={form.tools.includes(tool)}
-                      onChange={() => toggleTool(tool)}
-                    />
-                    <span className="mono">{tool}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="subagent-section">
-            <div className="subagent-label">资源</div>
-            <div className="subagent-options">
-              <label className="subagent-option">
-                <input
-                  className="subagent-checkbox"
-                  type="checkbox"
-                  checked={form.loadSkills}
-                  onChange={(event) => setForm({ ...form, loadSkills: event.target.checked })}
-                />
-                <span>加载技能</span>
-              </label>
-              <label className="subagent-option">
-                <input
-                  className="subagent-checkbox"
-                  type="checkbox"
-                  checked={form.loadExtensions}
-                  onChange={(event) => setForm({ ...form, loadExtensions: event.target.checked })}
-                />
-                <span>加载扩展</span>
-              </label>
-              <label className="subagent-option">
-                <input
-                  className="subagent-checkbox"
-                  type="checkbox"
-                  checked={form.mcp}
-                  onChange={(event) => setForm({ ...form, mcp: event.target.checked })}
-                />
-                <span>连接 MCP 服务器</span>
-              </label>
-            </div>
-          </div>
-
-          <div className="subagent-section">
-            <div className="subagent-label">代码模式</div>
-            <select
-              className="settings-input subagent-select"
-              value={form.codemode}
-              onChange={(event) =>
-                setForm({ ...form, codemode: event.target.value as 'off' | 'inherit' | 'on' })
-              }
-            >
-              <option value="off">禁用</option>
-              <option value="inherit">跟随父会话</option>
-              <option value="on">启用</option>
-            </select>
-            <p className="settings-form-hint">
-              「跟随父会话」沿用父会话当前的代码模式启用状态。代码模式内的工具权限仍取自此配置的工具列表；更改对之后新建的子代理生效。
-            </p>
-          </div>
-
-          <div className="subagent-grid3">
-            <label className="subagent-field">
-              <span className="subagent-label">指定模型</span>
-              <input
-                className="settings-input"
-                placeholder="provider/model（留空跟随父会话）"
-                value={form.model}
-                onChange={(event) => setForm({ ...form, model: event.target.value })}
-              />
-            </label>
-            <label className="subagent-field">
-              <span className="subagent-label">思考级别</span>
-              <select
-                className="settings-input subagent-select"
-                value={form.thinking}
-                onChange={(event) => setForm({ ...form, thinking: event.target.value })}
-              >
-                {SUBAGENT_THINKING_OPTIONS.map((option) => (
-                  <option key={option.value || 'inherit'} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="subagent-field">
-              <span className="subagent-label">最大轮次</span>
-              <input
-                className="settings-input"
-                type="number"
-                min={1}
-                placeholder="不限"
-                value={form.maxTurns}
-                onChange={(event) => setForm({ ...form, maxTurns: event.target.value })}
-              />
-            </label>
-          </div>
-
-          <div className="subagent-options subagent-toggles">
-            <label className="subagent-option">
-              <input
-                className="subagent-checkbox"
-                type="checkbox"
-                checked={form.inheritContext}
-                onChange={(event) => setForm({ ...form, inheritContext: event.target.checked })}
-              />
-              <span>继承父会话上下文</span>
-            </label>
-            <label className="subagent-option">
-              <input
-                className="subagent-checkbox"
-                type="checkbox"
-                checked={form.runInBackground}
-                onChange={(event) => setForm({ ...form, runInBackground: event.target.checked })}
-              />
-              <span>默认在后台运行</span>
-            </label>
-          </div>
-
-          <div className="settings-form-footer">
-            <p className="settings-form-hint">
-              写入 ~/.pi/agent/agents/&lt;name&gt;.md；同名配置不会被覆盖。
-            </p>
-            <button className="settings-button" type="button" disabled={busy || !form.name.trim()} onClick={submit}>
-              {busy ? '创建中…' : '创建子代理'}
-            </button>
-          </div>
-        </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      <div className="settings-subhead">运行设置</div>
-      <div className="settings-list">
-        <div className="settings-row">
-          <div className="settings-row-main">
-            <div className="settings-row-title">启用内置子代理</div>
-            <div className="settings-row-sub">关闭后不再加载内置子代理运行时</div>
-          </div>
-          <button
-            className={`switch ${subagents.enabled ? 'is-on' : ''}`}
-            type="button"
-            aria-pressed={subagents.enabled}
-            onClick={() => setSubagentSettings({ enabled: !subagents.enabled })}
-          >
-            <span />
-          </button>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-main">
-            <div className="settings-row-title">并发上限</div>
-            <div className="settings-row-sub">1–32，默认 10</div>
-          </div>
-          <input
-            key={subagents.maxConcurrent}
-            className="settings-input is-number"
-            type="number"
-            min={1}
-            max={32}
-            defaultValue={subagents.maxConcurrent}
-            onBlur={(event) => {
-              const value = Number(event.target.value)
-              if (Number.isFinite(value) && value !== subagents.maxConcurrent) {
-                setSubagentSettings({ maxConcurrent: value })
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
-          />
-        </div>
-      </div>
-
-      <div className="settings-subhead">配置文件 · {subagents.profiles.length}</div>
-      <div className="settings-list">
-        {subagents.profiles.map((profile) => (
-          <div className={`settings-row ${profile.enabled ? '' : 'is-dimmed'}`} key={profile.path}>
-            <div className="settings-row-main">
-              <div className="settings-row-title">
-                {profile.displayName || profile.name}
-                {profile.displayName && profile.displayName !== profile.name ? (
-                  <span className="tag mono">{profile.name}</span>
-                ) : null}
-                <span className="tag">{profile.scope === 'project' ? '项目' : '全局'}</span>
-                {profile.auto ? <span className="tag">自动</span> : null}
-                {profile.model ? <span className="tag mono">{profile.model}</span> : null}
-              </div>
-              <div className="settings-row-sub">{profile.description || '没有描述'}</div>
-              <div className="settings-row-meta">
-                <span>
-                  <span className="meta-label">工具</span>{' '}
-                  {profile.auto
-                    ? '内置工具 + 按需搜索'
-                    : profile.tools.length > 0
-                      ? profile.tools.join(', ')
-                      : '无'}
-                </span>
-                {profile.loadSkills ? <span>技能</span> : null}
-                {profile.loadExtensions ? <span>扩展</span> : null}
-                {profile.mcp ? <span>MCP</span> : null}
-                {profile.codemode !== 'off' ? (
-                  <span>
-                    <span className="meta-label">代码模式</span>{' '}
-                    {profile.codemode === 'inherit' ? '跟随父会话' : '启用'}
-                  </span>
-                ) : null}
-                {profile.thinking ? (
-                  <span>
-                    <span className="meta-label">思考</span> {profile.thinking}
-                  </span>
-                ) : null}
-                {profile.maxTurns ? (
-                  <span>
-                    <span className="meta-label">轮次</span> {profile.maxTurns}
-                  </span>
-                ) : null}
-              </div>
-              <div className="settings-row-path mono">{shortPath(profile.path)}</div>
-            </div>
-            <button className="settings-ghost" type="button" onClick={() => openPath(profile.path)}>
-              打开
-            </button>
-            <button
-              className={`switch ${profile.enabled ? 'is-on' : ''}`}
-              type="button"
-              aria-pressed={profile.enabled}
-              onClick={() => setSubagentEnabled(profile.path, !profile.enabled)}
-            >
-              <span />
-            </button>
-          </div>
-        ))}
-        {subagents.profiles.length === 0 ? (
-          <Empty
-            icon="users"
-            title="还没有子代理配置"
-            text="在 ~/.pi/agent/agents 或项目的 .agents/agents 下放一个带 frontmatter 的 .md 配置。"
-          />
-        ) : null}
-      </div>
-
-      <div className="settings-subhead">当前可用工具 · {snapshot.subagentTools.length}</div>
-      <div className="settings-list">
-        {snapshot.subagentTools.map((tool) => (
-          <div className="settings-row" key={tool.name}>
-            <div className="settings-row-main">
-              <div className="settings-row-title mono">{tool.name}</div>
-              <div className="settings-row-sub">{tool.description || '没有描述'}</div>
-            </div>
-          </div>
-        ))}
-        {snapshot.subagentTools.length === 0 ? (
-          <div className="settings-muted">
-            当前会话没有 agent 类工具。安装提供 subagent 工具的扩展后，重载会话即可使用。
-          </div>
-        ) : null}
-      </div>
     </>
   )
 }
@@ -2550,7 +1990,7 @@ function AboutTab(_props: { snapshot: SettingsSnapshot }): ReactElement {
           <PiLogo size={26} />
         </div>
         <div className="about-meta">
-          <div className="about-name">Pi Harness</div>
+          <div className="about-name">Pi Desktop</div>
           <div className="about-version">v{info?.version ?? '…'}</div>
           <div className="about-pi">
             <span>内置 pi</span>
@@ -2653,7 +2093,11 @@ export function SettingsPanel(): ReactElement | null {
   const refreshSettings = useAppStore((state) => state.refreshSettings)
   const active = useAppStore((state) => state.active)
   const settingsTab = useAppStore((state) => state.settingsTab)
-  const tab = settingsTab as Tab
+  // 旧版本可能把已移除的页签（如 subagents）存进设置状态，回退到通用页
+  const tab =
+    TABS.some((item) => item.id === settingsTab) || PLUGIN_TABS.includes(settingsTab as Tab)
+      ? (settingsTab as Tab)
+      : 'general'
   const openSettings = useAppStore((state) => state.openSettings)
 
   useEffect(() => {
@@ -2745,10 +2189,8 @@ export function SettingsPanel(): ReactElement | null {
                     <RemoteAccessSettings />
                   ) : null}
                   {tab === 'shortcuts' ? <ShortcutsTab /> : null}
-                  {tab === 'modes' ? <ModesTab snapshot={settings} /> : null}
                   {tab === 'models' ? <ModelsTab snapshot={settings} /> : null}
                   {tab === 'skills' ? <SkillsTab snapshot={settings} /> : null}
-                  {tab === 'subagents' ? <SubagentsTab snapshot={settings} /> : null}
                   {tab === 'plugin-manage' ? <PluginManageTab snapshot={settings} /> : null}
                   {tab === 'plugin-market' ? <PluginMarketTab /> : null}
                   {tab === 'mcp' ? <McpTab snapshot={settings} /> : null}

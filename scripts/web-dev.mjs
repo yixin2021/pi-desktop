@@ -90,7 +90,7 @@ const vite = await createServer({
 })
 await vite.listen()
 
-console.log(`\nPi Harness Web dev: ${frontendUrl}`)
+console.log(`\nPi Desktop Web dev: ${frontendUrl}`)
 console.log(`API backend: ${backendUrl}\n`)
 
 async function stop() {

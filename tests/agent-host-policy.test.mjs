@@ -11,7 +11,6 @@ import {
   buildAlwaysGrant,
   commandPrefixForAlways,
   isCommandCoveredByPrefix,
-  isToolAllowedInPlanMode,
   matchesAlwaysGrant,
   parseSimpleCommand,
   resolveWorkspacePath,
@@ -33,18 +32,6 @@ test('AUTO_ALLOW excludes dangerous side effects and memory deletion', () => {
   assert.equal(AUTO_ALLOW.has('memory_write'), false)
   assert.equal(AUTO_ALLOW.has('memory_forget'), false)
   assert.equal(AUTO_ALLOW.has('fetch_content'), false)
-})
-
-test('plan mode only allows read-only and planning tools', () => {
-  assert.equal(isToolAllowedInPlanMode('read'), true)
-  assert.equal(isToolAllowedInPlanMode('grep'), true)
-  assert.equal(isToolAllowedInPlanMode('update_plan'), true)
-  assert.equal(isToolAllowedInPlanMode('update_todos'), true)
-  assert.equal(isToolAllowedInPlanMode('write'), false)
-  assert.equal(isToolAllowedInPlanMode('edit'), false)
-  assert.equal(isToolAllowedInPlanMode('bash'), false)
-  assert.equal(isToolAllowedInPlanMode('subagent'), false)
-  assert.equal(isToolAllowedInPlanMode('subagents_enable'), false)
 })
 
 test('simple command parsing rejects shell composition and quoting', () => {

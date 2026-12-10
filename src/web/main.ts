@@ -24,7 +24,7 @@ function parseArgs(argv: string[]): CliOptions {
     } else if (arg.startsWith('--host=')) {
       options.host = arg.slice('--host='.length)
     } else if (arg === '--help' || arg === '-h') {
-      console.log(`pi-web
+      console.log(`pi-desktop web
 
 用法:
   npm run web:start -- [选项]
@@ -62,7 +62,7 @@ async function main(): Promise<void> {
     host: cli.host,
     port: cli.port
   })
-  console.log(`pi-web: ${server.url}`)
+  console.log(`pi-desktop web: ${server.url}`)
   if (server.token) console.log('Access token is required. Use the login page or ?token=<token>.')
   if (cli.open && !server.token) openBrowser(server.url)
   else if (cli.open && server.token) console.log('Set the token on the login page, then press Enter in the browser.')

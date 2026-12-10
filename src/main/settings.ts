@@ -1,6 +1,11 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SCRATCH_WORKSPACE as SCRATCH, type DesktopSettings, type PinnedContext } from '../shared/protocol'
+import {
+  SCRATCH_WORKSPACE as SCRATCH,
+  type DesktopSettings,
+  type PersistedPanelState,
+  type PinnedContext
+} from '../shared/protocol'
 
 const DEFAULTS: DesktopSettings = {
   workspace: null,
@@ -122,6 +127,20 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
   if (next.notificationsEnabled !== undefined && typeof next.notificationsEnabled !== 'boolean') {
     delete next.notificationsEnabled
   }
+  if (next.themePreset !== undefined && !['default', 'graphite', 'ocean'].includes(next.themePreset)) {
+    delete next.themePreset
+  }
+  if (next.notificationPreferences !== undefined) {
+    const prefs = next.notificationPreferences
+    if (!prefs || typeof prefs !== 'object') delete next.notificationPreferences
+    else {
+      next.notificationPreferences = {
+        completion: prefs.completion !== false,
+        approval: prefs.approval !== false,
+        failure: prefs.failure !== false
+      }
+    }
+  }
   if (next.mobileAccessEnabled !== undefined && typeof next.mobileAccessEnabled !== 'boolean') {
     delete next.mobileAccessEnabled
   }
@@ -148,6 +167,41 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
   }
   if (next.compactRedactSecrets !== undefined && typeof next.compactRedactSecrets !== 'boolean') {
     delete next.compactRedactSecrets
+  }
+  if (next.pinnedSessions !== undefined) {
+    if (!Array.isArray(next.pinnedSessions)) delete next.pinnedSessions
+    else {
+      next.pinnedSessions = [
+        ...new Set(
+          next.pinnedSessions.filter(
+            (item): item is string => typeof item === 'string' && item.includes('\u0000')
+          )
+        )
+      ].slice(0, 100)
+    }
+  }
+  if (next.panelStates !== undefined) {
+    if (!next.panelStates || typeof next.panelStates !== 'object') delete next.panelStates
+    else {
+      const views = new Set(['home', 'files', 'terminal', 'browser', 'review'])
+      const panelStates: Record<string, PersistedPanelState> = {}
+      for (const [key, value] of Object.entries(next.panelStates).slice(0, 100)) {
+        if (!key.includes('\u0000') || !value || typeof value !== 'object') continue
+        const panel = value as Partial<PersistedPanelState>
+        panelStates[key] = {
+          open: panel.open === true,
+          view: views.has(String(panel.view)) ? (panel.view as PersistedPanelState['view']) : 'home',
+          filesTabOpen: panel.filesTabOpen === true,
+          reviewTabOpen: panel.reviewTabOpen === true,
+          browserTabOpen: panel.browserTabOpen === true,
+          openFiles: Array.isArray(panel.openFiles)
+            ? panel.openFiles.filter((item): item is string => typeof item === 'string').slice(0, 20)
+            : [],
+          activeFile: typeof panel.activeFile === 'string' ? panel.activeFile : null
+        }
+      }
+      next.panelStates = panelStates
+    }
   }
   if (next.pinnedContext !== undefined) {
     if (!Array.isArray(next.pinnedContext)) delete next.pinnedContext

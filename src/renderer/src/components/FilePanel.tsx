@@ -4,6 +4,7 @@ import { FileViewer } from './FileViewer'
 import { Icon } from './Icon'
 import { TerminalPanel } from './TerminalPanel'
 import { BrowserPanel } from './BrowserPanel'
+import { ReviewPanel } from './ReviewPanel'
 
 interface TreeMenu {
   x: number
@@ -28,6 +29,7 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
   const sidePanelView = webRuntime ? 'files' : panel.view
   const setSidePanelView = useAppStore((state) => state.setSidePanelView)
   const filesTabOpen = panel.filesTabOpen
+  const reviewTabOpen = panel.reviewTabOpen
   const browserTabOpen = panel.browserTabOpen
   const allTerminalTabs = useAppStore((state) => state.terminalTabs)
   const owner = useAppStore((state) => state.panelKey())
@@ -154,7 +156,10 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
   const selectionBelow = !!selection && selection.y < 120
   const isHome = sidePanelView === 'home'
   const hasTabs =
-    filesTabOpen || openFiles.length > 0 || (!webRuntime && (terminalTabs.length > 0 || browserTabOpen))
+    filesTabOpen ||
+    reviewTabOpen ||
+    openFiles.length > 0 ||
+    (!webRuntime && (terminalTabs.length > 0 || browserTabOpen))
   const showHeader = !isHome || hasTabs
 
   const toggleDir = (path: string): void => {
@@ -300,6 +305,25 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
                   onClick={(event) => {
                     event.stopPropagation()
                     closeSidePanelTab({ kind: 'files' })
+                  }}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </div>
+            ) : null}
+            {reviewTabOpen ? (
+              <div className={`file-tab ${sidePanelView === 'review' ? 'is-active' : ''}`}>
+                <button className="file-tab-label" type="button" onClick={() => setSidePanelView('review')}>
+                  <Icon name="git-branch" size={12} />
+                  变更
+                </button>
+                <button
+                  className="file-tab-close"
+                  type="button"
+                  title="关闭变更标签"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    closeSidePanelTab({ kind: 'review' })
                   }}
                 >
                   <Icon name="x" size={10} />
@@ -454,6 +478,10 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
               <Icon name="globe" size={18} />
               <span>浏览器</span>
             </button>
+            <button className="side-panel-card is-wide" type="button" onClick={() => setSidePanelView('review')}>
+              <Icon name="git-branch" size={18} />
+              <span>变更</span>
+            </button>
           </div>
         </div>
       ) : sidePanelView === 'files' ? (
@@ -491,6 +519,8 @@ export function FilePanel({ commandPaletteOpen = false }: FilePanelProps): React
             )}
           </div>
         )
+      ) : sidePanelView === 'review' ? (
+        <ReviewPanel visible={open} />
       ) : sidePanelView === 'browser' ? (
         <BrowserPanel
           visible={open}

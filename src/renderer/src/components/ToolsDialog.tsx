@@ -8,7 +8,7 @@ export function ToolsDialog(): ReactElement | null {
   const close = useAppStore((state) => state.closeTools)
   const settings = useAppStore((state) => state.settings)
   const setActiveTools = useAppStore((state) => state.setActiveTools)
-  const { activeTools, modeName } = useWorkspace()
+  const { activeTools } = useWorkspace()
   const [selected, setSelected] = useState<string[]>([])
   // 用户动过勾选后就不再被宿主的 tools 事件覆盖，避免刚勾完就被同步回去
   const dirty = useRef(false)
@@ -50,7 +50,7 @@ export function ToolsDialog(): ReactElement | null {
     >
       <div className="modal tools-modal" role="dialog" aria-label="工具管理">
         <header className="modal-head">
-          <span className="modal-title">工具{modeName ? ` · ${modeName}` : ''}</span>
+          <span className="modal-title">工具</span>
           <button className="icon-button" type="button" title="关闭" onClick={close}>
             <Icon name="x" size={15} />
           </button>

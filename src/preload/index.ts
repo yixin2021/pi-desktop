@@ -15,6 +15,7 @@ import type {
   OpenerOption,
   PiBridge,
   RefFileData,
+  ScheduledTaskUpdate,
   SubagentRun,
   SubagentRunDetail,
   UpdateState,
@@ -99,6 +100,15 @@ const bridge: PiBridge = {
   },
   gitCheckout(input: { repo: string; branch: string }): Promise<{ ok: boolean; error?: string }> {
     return ipcRenderer.invoke('pi:git-checkout', input)
+  },
+  gitReview(path: string) {
+    return ipcRenderer.invoke('pi:git-review', path)
+  },
+  gitReviewFile(input) {
+    return ipcRenderer.invoke('pi:git-review-file', input)
+  },
+  gitStage(input) {
+    return ipcRenderer.invoke('pi:git-stage', input)
   },
   scratchWorkspace(): Promise<string> {
     return ipcRenderer.invoke('pi:scratch-workspace')
@@ -212,6 +222,18 @@ const bridge: PiBridge = {
   },
   rotateMobileAccessCode(): Promise<MobileAccessInfo> {
     return ipcRenderer.invoke('pi:mobile-access-rotate')
+  },
+  scheduledTasks() {
+    return ipcRenderer.invoke('pi:scheduled-tasks')
+  },
+  createScheduledTask(input) {
+    return ipcRenderer.invoke('pi:scheduled-task-create', input)
+  },
+  updateScheduledTask(input: ScheduledTaskUpdate) {
+    return ipcRenderer.invoke('pi:scheduled-task-update', input)
+  },
+  deleteScheduledTask(id: string) {
+    return ipcRenderer.invoke('pi:scheduled-task-delete', id)
   }
 }
 

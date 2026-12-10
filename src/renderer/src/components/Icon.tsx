@@ -122,6 +122,10 @@ const paths: Record<string, ReactElement> = {
     </>
   ),
   refresh: <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.6h-2.6" />,
+  minus: <path d="M3.2 8h9.6" />,
+  'check-square': <><rect x="2.6" y="2.6" width="10.8" height="10.8" rx="2.2" /><path d="m5.2 8.1 1.9 1.9 3.8-4" /></>,
+  play: <path d="M5.2 3.4v9.2L12.6 8z" />,
+  pause: <><path d="M5.4 3.4v9.2M10.6 3.4v9.2" /></>,
   book: <><path d="M3 3.4h4.4c.9 0 1.6.7 1.6 1.6v7.6c0-.9-.7-1.6-1.6-1.6H3z" /><path d="M13 3.4H8.6c-.9 0-1.6.7-1.6 1.6v7.6c0-.9.7-1.6 1.6-1.6H13z" /></>,
   users: <><circle cx="6" cy="5.6" r="2.2" /><path d="M2.6 12.6c0-1.9 1.5-3.2 3.4-3.2s3.4 1.3 3.4 3.2" /><circle cx="11.4" cy="6.4" r="1.7" /><path d="M10.4 9.6c1.6 0 3 1.1 3 2.9" /></>,
   // 插件：叠加的模块块，小尺寸下比拼图更清晰
@@ -142,6 +146,13 @@ const paths: Record<string, ReactElement> = {
       <circle cx="4.2" cy="12" r="1.7" />
       <circle cx="11.8" cy="6" r="1.7" />
       <path d="M4.2 5.7v4.6M11.8 7.7v1.4c0 1.5-1.2 2.7-2.7 2.7H5.9" />
+    </>
+  ),
+  // 置顶会话
+  pin: (
+    <>
+      <path d="M6.2 2.8h3.6l-.5 3.1 2.2 2.2v1.1H4.5V8.1l2.2-2.2z" />
+      <path d="M8 9.2v4" />
     </>
   ),
   clock: (

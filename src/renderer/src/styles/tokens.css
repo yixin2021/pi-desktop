@@ -6,11 +6,15 @@
 :root {
   color-scheme: light;
 
-  /* 字体 */
-  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, Menlo, 'PingFang SC',
-    'Microsoft YaHei', monospace;
+  /*
+   * 字体：优先系统 UI 字体（macOS 上是 SF Pro），中文回退到苹方，
+   * 与 pi-gui 的 --font-ui / --font-mono 保持一致。
+   */
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial,
+    sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'SFMono-Regular', 'JetBrains Mono', 'Cascadia Code',
+    'Fira Code', Consolas, Menlo, 'PingFang SC', 'Microsoft YaHei', monospace;
   /*
    * 字号：设置里选的 px 值直接落成变量。
    * --ui-size 是界面与对话正文的统一字号（设置 14px，界面就是 14px）；
@@ -23,6 +27,60 @@
 
   /* 对话区最大宽度（消息列、输入框、状态条共用） */
   --chat-max-width: 860px;
+
+  /*
+   * 间距阶梯：4px 基准，参考 pi-gui 的 --space-* 令牌。
+   * 新写的布局优先用这些变量，避免再出现 7px、13px 这类散值。
+   */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+
+  /*
+   * 字号阶梯：最小 12px，保证中文与元信息在桌面和 Web 上都能看清。
+   * 设置里可调的正文仍走 --ui-size，这里供固定尺寸的元信息使用。
+   */
+  --text-xs: 12px;
+  --text-sm: 12px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+
+  --leading-tight: 1.25;
+  --leading-snug: 1.375;
+  --leading-normal: 1.5;
+
+  /* 动效时长：和 pi-gui 一样分快/常规/慢三档 */
+  --motion-fast: 0.12s;
+  --motion-base: 0.15s;
+  --motion-slow: 0.24s;
+
+  /*
+   * macOS 红绿灯下方的统一起点：侧栏第一个控件都从这里开始，
+   * 避免每个面板各自写 52/56/76px。
+   */
+  --titlebar-inset-top: 52px;
+
+  /*
+   * 字重与字距：正文保持 400，标题与按钮用 500/600，
+   * 参考 pi-gui 的字重阶梯，避免满屏 600 造成厚重感。
+   */
+  --font-normal: 400;
+  --font-medium: 500;
+  --font-semibold: 600;
+  --tracking-tight: -0.03em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.08em;
 
   /* 背景 */
   --bg-base: #ffffff;
@@ -45,10 +103,10 @@
   --hover-solid: #f2f2f3;
 
   /* 边框 */
-  --border-1: rgba(0, 0, 0, 0.04);
-  --border-2: rgba(0, 0, 0, 0.10);
-  --border-3: rgba(0, 0, 0, 0.12);
-  --border-4: rgba(0, 0, 0, 0.16);
+  --border-1: rgba(0, 0, 0, 0.05);
+  --border-2: rgba(0, 0, 0, 0.08);
+  --border-3: rgba(0, 0, 0, 0.11);
+  --border-4: rgba(0, 0, 0, 0.14);
 
   /* 文字 */
   --label-1: #0f1115;
@@ -62,7 +120,7 @@
   --accent: #0f1115;
   --accent-hover: #43454a;
   --accent-soft: #f1f2f4;
-  /* 计划模式单独用蓝色，和普通强调色区分 */
+  /* 计划进度单独用蓝色，和普通强调色区分 */
   --plan-accent: #2563eb;
   --plan-accent-soft: #eff4ff;
   --ink-button: #0f1115;
@@ -84,11 +142,11 @@
 
   /* 形状与阴影 */
   --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --radius-panel: 28px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-panel: 12px;
   --shadow-soft: 0 0 0 0.5px var(--border-2), 0 4px 16px rgba(0, 0, 0, 0.03),
     0 0 24px rgba(0, 0, 0, 0.03);
   --shadow-pop: 0 0 0 0.5px var(--border-2), 0 8px 28px rgba(0, 0, 0, 0.12);
@@ -116,9 +174,9 @@
   --hover-solid: #353638;
 
   --border-1: rgba(255, 255, 255, 0.06);
-  --border-2: rgba(255, 255, 255, 0.12);
-  --border-3: rgba(255, 255, 255, 0.16);
-  --border-4: rgba(255, 255, 255, 0.20);
+  --border-2: rgba(255, 255, 255, 0.10);
+  --border-3: rgba(255, 255, 255, 0.14);
+  --border-4: rgba(255, 255, 255, 0.18);
 
   --label-1: #f9fafb;
   --label-2: #cfd3d6;

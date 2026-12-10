@@ -1,5 +1,11 @@
 import { create } from 'zustand'
 import type { Locale } from '../lib/i18n'
+import {
+  applyThemePreset,
+  clearThemePreset,
+  type ThemePresetId
+} from '../lib/theme-presets'
+import { rememberThreadUse } from '../lib/thread-switcher-order'
 import { isHtmlPreviewPath, openWebHtmlPreview } from '../lib/web-preview'
 import type {
   ApprovalRequest,
@@ -36,6 +42,12 @@ import type {
 import { SCRATCH_WORKSPACE } from '../../../shared/protocol'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
+
+export type NotificationPreferences = {
+  completion: boolean
+  approval: boolean
+  failure: boolean
+}
 
 const MOBILE_THEME_KEY = 'pi-harness-mobile-theme'
 
@@ -94,6 +106,7 @@ export interface SessionTarget {
 /** 右侧边栏可关闭的标签：文件树或单个文件 */
 export type SidePanelTabTarget =
   | { kind: 'files' }
+  | { kind: 'review' }
   | { kind: 'file'; path: string }
   | { kind: 'terminal'; id: string }
   | { kind: 'browser' }
@@ -110,8 +123,9 @@ export interface SidePanelTerminalTab {
 /** 单个会话的右侧边栏状态：每个会话各自打开自己的文件/终端标签 */
 export interface SidePanelState {
   open: boolean
-  view: 'home' | 'files' | 'terminal' | 'browser'
+  view: 'home' | 'files' | 'terminal' | 'browser' | 'review'
   filesTabOpen: boolean
+  reviewTabOpen: boolean
   browserTabOpen: boolean
   openFiles: string[]
   activeFile: string | null
@@ -126,10 +140,35 @@ const EMPTY_PANEL: SidePanelState = {
   open: false,
   view: 'home',
   filesTabOpen: false,
+  reviewTabOpen: false,
   browserTabOpen: false,
   openFiles: [],
   activeFile: null,
   activeTerminalId: null
+}
+
+let panelPersistTimer: number | undefined
+function persistPanelStates(panels: Record<string, SidePanelState>): void {
+  window.clearTimeout(panelPersistTimer)
+  panelPersistTimer = window.setTimeout(() => {
+    const panelStates = Object.fromEntries(
+      Object.entries(panels)
+        .slice(-100)
+        .map(([key, panel]) => [
+          key,
+          {
+            open: panel.open,
+            view: panel.view,
+            filesTabOpen: panel.filesTabOpen,
+            reviewTabOpen: panel.reviewTabOpen,
+            browserTabOpen: panel.browserTabOpen,
+            openFiles: panel.openFiles.slice(0, 20),
+            activeFile: panel.activeFile
+          }
+        ])
+    )
+    void window.pi.updateSettings({ panelStates })
+  }, 250)
 }
 
 const EMPTY_TARGET: SessionTarget = { branch: '', newBranch: '', worktree: false }
@@ -147,8 +186,6 @@ export interface WsSlice {
   thinking: ThinkingLevel
   /** 工具权限档位：请求审批 / 帮我审批 / 完全权限 */
   permission: PermissionMode
-  /** Plan 模式：确认前只允许只读操作 */
-  planMode: boolean
   plan: PlanState | null
   todos: TodoState | null
   contextCheckpoint: ContextCheckpoint | null
@@ -220,7 +257,6 @@ const EMPTY_SLICE: WsSlice = {
   currentModel: null,
   thinking: 'high',
   permission: 'ask',
-  planMode: false,
   plan: null,
   todos: null,
   contextCheckpoint: null,
@@ -284,15 +320,19 @@ interface AppState {
   unreadSessions: Record<string, true>
   /** 待审批的会话，键同上：会话列表要靠它标出「在等权限」 */
   pendingApprovalSessions: Record<string, true>
+  /** 置顶会话，键为 `${workspace}\u0000${file}` */
+  pinnedSessions: Record<string, true>
   recentWorkspaces: string[]
   /** 新建会话的默认落点；'scratch' 表示内置草稿目录，null 表示跟随当前项目 */
   defaultWorkspace: string | null
   /** 内置草稿目录的真实路径（由主进程提供），不属于任何项目 */
   scratchWorkspace: string | null
   theme: ThemeMode
+  themePreset: ThemePresetId
   locale: Locale
   /** 会话结束 / 等待审批时是否发送系统通知 */
   notificationsEnabled: boolean
+  notificationPreferences: NotificationPreferences
   devExpandTools: boolean
   /** 右侧文件面板宽度（像素），可拖拽调整 */
   filePanelWidth: number
@@ -340,7 +380,7 @@ interface AppState {
   /** 内置终端面板高度（像素） */
   terminalHeight: number
   /** 主区域当前显示：对话 / 执行轨迹 / 本会话产物 */
-  mainView: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts'
+  mainView: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled'
   /** 从轨迹跳到子代理面板时要选中的那次运行 */
   subagentFocusRunId: string | null
   filePreviews: Record<string, FilePreview>
@@ -382,6 +422,8 @@ interface AppState {
   /** 标记某会话已有新结果（跑完但没看） */
   markSessionUnread: (workspace: string, file: string) => void
   clearSessionUnread: (workspace: string, file: string) => void
+  /** 置顶 / 取消置顶会话 */
+  setSessionPinned: (workspace: string, file: string, pinned: boolean) => void
   sendPrompt: (text: string) => void
   /** 让输入框获得焦点；命令面板用 */
   focusComposer: () => void
@@ -396,9 +438,6 @@ interface AppState {
   setModel: (model: ModelInfo) => void
   setThinking: (level: ThinkingLevel) => void
   setPermission: (mode: PermissionMode) => void
-  setPlanMode: (enabled: boolean) => void
-  /** 确认当前计划并立即开始执行 */
-  confirmPlan: () => void
   renameSession: (name: string) => void
   renameSessionFile: (file: string, name: string) => void
   branchSessionFromFile: (file: string) => void
@@ -411,11 +450,11 @@ interface AppState {
   deleteArchived: (file: string) => void
   deleteArchivedBatch: (files: string[]) => void
   setTheme: (theme: ThemeMode) => void
+  setThemePreset: (preset: ThemePresetId) => void
   setLocale: (locale: Locale) => void
   setNotificationsEnabled: (enabled: boolean) => void
+  setNotificationPreferences: (patch: Partial<NotificationPreferences>) => void
   setDefaultModel: (model: ModelInfo) => void
-  setSubagentSettings: (patch: { enabled?: boolean; maxConcurrent?: number }) => void
-  setSubagentEnabled: (path: string, enabled: boolean) => void
   /** 打开设置；可指定要定位的页签 */
   openSettings: (tab?: string) => void
   closeSettings: () => void
@@ -453,19 +492,14 @@ interface AppState {
   addSkill: (input: { name: string; description: string; body: string }) => void
   addSubagent: (input: {
     name: string
-    displayName?: string
     description?: string
     tools?: string[]
     auto?: boolean
-    loadSkills?: boolean
-    loadExtensions?: boolean
-    mcp?: boolean
-    codemode?: 'off' | 'inherit' | 'on'
+    inheritSkills?: boolean
+    inheritProjectContext?: boolean
     model?: string
     thinking?: string
-    maxTurns?: number
-    inheritContext?: boolean
-    runInBackground?: boolean
+    async?: boolean
     prompt?: string
   }) => void
   installPackage: (source: string) => void
@@ -495,9 +529,9 @@ interface AppState {
   listDir: (path?: string) => void
   toggleFilePanel: () => void
   toggleTerminal: () => void
-  openSidePanel: (view?: 'home' | 'files' | 'terminal' | 'browser') => void
+  openSidePanel: (view?: 'home' | 'files' | 'terminal' | 'browser' | 'review') => void
   closeSidePanel: () => void
-  setSidePanelView: (view: 'home' | 'files' | 'terminal' | 'browser') => void
+  setSidePanelView: (view: 'home' | 'files' | 'terminal' | 'browser' | 'review') => void
   closeSidePanelTab: (tab: SidePanelTabTarget) => void
   openTerminalTab: () => void
   /** 打开右侧内置浏览器；传 url 时直接导航 */
@@ -531,7 +565,7 @@ interface AppState {
   /** 收起 / 展开侧栏 */
   toggleSidebar: () => void
   /** 在对话、执行轨迹、子代理、任务与产物之间切换 */
-  setMainView: (view: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts') => void
+  setMainView: (view: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled') => void
   /** 打开子代理面板并选中指定运行 */
   openSubagentRun: (runId: string) => void
   openFilePanel: (path?: string) => void
@@ -731,20 +765,22 @@ const autopromptSent = new Set<string>()
 /** 工作区切换序号：并发切换时只有最后一次生效，避免 await 期间互相覆盖 */
 let switchSeq = 0
 
-function applyTheme(theme: ThemeMode): void {
+function applyTheme(theme: ThemeMode, preset: ThemePresetId = 'default'): void {
   const dark =
     theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+  if (preset === 'default') clearThemePreset()
+  else applyThemePreset(preset)
 }
 
 /** tokens.css 里的默认字体栈；用户选的字体族会拼在它前面做兜底 */
 const DEFAULT_FONT_STACK =
-  "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+  "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
 /** 代码字体兜底：和 tokens.css 的 --font-mono 保持一致 */
 const DEFAULT_MONO_STACK =
-  "'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, Menlo, 'PingFang SC', 'Microsoft YaHei', monospace"
+  "ui-monospace, 'SF Mono', 'SFMono-Regular', 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, Menlo, 'PingFang SC', 'Microsoft YaHei', monospace"
 
 const DEFAULT_FONT_SIZE = 14
 const MIN_FONT_SIZE = 10
@@ -1030,12 +1066,15 @@ export const useAppStore = create<AppState>((set, get) => {
     archiveUndo: null,
     unreadSessions: {},
     pendingApprovalSessions: {},
+    pinnedSessions: {},
     recentWorkspaces: [],
     defaultWorkspace: null,
     scratchWorkspace: null,
     theme: 'system',
+    themePreset: 'default',
     locale: 'en',
     notificationsEnabled: true,
+    notificationPreferences: { completion: true, approval: true, failure: true },
     devExpandTools: false,
     initialized: false,
     settingsOpen: false,
@@ -1090,11 +1129,12 @@ export const useAppStore = create<AppState>((set, get) => {
       const settings: DesktopSettings = await window.pi.getSettings()
       const mobileTheme = isMobileWeb() ? readMobileTheme() : null
       const theme = isMobileWeb() ? (mobileTheme ?? 'system') : settings.theme
+      const themePreset = settings.themePreset ?? 'default'
       devAutoprompt = settings.devAutoprompt ?? null
       devAutoApprove = settings.devAutoApprove ?? false
       devAutopromptWorkspace = settings.workspace
       forceNewWorkspace = settings.devFreshSession ? settings.workspace : null
-      applyTheme(theme)
+      applyTheme(theme, themePreset)
       // 字体在首帧就把变量铺到 :root，避免先按默认字号渲染再跳一下
       applyFonts({
         uiFontFamily: settings.uiFontFamily ?? '',
@@ -1115,8 +1155,17 @@ export const useAppStore = create<AppState>((set, get) => {
       )
       set({
         theme,
+        themePreset,
         locale: settings.locale ?? 'en',
         notificationsEnabled: settings.notificationsEnabled ?? true,
+        notificationPreferences: {
+          completion: settings.notificationPreferences?.completion ?? true,
+          approval: settings.notificationPreferences?.approval ?? true,
+          failure: settings.notificationPreferences?.failure ?? true
+        },
+        pinnedSessions: Object.fromEntries(
+          (settings.pinnedSessions ?? []).map((key) => [key, true as const])
+        ),
         devExpandTools: settings.devExpandTools ?? false,
         filePanelWidth: Math.round(Math.min(Math.max(savedWidth, MIN_FILE_PANEL_WIDTH), maxWidth)),
         fileOpener: settings.fileOpener ?? 'system',
@@ -1133,7 +1182,8 @@ export const useAppStore = create<AppState>((set, get) => {
           Math.min(Math.max(settings.terminalHeight ?? DEFAULT_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT), MAX_TERMINAL_HEIGHT)
         ),
         modes: [...PRESET_MODES, ...(settings.modes ?? [])],
-        currentModeId: settings.defaultModeId ?? 'auto',
+        // 模式已从界面移除，统一固定使用「自动」
+        currentModeId: 'auto',
         recentWorkspaces: settings.recentWorkspaces,
         defaultWorkspace: settings.defaultWorkspace ?? null,
         scratchWorkspace: scratch || null,
@@ -1143,6 +1193,19 @@ export const useAppStore = create<AppState>((set, get) => {
         // 不清掉就会出现「角标有数、点进去却什么都没有」
         unreadSessions: {},
         pendingApprovalSessions: {},
+        panels: settings.panelStates
+          ? Object.fromEntries(
+              Object.entries(settings.panelStates).map(([key, panel]) => [
+                key,
+                {
+                  ...panel,
+                  // 终端进程不会跨启动恢复，回到文件视图避免打开一个空终端
+                  view: panel.view === 'terminal' ? (panel.openFiles.length ? 'files' : 'home') : panel.view,
+                  activeTerminalId: null
+                }
+              ])
+            )
+          : {},
         slices: workspace
           ? { [workspace]: emptySlice(settings.devFreshSession ? null : settings.lastSessionFile) }
           : {}
@@ -1150,7 +1213,7 @@ export const useAppStore = create<AppState>((set, get) => {
       document.documentElement.style.setProperty('--sidebar-width', `${get().sidebarWidth}px`)
 
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-        applyTheme(get().theme)
+        applyTheme(get().theme, get().themePreset)
       })
       // 窗口变小后，原来的面板宽度可能把对话区挤没，跟着重新钳制一次
       window.addEventListener('resize', () => {
@@ -1290,7 +1353,6 @@ export const useAppStore = create<AppState>((set, get) => {
             currentModel: event.model ?? slice.currentModel,
             thinking: event.thinking,
             permission: event.permission ?? slice.permission,
-            planMode: event.planMode ?? slice.planMode,
             plan: event.plan ?? null,
             todos: event.todos ?? null,
             contextCheckpoint: event.contextCheckpoint ?? null,
@@ -1875,7 +1937,6 @@ export const useAppStore = create<AppState>((set, get) => {
           if (event.model) patch.currentModel = event.model
           if (event.thinking) patch.thinking = event.thinking
           if (event.permission) patch.permission = event.permission
-          if (typeof event.planMode === 'boolean') patch.planMode = event.planMode
           if (event.usage) {
             patch.usage = event.usage
             updateSlice(workspace, (s) => ({
@@ -1913,7 +1974,10 @@ export const useAppStore = create<AppState>((set, get) => {
           }
           break
         }
-        case 'error':
+        case 'error': {
+          const failedSlice = get().slices[workspace]
+          const wasRunning = failedSlice?.streaming === true
+          const failedFile = failedSlice?.session?.file ?? null
           set({
             settingsBusy: false,
             installingSource: null,
@@ -1931,7 +1995,17 @@ export const useAppStore = create<AppState>((set, get) => {
               { kind: 'notice', id: nextId('n'), level: 'error', text: event.message, at: Date.now() }
             ]
           }))
+          if (wasRunning && failedFile && !isLookingAt(workspace, failedFile)) {
+            notifyDesktop({
+              kind: 'failure',
+              title: get().locale === 'en' ? 'Run failed' : '运行失败',
+              body: `${workspaceName(workspace)} · ${event.message}`,
+              workspace,
+              sessionFile: failedFile
+            })
+          }
           break
+        }
         default:
           break
       }
@@ -2262,6 +2336,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const current = get().slices[workspace]?.session
       // 当前会话本来就是用户正在看的页面，点它只需收起手机侧栏。
       if (current?.file === file) {
+        rememberThreadUse(sessionKey(workspace, file))
         if (isMobileWeb()) set({ sidebarCollapsed: true })
         return true
       }
@@ -2312,6 +2387,7 @@ export const useAppStore = create<AppState>((set, get) => {
         modeId: mode.id,
         modeName: mode.name
       })
+      rememberThreadUse(sessionKey(workspace, file))
       if (isMobileWeb()) set({ sidebarCollapsed: true })
       return true
     },
@@ -2340,6 +2416,15 @@ export const useAppStore = create<AppState>((set, get) => {
         delete next[key]
         return { unreadSessions: next }
       })
+    },
+
+    setSessionPinned(workspace, file, pinned) {
+      const key = sessionKey(workspace, file)
+      const next = { ...get().pinnedSessions }
+      if (pinned) next[key] = true
+      else delete next[key]
+      set({ pinnedSessions: next })
+      void window.pi.updateSettings({ pinnedSessions: Object.keys(next).slice(0, 100) })
     },
 
     sendPrompt(text) {
@@ -2478,12 +2563,14 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     updatePanelFor(owner, patch) {
-      set((state) => ({
-        panels: {
+      set((state) => {
+        const panels = {
           ...state.panels,
           [owner]: { ...(state.panels[owner] ?? EMPTY_PANEL), ...patch }
         }
-      }))
+        persistPanelStates(panels)
+        return { panels }
+      })
     },
 
     toggleFilePanel() {
@@ -2557,6 +2644,10 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       if (view === 'browser') {
         get().updatePanel({ open: true, view: 'browser', browserTabOpen: true })
+        return
+      }
+      if (view === 'review') {
+        get().updatePanel({ open: true, view: 'review', reviewTabOpen: true })
         return
       }
       get().updatePanel({ open: true, view: 'files', filesTabOpen: true, activeFile: null })
@@ -2638,7 +2729,13 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       const activeFile = panel.openFiles[0] ?? null
       const view =
-        activeFile || panel.filesTabOpen ? 'files' : panel.browserTabOpen ? 'browser' : 'home'
+        activeFile || panel.filesTabOpen
+          ? 'files'
+          : panel.reviewTabOpen
+            ? 'review'
+            : panel.browserTabOpen
+              ? 'browser'
+              : 'home'
       state.updatePanelFor(tab.owner, { activeTerminalId: null, activeFile, view })
     },
 
@@ -2648,6 +2745,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const owner = state.panelKey()
       const tabs: Array<SidePanelTabTarget | { kind: 'terminal'; id: string }> = [
         ...(panel.filesTabOpen ? [{ kind: 'files' as const }] : []),
+        ...(panel.reviewTabOpen ? [{ kind: 'review' as const }] : []),
         ...panel.openFiles.map((path) => ({ kind: 'file' as const, path })),
         ...state.sessionTerminalTabs().map((item) => ({ kind: 'terminal' as const, id: item.id })),
         ...(panel.browserTabOpen ? [{ kind: 'browser' as const }] : [])
@@ -2660,14 +2758,13 @@ export const useAppStore = create<AppState>((set, get) => {
       })
       if (index < 0) return
 
-      const isActive =
-        tab.kind === 'files'
-        ? panel.view === 'files' && !panel.activeFile
-        : tab.kind === 'file'
-          ? panel.view === 'files' && panel.activeFile === tab.path
-          : tab.kind === 'terminal'
-            ? panel.view === 'terminal' && panel.activeTerminalId === tab.id
-            : panel.view === 'browser'
+      const isActive = (() => {
+        if (tab.kind === 'files') return panel.view === 'files' && !panel.activeFile
+        if (tab.kind === 'review') return panel.view === 'review'
+        if (tab.kind === 'file') return panel.view === 'files' && panel.activeFile === tab.path
+        if (tab.kind === 'terminal') return panel.view === 'terminal' && panel.activeTerminalId === tab.id
+        return panel.view === 'browser'
+      })()
 
       const openFiles =
         tab.kind === 'file' ? panel.openFiles.filter((path) => path !== tab.path) : panel.openFiles
@@ -2680,6 +2777,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
       let filesTabOpen = panel.filesTabOpen
       if (tab.kind === 'files') filesTabOpen = false
+      let reviewTabOpen = panel.reviewTabOpen
+      if (tab.kind === 'review') reviewTabOpen = false
       let browserTabOpen = panel.browserTabOpen
       if (tab.kind === 'browser') browserTabOpen = false
 
@@ -2698,6 +2797,9 @@ export const useAppStore = create<AppState>((set, get) => {
         } else if (next.kind === 'files') {
           view = 'files'
           filesTabOpen = true
+        } else if (next.kind === 'review') {
+          view = 'review'
+          reviewTabOpen = true
         } else if (next.kind === 'browser') {
           view = 'browser'
         } else {
@@ -2713,6 +2815,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ filePreviews, filePreviewLoading })
       state.updatePanelFor(owner, {
         filesTabOpen,
+        reviewTabOpen,
         browserTabOpen,
         activeTerminalId,
         view,
@@ -3118,43 +3221,6 @@ export const useAppStore = create<AppState>((set, get) => {
       window.pi.send(workspace, { type: 'set-permission', mode })
     },
 
-    setPlanMode(enabled) {
-      const workspace = get().active
-      if (!workspace) return
-      patchSlice(workspace, { planMode: enabled })
-      window.pi.send(workspace, { type: 'set-plan-mode', enabled })
-    },
-
-    confirmPlan() {
-      const workspace = get().active
-      if (!workspace) return
-      const slice = get().slices[workspace]
-      if (slice?.streaming) return
-      const text =
-        get().locale === 'en' ? 'Start executing the current plan.' : '按当前计划开始执行。'
-      const userItem = {
-        kind: 'user' as const,
-        id: nextId('u'),
-        text,
-        at: Date.now()
-      }
-      updateSlice(workspace, (s) => ({
-        messages: [...s.messages, userItem],
-        planMode: false,
-        errorText: null,
-        traceTurn: s.traceTurn + 1,
-        trace: pushTrace(s.trace, {
-          id: traceId(),
-          turn: s.traceTurn + 1,
-          kind: 'user',
-          at: userItem.at,
-          label: plainTextForTrace(text),
-          itemId: userItem.id
-        })
-      }))
-      window.pi.send(workspace, { type: 'confirm-plan', text })
-    },
-
     renameSession(name) {
       const workspace = get().active
       if (!workspace) return
@@ -3315,10 +3381,16 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setTheme(theme) {
-      applyTheme(theme)
+      applyTheme(theme, get().themePreset)
       set({ theme })
       if (isMobileWeb()) writeMobileTheme(theme)
       else void window.pi.updateSettings({ theme })
+    },
+
+    setThemePreset(themePreset) {
+      applyTheme(get().theme, themePreset)
+      set({ themePreset })
+      void window.pi.updateSettings({ themePreset })
     },
 
     setLocale(locale) {
@@ -3329,6 +3401,12 @@ export const useAppStore = create<AppState>((set, get) => {
     setNotificationsEnabled(enabled) {
       set({ notificationsEnabled: enabled })
       void window.pi.updateSettings({ notificationsEnabled: enabled })
+    },
+
+    setNotificationPreferences(patch) {
+      const notificationPreferences = { ...get().notificationPreferences, ...patch }
+      set({ notificationPreferences })
+      void window.pi.updateSettings({ notificationPreferences })
     },
 
     setDefaultModel(model) {
@@ -3342,18 +3420,6 @@ export const useAppStore = create<AppState>((set, get) => {
           ? { ...state.settings, defaultModel, currentModel: model }
           : state.settings
       }))
-    },
-
-    setSubagentSettings(patch) {
-      const workspace = get().active
-      if (!workspace) return
-      window.pi.send(workspace, { type: 'set-subagent-settings', ...patch })
-    },
-
-    setSubagentEnabled(path, enabled) {
-      const workspace = get().active
-      if (!workspace) return
-      window.pi.send(workspace, { type: 'set-subagent-enabled', path, enabled })
     },
 
     openSettings(tab) {
@@ -3558,7 +3624,11 @@ export function isLookingAt(workspace: string, file: string | null): boolean {
 /** 弹 macOS 原生系统通知；是否打扰由调用方按「当前是否停在这个会话」判断 */
 function notifyDesktop(input: NotifyInput): void {
   try {
-    if (!useAppStore.getState().notificationsEnabled) return
+    const state = useAppStore.getState()
+    if (!state.notificationsEnabled) return
+    if (input.kind === 'approval' && !state.notificationPreferences.approval) return
+    if (input.kind === 'run-end' && !state.notificationPreferences.completion) return
+    if (input.kind === 'failure' && !state.notificationPreferences.failure) return
     window.pi.notify(input)
   } catch {
     // 通知失败不该影响主流程

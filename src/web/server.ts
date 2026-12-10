@@ -22,7 +22,14 @@ import type {
   MobileAccessInfo,
   RefFileData
 } from '../shared/protocol'
-import { checkoutBranch, createWorktree, readGitInfo } from '../main/git'
+import {
+  checkoutBranch,
+  createWorktree,
+  readGitInfo,
+  readReview,
+  readReviewFile,
+  stageReviewFile
+} from '../main/git'
 import { initMarket, marketCatalog } from '../main/market'
 import { listAvailableOpeners, openWithApp } from '../main/openers'
 import { ensureScratchWorkspace } from '../main/scratch'
@@ -34,6 +41,16 @@ import {
   readSubagentRun,
   startSubagentWatcher
 } from '../main/subagents'
+import {
+  createScheduledTask,
+  deleteScheduledTask,
+  initScheduledTasks,
+  listScheduledTasks,
+  scheduledTasksPath,
+  startScheduledTasks,
+  stopScheduledTasks,
+  updateScheduledTask
+} from '../main/scheduled-tasks'
 
 const execFileAsync = promisify(execFile)
 const MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -87,11 +104,18 @@ export interface RunningWebServer {
 }
 
 function platformDataDir(): string {
+  const current = 'pi-desktop'
+  const legacy = 'pi-harness'
   if (process.platform === 'darwin') {
-    return join(homedir(), 'Library', 'Application Support', 'pi-harness')
+    const root = join(homedir(), 'Library', 'Application Support')
+    const currentDir = join(root, current)
+    const legacyDir = join(root, legacy)
+    return existsSync(currentDir) || !existsSync(legacyDir) ? currentDir : legacyDir
   }
   const root = process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config')
-  return join(root, 'pi-harness')
+  const currentDir = join(root, current)
+  const legacyDir = join(root, legacy)
+  return existsSync(currentDir) || !existsSync(legacyDir) ? currentDir : legacyDir
 }
 
 function isLoopback(host: string): boolean {
@@ -181,7 +205,7 @@ function loginPage(error?: string): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   ${WEB_ICON_LINK}
-  <title>pi-web</title>
+  <title>Pi Desktop</title>
   <style>
     :root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     * { box-sizing: border-box; }
@@ -205,7 +229,7 @@ function loginPage(error?: string): string {
 </head>
 <body>
   <main>
-    <h1>pi-web</h1>
+    <h1>Pi Desktop</h1>
     <p>输入启动服务时设置的访问令牌。</p>
     <form method="post" action="/login">
       <label for="token">访问令牌</label>
@@ -406,6 +430,13 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
       log(`[workspace] ${workspace} host exited (${info.code ?? 'signal'}, restarted=${info.restarted})`)
     }
   })
+
+  initScheduledTasks(scheduledTasksPath(dataDir), {
+    hostPath: join(appRoot, 'src', 'agent-host', 'index.mjs'),
+    settingsPath: () => join(dataDir, 'settings.json'),
+    onLog: log
+  })
+  startScheduledTasks()
 
   const broadcast = (workspace: string, event: HostEvent): void => {
     const payload = JSON.stringify({ kind: 'host', workspace, event })
@@ -789,6 +820,12 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
         return
       }
       manager.disposeWorkspace(input.workspace)
+      // 关闭项目要落盘：否则刷新页面会按旧的 recentWorkspaces 把它恢复出来
+      const settings = getSettings()
+      updateSettings({
+        recentWorkspaces: settings.recentWorkspaces.filter((item) => item !== input.workspace),
+        ...(settings.workspace === input.workspace ? { workspace: null, lastSessionFile: null } : {})
+      })
       sendJson(res, 200, { ok: true })
       return
     }
@@ -815,9 +852,53 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
       return
     }
 
+    if (path === '/api/git/review' && method === 'GET') {
+      sendJson(res, 200, await readReview(url.searchParams.get('repo') ?? ''))
+      return
+    }
+
+    if (path === '/api/git/review-file' && method === 'POST') {
+      const input = await readJson<{
+        repo: string
+        path: string
+        staged: boolean
+        unstaged: boolean
+      }>(req)
+      sendJson(res, 200, await readReviewFile(input))
+      return
+    }
+
+    if (path === '/api/git/stage' && method === 'POST') {
+      const input = await readJson<{ repo: string; path: string; staged: boolean }>(req)
+      sendJson(res, 200, await stageReviewFile(input))
+      return
+    }
+
     if (path === '/api/market' && method === 'GET') {
       sendJson(res, 200, await marketCatalog(url.searchParams.get('force') === '1'))
       return
+    }
+
+    if (path === '/api/scheduled-tasks') {
+      if (method === 'GET') {
+        sendJson(res, 200, listScheduledTasks())
+        return
+      }
+      if (method === 'POST') {
+        const input = await readJson<Parameters<typeof createScheduledTask>[0]>(req)
+        sendJson(res, 200, createScheduledTask(input))
+        return
+      }
+      if (method === 'PATCH') {
+        const input = await readJson<Parameters<typeof updateScheduledTask>[0]>(req)
+        sendJson(res, 200, updateScheduledTask(input))
+        return
+      }
+      if (method === 'DELETE') {
+        const id = url.searchParams.get('id') ?? ''
+        sendJson(res, 200, deleteScheduledTask(id))
+        return
+      }
     }
 
     if (path === '/api/info' && method === 'GET') {
@@ -1007,7 +1088,7 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
         'recent log:',
         readFileSync(logFile, 'utf8').split('\n').slice(-200).join('\n')
       ].join('\n')
-      const target = join(dataDir, 'logs', `pi-harness-web-diagnostics-${Date.now()}.txt`)
+      const target = join(dataDir, 'logs', `pi-desktop-web-diagnostics-${Date.now()}.txt`)
       writeFileSync(target, body, 'utf8')
       sendJson(res, 200, { path: target })
       return
@@ -1168,6 +1249,7 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
     eventClients.clear()
     stopSubagentWatcher?.()
     stopSubagentWatcher = null
+    stopScheduledTasks()
     manager.disposeAll()
     eventWss.close()
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()))

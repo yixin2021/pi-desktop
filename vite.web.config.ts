@@ -5,15 +5,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),
   base: '/',
-  plugins: [
-    react(),
-    {
-      name: 'pi-web-title',
-      transformIndexHtml(html) {
-        return html.replace('<title>Pi Harness</title>', '<title>pi-web</title>')
-      }
-    }
-  ],
+  plugins: [react()],
   resolve: {
     alias: {
       '@shared': resolve(__dirname, 'src/shared'),

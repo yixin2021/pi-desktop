@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { isMobileWeb, useAppStore, workspaceName } from '../store/app-store'
+import { fuzzyMatch, normalizeQuery } from '../lib/fuzzy-match'
 import { Icon } from './Icon'
 
 interface Command {
@@ -10,6 +11,7 @@ interface Command {
   icon: string
   group: string
   shortcut?: string
+  score?: number
   run: () => void
 }
 
@@ -19,6 +21,7 @@ interface MessageHit {
   sessionFile: string | null
   sessionTitle: string
   text: string
+  score: number
 }
 
 type PaletteScope = 'all' | 'commands' | 'sessions' | 'messages' | 'files' | 'models' | 'skills' | 'plugins' | 'settings'
@@ -52,9 +55,9 @@ function messageText(item: { kind: string; text?: string; toolName?: string; out
   return ''
 }
 
-function matches(command: Command, needle: string): boolean {
-  if (!needle) return true
-  return `${command.label} ${command.hint} ${command.group} ${command.id}`.toLowerCase().includes(needle)
+function scoreOf(needle: string, text: string): number | null {
+  if (!needle) return 0
+  return fuzzyMatch(needle, text)?.score ?? null
 }
 
 export function CommandPalette({
@@ -73,7 +76,8 @@ export function CommandPalette({
   const settings = useAppStore((state) => state.settings)
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<PaletteScope>('all')
-  const needle = query.trim().toLowerCase()
+  const needle = normalizeQuery(query)
+  const rawNeedle = query.trim()
   const messageHits = useMemo<MessageHit[]>(() => {
     if (!needle) return []
     const state = useAppStore.getState()
@@ -81,13 +85,15 @@ export function CommandPalette({
     for (const [workspace, slice] of Object.entries(state.slices)) {
       for (const item of slice.messages) {
         const text = messageText(item as { kind: string; text?: string; toolName?: string; output?: string })
-        if (!text.toLowerCase().includes(needle)) continue
+        const match = fuzzyMatch(needle, text)
+        if (!match) continue
         hits.push({
           id: item.id,
           workspace,
           sessionFile: slice.session?.file ?? null,
           sessionTitle: slice.session?.name ?? '当前会话',
-          text
+          text,
+          score: match.score
         })
         if (hits.length >= 100) return hits
       }
@@ -150,6 +156,14 @@ export function CommandPalette({
         icon: 'list',
         group: '视图',
         run: () => state.setMainView('tasks')
+      },
+      {
+        id: 'scheduled',
+        label: '切换到定时任务',
+        hint: '管理应用打开时自动执行的任务',
+        icon: 'clock',
+        group: '视图',
+        run: () => state.setMainView('scheduled')
       },
       {
         id: 'artifacts',
@@ -246,33 +260,37 @@ export function CommandPalette({
     if (scope === 'all' || scope === 'sessions') {
       for (const session of allSessions.slice(0, 80)) {
         if (sessionLimit <= 0) break
-      const label = session.name || session.firstMessage || '未命名会话'
-      if (!`${label} ${session.id}`.toLowerCase().includes(needle)) continue
-      const workspace = session.cwd
-      const file = session.file ?? session.id
-      items.push({
-        id: `session:${workspace}:${file}`,
-        label: session.name || snippetOf(label, needle),
-        hint: `${workspaceName(workspace)} · 会话`,
-        icon: 'message',
-        group: '会话',
-        run: () => {
-          if (session.file) void state.openSessionAndRead(workspace, session.file)
-        }
-      })
+        const label = session.name || session.firstMessage || '未命名会话'
+        const score = scoreOf(needle, `${label} ${session.id}`)
+        if (score === null) continue
+        const workspace = session.cwd
+        const file = session.file ?? session.id
+        items.push({
+          id: `session:${workspace}:${file}`,
+          label: session.name || snippetOf(label, rawNeedle),
+          hint: `${workspaceName(workspace)} · 会话`,
+          icon: 'message',
+          group: '会话',
+          score,
+          run: () => {
+            if (session.file) void state.openSessionAndRead(workspace, session.file)
+          }
+        })
         sessionLimit -= 1
       }
     }
 
     if (scope === 'all' || scope === 'files') {
       for (const file of files.slice(0, 120)) {
-        if (!`${file.path} ${file.name}`.toLowerCase().includes(needle)) continue
+        const score = scoreOf(needle, `${file.name} ${file.path}`)
+        if (score === null) continue
         items.push({
           id: `file:${file.path}`,
           label: file.name,
           hint: file.path,
           icon: 'file',
           group: '文件',
+          score,
           run: () => {
             state.toggleFilePanel()
             state.openFilePanel(file.path)
@@ -285,13 +303,15 @@ export function CommandPalette({
 
     if (scope === 'all' || scope === 'models') {
       for (const model of settings?.models ?? []) {
-        if (!`${model.provider} ${model.id} ${model.name}`.toLowerCase().includes(needle)) continue
+        const score = scoreOf(needle, `${model.name} ${model.provider} ${model.id}`)
+        if (score === null) continue
         items.push({
           id: `model:${model.provider}:${model.id}`,
           label: model.name || model.id,
           hint: `${model.provider}/${model.id}`,
           icon: 'cpu',
           group: '模型',
+          score,
           run: () => state.setModel(model)
         })
         if (items.filter((item) => item.group === '模型').length >= (scope === 'models' ? 40 : MAX_GROUP_ITEMS)) break
@@ -300,13 +320,15 @@ export function CommandPalette({
 
     if (scope === 'all' || scope === 'skills') {
       for (const skill of settings?.skills ?? []) {
-        if (!`${skill.name} ${skill.description}`.toLowerCase().includes(needle)) continue
+        const score = scoreOf(needle, `${skill.name} ${skill.description}`)
+        if (score === null) continue
         items.push({
           id: `skill:${skill.path}`,
           label: skill.name,
           hint: skill.description || '技能',
           icon: 'book',
           group: '技能',
+          score,
           run: () => state.setComposerDraft(`/skill:${skill.name} `)
         })
         if (items.filter((item) => item.group === '技能').length >= (scope === 'skills' ? 40 : MAX_GROUP_ITEMS)) break
@@ -315,13 +337,15 @@ export function CommandPalette({
 
     if (scope === 'all' || scope === 'plugins') {
       for (const plugin of settings?.packages ?? []) {
-        if (!`${plugin.source}`.toLowerCase().includes(needle)) continue
+        const score = scoreOf(needle, plugin.source)
+        if (score === null) continue
         items.push({
           id: `plugin:${plugin.source}`,
           label: plugin.source,
           hint: plugin.enabled ? '插件已启用' : '插件已停用',
           icon: 'box',
           group: '插件',
+          score,
           run: () => state.openSettings('plugin-manage')
         })
         if (items.filter((item) => item.group === '插件').length >= (scope === 'plugins' ? 40 : MAX_GROUP_ITEMS)) break
@@ -331,10 +355,8 @@ export function CommandPalette({
     const settingTargets: Array<{ id: string; label: string; hint: string; tab: string }> = [
       { id: 'settings-general', label: '通用设置', hint: '主题、语言、字体', tab: 'general' },
       { id: 'settings-shortcuts', label: '快捷键', hint: '查看全部快捷键', tab: 'shortcuts' },
-      { id: 'settings-modes', label: '模式管理', hint: '聊天模式与工具集', tab: 'modes' },
       { id: 'settings-models', label: '模型设置', hint: '供应商与模型配置', tab: 'models' },
       { id: 'settings-skills', label: '技能设置', hint: '安装与管理技能', tab: 'skills' },
-      { id: 'settings-subagents', label: '子代理设置', hint: '子代理 profile 与并发', tab: 'subagents' },
       { id: 'settings-mcp', label: 'MCP 设置', hint: 'MCP server 配置', tab: 'mcp' },
       { id: 'settings-context', label: '上下文设置', hint: '压缩策略与固定上下文', tab: 'context' },
       { id: 'settings-archive', label: '归档会话', hint: '恢复或删除归档会话', tab: 'archive' },
@@ -342,13 +364,15 @@ export function CommandPalette({
     ]
     if (scope === 'all' || scope === 'settings') {
       for (const target of settingTargets) {
-        if (!`${target.label} ${target.hint}`.toLowerCase().includes(needle)) continue
+        const score = scoreOf(needle, `${target.label} ${target.hint}`)
+        if (score === null) continue
         items.push({
           id: target.id,
           label: target.label,
           hint: target.hint,
           icon: 'gear',
           group: '设置',
+          score,
           run: () => state.openSettings(target.tab)
         })
       }
@@ -358,10 +382,11 @@ export function CommandPalette({
       for (const hit of messageHits.slice(0, scope === 'messages' ? 40 : MAX_GROUP_ITEMS)) {
         items.push({
           id: `message:${hit.workspace}:${hit.id}`,
-          label: snippetOf(hit.text, needle),
+          label: snippetOf(hit.text, rawNeedle),
           hint: `${hit.sessionTitle} · ${workspaceName(hit.workspace)}`,
           icon: 'search',
           group: '消息',
+          score: hit.score,
           run: () => {
             if (hit.sessionFile) void state.openSessionAndRead(hit.workspace, hit.sessionFile)
             state.setMainView('chat')
@@ -383,25 +408,48 @@ export function CommandPalette({
           item.id.startsWith('plugin:'))
       )
     })
-  }, [currentSession, settingsOpen, runningSessions, allSessions, files, settings, messageHits, needle, scope])
+  }, [
+    currentSession,
+    settingsOpen,
+    runningSessions,
+    allSessions,
+    files,
+    settings,
+    messageHits,
+    needle,
+    rawNeedle,
+    scope
+  ])
 
   const filtered = useMemo(() => {
     if (!needle) return commands
-    return commands.filter((item) => matches(item, needle))
+    const ranked: Array<{ item: Command; score: number }> = []
+    for (const item of commands) {
+      const score =
+        item.score ?? scoreOf(needle, `${item.label} ${item.hint} ${item.group} ${item.id}`)
+      if (score === null) continue
+      ranked.push({ item, score })
+    }
+    ranked.sort((left, right) => right.score - left.score)
+    return ranked.map((entry) => entry.item)
   }, [commands, needle])
 
   useEffect(() => {
     if (!open) return
+    const previousFocus = document.activeElement
     setQuery('')
     setScope('all')
     setSelected(0)
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
-    return () => window.clearTimeout(timer)
+    return () => {
+      window.clearTimeout(timer)
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus()
+    }
   }, [open])
 
   useEffect(() => {
     setSelected(0)
-  }, [query])
+  }, [query, scope])
 
   if (!open) return null
 
@@ -441,6 +489,13 @@ export function CommandPalette({
               } else if (event.key === 'ArrowUp') {
                 event.preventDefault()
                 setSelected((value) => (value - 1 + Math.max(1, filtered.length)) % Math.max(1, filtered.length))
+              } else if (event.key === 'Tab') {
+                if (event.ctrlKey || event.metaKey || event.altKey) return
+                event.preventDefault()
+                const current = visibleScopes.findIndex((item) => item.id === scope)
+                const step = event.shiftKey ? -1 : 1
+                const next = visibleScopes[(current + step + visibleScopes.length) % visibleScopes.length]
+                if (next) setScope(next.id)
               } else if (event.key === 'Enter') {
                 event.preventDefault()
                 run(filtered[selected])

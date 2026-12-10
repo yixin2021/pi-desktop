@@ -6,13 +6,24 @@ export interface MarketPackage {
   featured?: boolean
 }
 
+/** 随应用内置、不能再从插件市场安装的包 */
+const BUNDLED_PACKAGE_SOURCES = new Set(['npm:pi-subagents'])
+
+export function isBundledPackage(source: string): boolean {
+  return BUNDLED_PACKAGE_SOURCES.has(source)
+}
+
 /** 内置精选在前，在线目录补充其余包；同源时保留中文精选说明 */
 export function mergeMarketPackages(
   curated: MarketPackage[],
   remote: MarketPackage[]
 ): MarketPackage[] {
-  const seen = new Set(curated.map((pkg) => pkg.source))
-  return [...curated, ...remote.filter((pkg) => !seen.has(pkg.source))]
+  const visibleCurated = curated.filter((pkg) => !isBundledPackage(pkg.source))
+  const seen = new Set(visibleCurated.map((pkg) => pkg.source))
+  return [
+    ...visibleCurated,
+    ...remote.filter((pkg) => !seen.has(pkg.source) && !isBundledPackage(pkg.source))
+  ]
 }
 
 /**
@@ -39,13 +50,6 @@ export const PACKAGE_MARKET: MarketPackage[] = [
     name: 'pi-web-access',
     description: '网页搜索、抓取、仓库克隆、PDF/视频解析',
     tags: ['联网'],
-    featured: true
-  },
-  {
-    source: 'npm:pi-subagents',
-    name: 'pi-subagents',
-    description: '单代理委派与脚本化多代理工作流',
-    tags: ['子代理'],
     featured: true
   },
   {

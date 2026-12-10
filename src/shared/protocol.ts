@@ -1,5 +1,5 @@
 /**
- * Pi Harness 三端共用协议。
+ * Pi Desktop 三端共用协议。
  * 所有消息都是可序列化 JSON，经 Electron IPC（renderer <-> main）和
  * child_process IPC（main <-> agent host）转发，不做二次加工。
  */
@@ -148,30 +148,25 @@ export interface CodeFold {
 
 export interface SubagentProfileInfo {
   name: string
-  displayName?: string
   path: string
   description: string
   model: string
   tools: string[]
   /** 自动模式：工具由子代理自己按需搜索并激活 */
   auto?: boolean
-  loadSkills: boolean
-  loadExtensions: boolean
-  mcp: boolean
-  codemode: 'off' | 'inherit' | 'on'
+  /** 是否继承父会话已加载的技能 */
+  inheritSkills: boolean
+  /** 是否继承父会话的项目上下文 */
+  inheritProjectContext: boolean
   thinking?: string
-  maxTurns?: number
-  inheritContext: boolean
-  runInBackground: boolean
+  /** 默认以后台任务启动 */
+  async: boolean
   promptMode: 'append' | 'replace'
-  enabled: boolean
-  scope: 'global' | 'project'
+  /** builtin 来自随应用打包的 pi-subagents，只读 */
+  scope: 'global' | 'project' | 'builtin'
 }
 
 export interface SubagentSettingsInfo {
-  enabled: boolean
-  maxConcurrent: number
-  settingsPath: string
   profiles: SubagentProfileInfo[]
 }
 
@@ -276,6 +271,65 @@ export interface SessionMeta {
   messageCount?: number
 }
 
+/** 定时任务的重复方式；时间按本机时区计算 */
+export type ScheduledTaskSchedule =
+  | { kind: 'once'; at: string }
+  | { kind: 'daily'; hour: number; minute: number }
+  | { kind: 'weekly'; days: number[]; hour: number; minute: number }
+
+export type ScheduledTaskStatus = 'active' | 'paused' | 'completed'
+
+export interface ScheduledTaskTarget {
+  /** 任务运行的工作区绝对路径 */
+  workspace: string
+  /** 指定会话文件；null 表示每次新建会话 */
+  sessionFile: string | null
+}
+
+export interface ScheduledTaskRun {
+  id: string
+  firedAt: string
+  workspace: string
+  sessionFile: string | null
+  outcome: 'started' | 'failed'
+  error?: string
+}
+
+export interface ScheduledTaskRecord {
+  id: string
+  title: string
+  instruction: string
+  status: ScheduledTaskStatus
+  schedule: ScheduledTaskSchedule
+  target: ScheduledTaskTarget
+  createdAt: string
+  updatedAt: string
+  nextRunAt?: string
+  lastRunAt?: string
+  lastError?: string
+  runs: ScheduledTaskRun[]
+}
+
+export interface CreateScheduledTaskInput {
+  title: string
+  instruction: string
+  schedule: ScheduledTaskSchedule
+  target: ScheduledTaskTarget
+}
+
+export interface UpdateScheduledTaskInput {
+  title?: string
+  instruction?: string
+  schedule?: ScheduledTaskSchedule
+  target?: ScheduledTaskTarget
+  status?: ScheduledTaskStatus
+}
+
+export interface ScheduledTaskUpdate {
+  id: string
+  patch: UpdateScheduledTaskInput
+}
+
 /** 已归档的会话（从侧栏移出，可在设置里恢复或永久删除） */
 export interface ArchivedSession {
   file: string
@@ -340,6 +394,46 @@ export interface ToolDiff {
   deletions: number
   status?: 'added' | 'modified'
   truncated?: boolean
+}
+
+/** Review 面板里的一个变更文件 */
+export interface ReviewFile {
+  path: string
+  /** 相对仓库根目录的路径 */
+  relativePath: string
+  /** 索引区状态：M/A/D/R/C/U/? */
+  indexStatus: string
+  /** 工作区状态：M/A/D/R/C/U/? */
+  worktreeStatus: string
+  additions: number
+  deletions: number
+  binary: boolean
+  /** 是否有已暂存改动 */
+  staged: boolean
+  /** 是否有未暂存改动（含未跟踪文件） */
+  unstaged: boolean
+}
+
+export interface ReviewState {
+  repo: boolean
+  root: string | null
+  branch: string | null
+  files: ReviewFile[]
+  /** 只统计未暂存 + 已暂存，不把忽略文件算进来 */
+  changedFiles: number
+  error?: string
+}
+
+export interface ReviewFileDiff {
+  path: string
+  /** 工作区相对索引区的 diff */
+  patch: string
+  /** 索引区相对 HEAD 的 diff */
+  stagedPatch: string
+  additions: number
+  deletions: number
+  binary: boolean
+  error?: string
 }
 
 export interface TurnFile {
@@ -627,8 +721,6 @@ export type HostCommand =
   | { type: 'set-model'; provider: string; modelId: string }
   | { type: 'set-thinking'; level: ThinkingLevel }
   | { type: 'set-permission'; mode: PermissionMode }
-  | { type: 'set-plan-mode'; enabled: boolean }
-  | { type: 'confirm-plan'; text?: string }
   | { type: 'approval'; requestId: string; decision: 'once' | 'always' | 'deny' }
   | { type: 'set-session-name'; name: string }
   | { type: 'settings-snapshot' }
@@ -672,20 +764,15 @@ export type HostCommand =
   | {
       type: 'add-subagent'
       name: string
-      displayName?: string
       description?: string
       tools?: string[]
       /** 自动模式：子代理自动挂内置工具，扩展工具用 find_tools/use_tools 按需激活 */
       auto?: boolean
-      loadSkills?: boolean
-      loadExtensions?: boolean
-      mcp?: boolean
-      codemode?: 'off' | 'inherit' | 'on'
+      inheritSkills?: boolean
+      inheritProjectContext?: boolean
       model?: string
       thinking?: string
-      maxTurns?: number
-      inheritContext?: boolean
-      runInBackground?: boolean
+      async?: boolean
       prompt?: string
     }
   | {
@@ -707,8 +794,6 @@ export type HostCommand =
     }
   | { type: 'install-skill'; source: string }
   | { type: 'set-skill-manual'; path: string; manual: boolean }
-  | { type: 'set-subagent-settings'; enabled?: boolean; maxConcurrent?: number }
-  | { type: 'set-subagent-enabled'; path: string; enabled: boolean }
   | { type: 'install-package'; source: string }
   | { type: 'remove-package'; source: string }
   | { type: 'set-package-enabled'; source: string; enabled: boolean }
@@ -745,8 +830,6 @@ export type HostEvent =
       modeName?: string
       /** 这个会话实际使用的工具权限档位 */
       permission?: PermissionMode
-      /** Plan 模式：确认前只允许只读操作 */
-      planMode?: boolean
       /** 当前执行计划与 Todo，随会话恢复 */
       plan?: PlanState | null
       todos?: TodoState | null
@@ -815,7 +898,6 @@ export type HostEvent =
       model?: ModelInfo
       thinking?: ThinkingLevel
       permission?: PermissionMode
-      planMode?: boolean
       usage?: UsageInfo
       context?: ContextInfo
     }
@@ -873,6 +955,21 @@ export interface PiBridge {
   }): Promise<WorktreeResult>
   /** 在当前项目里切换分支（会执行 git checkout） */
   gitCheckout(input: { repo: string; branch: string }): Promise<{ ok: boolean; error?: string }>
+  /** 读取工作区变更：文件列表、暂存状态与 unified diff */
+  gitReview(path: string): Promise<ReviewState>
+  /** 读取单个变更文件的 diff（按需加载，避免大仓库一次拉全部补丁） */
+  gitReviewFile(input: {
+    repo: string
+    path: string
+    staged: boolean
+    unstaged: boolean
+  }): Promise<ReviewFileDiff>
+  /** 暂存或取消暂存一个文件（路径相对仓库根目录） */
+  gitStage(input: {
+    repo: string
+    path: string
+    staged: boolean
+  }): Promise<{ ok: boolean; error?: string }>
   /** 内置默认工作区路径：不属于任何项目的草稿目录 */
   scratchWorkspace(): Promise<string>
   getSettings(): Promise<DesktopSettings>
@@ -942,6 +1039,11 @@ export interface PiBridge {
   }): Promise<MobileAccessInfo>
   /** 重新生成配对码，现有手机会话立即失效 */
   rotateMobileAccessCode(): Promise<MobileAccessInfo>
+  /** 本机定时任务：应用打开时按计划在独立后台会话中执行 */
+  scheduledTasks(): Promise<ScheduledTaskRecord[]>
+  createScheduledTask(input: CreateScheduledTaskInput): Promise<ScheduledTaskRecord[]>
+  updateScheduledTask(input: ScheduledTaskUpdate): Promise<ScheduledTaskRecord[]>
+  deleteScheduledTask(id: string): Promise<ScheduledTaskRecord[]>
 }
 
 export interface MobileAccessInfo {
@@ -966,7 +1068,7 @@ export interface MobileAccessInfo {
 }
 
 export interface NotifyInput {
-  kind: 'run-end' | 'approval'
+  kind: 'run-end' | 'approval' | 'failure'
   title: string
   body: string
   /** 点击通知时要打开的会话 */
@@ -975,9 +1077,20 @@ export interface NotifyInput {
 }
 
 export interface NotifyTarget {
-  kind: 'run-end' | 'approval'
+  kind: 'run-end' | 'approval' | 'failure'
   workspace: string
   sessionFile: string | null
+}
+
+/** 侧栏面板持久化到设置里的最小状态 */
+export interface PersistedPanelState {
+  open: boolean
+  view: 'home' | 'files' | 'terminal' | 'browser' | 'review'
+  filesTabOpen: boolean
+  reviewTabOpen: boolean
+  browserTabOpen: boolean
+  openFiles: string[]
+  activeFile: string | null
 }
 
 /** 内置浏览器当前页面状态 */
@@ -1069,10 +1182,18 @@ export interface DesktopSettings {
    */
   defaultWorkspace?: string | null
   theme: 'light' | 'dark' | 'system'
+  /** 主题配色预设：默认中性、石墨暖灰、海洋蓝 */
+  themePreset?: 'default' | 'graphite' | 'ocean'
   /** 界面语言，默认英文 */
   locale?: 'en' | 'zh'
   /** 是否发送会话结束 / 等待审批的系统通知，默认开启 */
   notificationsEnabled?: boolean
+  /** 系统通知的细分开关；缺省时跟随 notificationsEnabled */
+  notificationPreferences?: {
+    completion: boolean
+    approval: boolean
+    failure: boolean
+  }
   lastSessionFile: string | null
   modes?: ChatMode[]
   defaultModeId?: string
@@ -1117,6 +1238,10 @@ export interface DesktopSettings {
   pinnedContext?: PinnedContext[]
   /** 压缩摘要中是否要求过滤疑似密钥 */
   compactRedactSecrets?: boolean
+  /** 置顶会话，键为 `${cwd}\u0000${file}` */
+  pinnedSessions?: string[]
+  /** 各会话右侧面板上次的打开状态，重启后恢复 */
+  panelStates?: Record<string, PersistedPanelState>
   /** 是否在局域网内启动手机浏览器访问服务 */
   mobileAccessEnabled?: boolean
   /** 手机访问服务监听端口，默认 3188 */

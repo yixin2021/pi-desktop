@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useAppStore } from '../store/app-store'
+import { terminalFontFamily, terminalTheme } from '../lib/terminal-theme'
 
 export interface TerminalTabInfo {
   id: string
@@ -32,6 +33,9 @@ let sessionCounter = 0
 export function TerminalPanel({ workspace, visible = true, showTabs = true }: TerminalPanelProps): ReactElement {
   const current = useAppStore((state) => state.active)
   const locale = useAppStore((state) => state.locale)
+  const theme = useAppStore((state) => state.theme)
+  const codeFontFamily = useAppStore((state) => state.codeFontFamily)
+  const codeFontSize = useAppStore((state) => state.codeFontSize)
   const active = workspace ?? current
   const containerRef = useRef<HTMLDivElement | null>(null)
   const sessionsRef = useRef<Map<string, Session>>(new Map())
@@ -71,9 +75,9 @@ export function TerminalPanel({ workspace, visible = true, showTabs = true }: Te
       const terminal = new Terminal({
         convertEol: true,
         cursorBlink: true,
-        fontFamily: 'var(--font-mono)',
-        fontSize: 13,
-        theme: { background: '#00000000', foreground: '#d4d4d4' }
+        fontFamily: terminalFontFamily(),
+        fontSize: codeFontSize,
+        theme: terminalTheme()
       })
       const fit = new FitAddon()
       terminal.loadAddon(fit)
@@ -104,7 +108,7 @@ export function TerminalPanel({ workspace, visible = true, showTabs = true }: Te
         )
       activate(id)
     },
-    [activate, locale]
+    [activate, codeFontSize, locale]
   )
 
   const closeSession = useCallback(
@@ -142,6 +146,17 @@ export function TerminalPanel({ workspace, visible = true, showTabs = true }: Te
       session.terminal.focus()
     })
   }, [visible])
+
+  useEffect(() => {
+    const fontFamily = terminalFontFamily()
+    const nextTheme = terminalTheme()
+    for (const session of sessionsRef.current.values()) {
+      session.terminal.options.theme = nextTheme
+      session.terminal.options.fontFamily = fontFamily
+      session.terminal.options.fontSize = codeFontSize
+      session.fit.fit()
+    }
+  }, [theme, codeFontFamily, codeFontSize])
 
   useEffect(() => {
     const offData = window.pi.onTerminalData(({ id, data }) => {

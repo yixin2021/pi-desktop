@@ -41,13 +41,16 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
   const renameSessionFile = useAppStore((state) => state.renameSessionFile)
   const branchSessionFromFile = useAppStore((state) => state.branchSessionFromFile)
   const archiveSession = useAppStore((state) => state.archiveSession)
+  const setSessionPinned = useAppStore((state) => state.setSessionPinned)
   const deleteSessionFile = useAppStore((state) => state.deleteSessionFile)
   const retrySessions = useAppStore((state) => state.retrySessions)
   const scratchWorkspace = useAppStore((state) => state.scratchWorkspace)
   const setRecentWorkspaces = useAppStore((state) => state.setRecentWorkspaces)
   const openSettings = useAppStore((state) => state.openSettings)
+  const setMainView = useAppStore((state) => state.setMainView)
 
   const allSessions = useAppStore((state) => state.allSessions)
+  const pinnedSessions = useAppStore((state) => state.pinnedSessions)
   const sessionsLoaded = useAppStore((state) => state.sessionsLoaded)
   const sidebarMode = useAppStore((state) => state.sidebarMode)
   const setSidebarMode = useAppStore((state) => state.setSidebarMode)
@@ -110,8 +113,13 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
         seen.add(key)
         return true
       })
-      .sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))
-  }, [allSessions, openWorkspaces])
+      .sort((a, b) => {
+        const pinnedA = a.file && pinnedSessions[sessionKey(a.cwd, a.file)] ? 1 : 0
+        const pinnedB = b.file && pinnedSessions[sessionKey(b.cwd, b.file)] ? 1 : 0
+        if (pinnedA !== pinnedB) return pinnedB - pinnedA
+        return (b.modified ?? 0) - (a.modified ?? 0)
+      })
+  }, [allSessions, openWorkspaces, pinnedSessions])
   /**
    * 点会话项：先切到该会话所属项目再打开。
    * 不切的话 openSession 会拿旧工作区去开，右侧文件树也就停在旧项目上。
@@ -252,6 +260,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
 
   const renderSession = (item: SessionMeta): ReactElement => {
     const key = item.file ?? item.id
+    const pinned = Boolean(item.file && pinnedSessions[sessionKey(item.cwd, item.file)])
     const flag = item.file && !item.draft ? sessionFlags[sessionKey(item.cwd, item.file)] : undefined
     const running = runningSessions[sessionKey(item.cwd, key)] === true
     if (editing?.file === key) {
@@ -313,6 +322,11 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
         title={sessionTitle(item)}
       >
         <span className="session-title">{sessionTitle(item)}</span>
+        {pinned ? (
+          <span className="session-pin" title="已置顶">
+            <Icon name="pin" size={11} />
+          </span>
+        ) : null}
         {flag === 'approval' ? (
           <span className="session-flag is-approval" title="正在等待授权" />
         ) : running ? (
@@ -366,7 +380,14 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
     const running = status[path] === true
     const isActive = path === active
     const isExpanded = expanded.has(path)
-    const sessions = allSessions.filter((item) => item.cwd === path)
+    const sessions = allSessions
+      .filter((item) => item.cwd === path)
+      .sort((a, b) => {
+        const pinnedA = a.file && pinnedSessions[sessionKey(a.cwd, a.file)] ? 1 : 0
+        const pinnedB = b.file && pinnedSessions[sessionKey(b.cwd, b.file)] ? 1 : 0
+        if (pinnedA !== pinnedB) return pinnedB - pinnedA
+        return (b.modified ?? 0) - (a.modified ?? 0)
+      })
     const sessionsLoading = sessions.length === 0 && !sessionsLoaded
     const sessionsError = isActive ? activeSessionsError : null
     const { scratch, index, dragging, dropBefore, dropAfter } = options
@@ -507,6 +528,11 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
     )
   }
 
+  const menuSession = menu ? allSessions.find((item) => item.file === menu.file) ?? null : null
+  const menuPinned = Boolean(
+    menuSession?.file && pinnedSessions[sessionKey(menuSession.cwd, menuSession.file)]
+  )
+
   return (
     <aside className={`sidebar ${resizing ? 'is-resizing' : ''}`} ref={sidebarRef}>
       <div
@@ -521,13 +547,14 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
         onDoubleClick={() => setSidebarWidth(280, true)}
       />
       <div className="sidebar-top">
-        <div className="sidebar-brand" title="Pi">
+        <div className="sidebar-brand" title="Pi Desktop">
           <PiLogo size={30} />
         </div>
         <button
           className="icon-button sidebar-toggle"
           type="button"
           title="收起侧栏"
+          aria-label="收起侧栏"
           onClick={toggleSidebar}
         >
           <Icon name="sidebar" size={18} />
@@ -538,6 +565,14 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
           <button className="new-chat" onClick={openNewSession} type="button">
             <Icon name="plus" size={15} />
             <span>新建会话</span>
+          </button>
+          <button
+            className="new-chat"
+            type="button"
+            onClick={() => setMainView('scheduled')}
+          >
+            <Icon name="clock" size={15} />
+            <span>定时任务</span>
           </button>
           <button className="new-chat" type="button" onClick={onOpenSearch}>
             <Icon name="search" size={15} />
@@ -688,7 +723,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
           role="menu"
           style={{
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 184)),
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 164))
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 212))
           }}
         >
           <button
@@ -701,6 +736,19 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
           >
             <Icon name="pencil" size={13} />
             重命名
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              if (menuSession?.file) {
+                setSessionPinned(menuSession.cwd, menuSession.file, !menuPinned)
+              }
+              setMenu(null)
+            }}
+          >
+            <Icon name="pin" size={13} />
+            {menuPinned ? '取消置顶' : '置顶'}
           </button>
           <button
             type="button"
