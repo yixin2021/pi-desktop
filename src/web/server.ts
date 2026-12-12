@@ -32,7 +32,7 @@ import {
 } from '../main/git'
 import { initMarket, marketCatalog } from '../main/market'
 import { listAvailableOpeners, openWithApp } from '../main/openers'
-import { ensureScratchWorkspace } from '../main/scratch'
+import { scratchWorkspacePath } from '../main/scratch'
 import { getSettings, initSettings, rememberWorkspace, updateSettings } from '../main/settings'
 import { isExistingWorkspace, WorkspaceManager } from '../main/workspace-manager'
 import {
@@ -424,10 +424,12 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
   const manager = new WorkspaceManager({
     hostPath: join(appRoot, 'src', 'agent-host', 'index.mjs'),
     settingsPath: () => join(dataDir, 'settings.json'),
-    onEvent: (workspace, event) => broadcast(workspace, event),
+    onEvent: (workspace, event, channel) => broadcast(workspace, event, channel),
     onLog: log,
-    onExit: (workspace, info) => {
-      log(`[workspace] ${workspace} host exited (${info.code ?? 'signal'}, restarted=${info.restarted})`)
+    onExit: (workspace, info, channel) => {
+      log(
+        `[workspace] ${workspace} host exited channel=${channel} (${info.code ?? 'signal'}, restarted=${info.restarted})`
+      )
     }
   })
 
@@ -438,8 +440,13 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
   })
   startScheduledTasks()
 
-  const broadcast = (workspace: string, event: HostEvent): void => {
-    const payload = JSON.stringify({ kind: 'host', workspace, event })
+  const broadcast = (workspace: string, event: HostEvent, channel?: string): void => {
+    const payload = JSON.stringify({
+      kind: 'host',
+      workspace,
+      ...(channel && channel !== workspace ? { channel } : {}),
+      event
+    })
     for (const client of eventClients) {
       if (client.readyState === WebSocket.OPEN) client.send(payload)
     }
@@ -499,7 +506,8 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
       ...getSettings().recentWorkspaces,
       getSettings().workspace,
       getSettings().defaultWorkspace,
-      ensureScratchWorkspace(),
+      // 这里只做路径判断，不能建目录：否则删掉的草稿目录会被任意一次请求复活
+      scratchWorkspacePath(),
       join(homedir(), '.pi'),
       dataDir
     ].filter((item): item is string => typeof item === 'string' && item !== 'scratch')
@@ -711,12 +719,17 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
         sendJson(res, 400, { error: 'invalid envelope' })
         return
       }
-      if (!isExistingWorkspace(envelope.workspace)) {
+      // 草稿目录是内置虚拟工作区：用户删掉它之后仍然要能重新开会话，
+      // 真正的创建发生在 agent host 建会话时。
+      const isScratch = resolve(envelope.workspace) === resolve(scratchWorkspacePath())
+      if (!isScratch && !isExistingWorkspace(envelope.workspace)) {
         sendJson(res, 400, { error: 'workspace does not exist' })
         return
       }
       rememberWorkspace(envelope.workspace)
-      manager.send(envelope.workspace, envelope.command)
+      const channel =
+        typeof envelope.channel === 'string' && envelope.channel ? envelope.channel : envelope.workspace
+      manager.send(envelope.workspace, envelope.command, channel)
       sendJson(res, 200, { ok: true })
       return
     }
@@ -734,7 +747,8 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
     }
 
     if (path === '/api/scratch' && method === 'GET') {
-      sendJson(res, 200, { path: ensureScratchWorkspace() })
+      // 只报告路径：客户端每次启动都会问一次，不能借此把用户删掉的目录建回来
+      sendJson(res, 200, { path: scratchWorkspacePath() })
       return
     }
 
@@ -810,6 +824,17 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
         places,
         entries
       })
+      return
+    }
+
+    if (path === '/api/channel/close' && method === 'POST') {
+      const input = await readJson<{ channel?: unknown }>(req)
+      if (typeof input.channel !== 'string' || !input.channel) {
+        sendJson(res, 400, { error: 'invalid channel' })
+        return
+      }
+      manager.disposeChannel(input.channel)
+      sendJson(res, 200, { ok: true })
       return
     }
 

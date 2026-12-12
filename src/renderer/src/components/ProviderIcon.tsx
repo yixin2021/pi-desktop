@@ -14,7 +14,7 @@ const BRANDS: Brand[] = [
   { match: /google|gemini|gemma/i, letter: 'G', color: '#4285f4' },
   { match: /xai|grok|spacexsi/i, letter: 'X', color: '#111111' },
   { match: /moonshot|kimi/i, letter: 'K', color: '#7c3aed' },
-  { match: /zhipu|glm|bigmodel|chatglm|z\.ai/i, letter: 'Z', color: '#3859ff' },
+  { match: /zhipu|glm|bigmodel|chatglm|z\.ai|\bzai\b/i, letter: 'Z', color: '#3859ff' },
   { match: /qwen|tongyi|dashscope/i, letter: 'Q', color: '#615ced' },
   { match: /doubao|bytedance|seed-?oss|volc/i, letter: 'B', color: '#325ab4' },
   { match: /hunyuan|tencent/i, letter: 'H', color: '#0a7cff' },
@@ -23,7 +23,22 @@ const BRANDS: Brand[] = [
   { match: /nvidia|nemotron/i, letter: 'N', color: '#76b900' },
   { match: /mistral|mixtral|codestral/i, letter: 'M', color: '#f59e0b' },
   { match: /ollama|llama/i, letter: 'L', color: '#3c3c3d' },
-  { match: /magpie|local/i, letter: 'P', color: '#0f1115' }
+  { match: /magpie|local/i, letter: 'P', color: '#0f1115' },
+  { match: /github/i, letter: 'G', color: '#24292f' },
+  { match: /openrouter/i, letter: 'R', color: '#5b5f66' },
+  { match: /radius/i, letter: 'R', color: '#4f6b7a' },
+  { match: /groq/i, letter: 'G', color: '#f55036' },
+  { match: /fireworks/i, letter: 'F', color: '#5019c5' },
+  { match: /together/i, letter: 'T', color: '#ef2cc1' },
+  { match: /azure/i, letter: 'A', color: '#0078d4' },
+  { match: /baseten/i, letter: 'B', color: '#111827' },
+  { match: /cerebras/i, letter: 'C', color: '#f15a29' },
+  { match: /cloudflare/i, letter: 'C', color: '#f38020' },
+  { match: /vercel/i, letter: 'V', color: '#111111' },
+  { match: /typesafe/i, letter: 'T', color: '#2563eb' },
+  { match: /xiaomi/i, letter: 'MI', color: '#ff6900' },
+  { match: /opencode/i, letter: 'O', color: '#111111' },
+  { match: /ant-?ling/i, letter: 'A', color: '#1677ff' }
 ]
 
 /** 真实厂商 logo 的匹配顺序（先匹配到的优先） */

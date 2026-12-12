@@ -25,6 +25,13 @@ export function ArtifactsPanel(): ReactElement {
     return path.split(/[/\\]/).slice(-2).join('/')
   }
 
+  /** 字节数转成好读的大小，二进制产物用得到 */
+  const formatBytes = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
   /** 产物里存的是绝对路径，直接交给系统即可 */
   const absolute = (path: string): string => path
 
@@ -32,9 +39,14 @@ export function ArtifactsPanel(): ReactElement {
    * 产物里的文件可能来自已经清理的 worktree，磁盘上读不到；
    * 点击路径优先在产物内展开记录的 patch，避免右侧文件面板报 ENOENT。
    */
-  const showArtifact = (file: { path: string; patch: string }): void => {
+  const showArtifact = (file: { path: string; patch: string; binary: boolean }): void => {
     if (file.patch) {
       setOpenPath(openPath === file.path ? null : file.path)
+      return
+    }
+    // 二进制产物（Excel/PDF）在文件面板里也读不出内容，直接交给系统应用
+    if (file.binary) {
+      void window.pi.openPath(absolute(file.path))
       return
     }
     openFilePanel(file.path)
@@ -65,8 +77,9 @@ export function ArtifactsPanel(): ReactElement {
     )
   }
 
-  const added = artifacts.reduce((sum, file) => sum + file.additions, 0)
-  const removed = artifacts.reduce((sum, file) => sum + file.deletions, 0)
+  // 二进制产物的 additions 存的是字节数，混进行数合计会得出离谱的数字
+  const added = artifacts.reduce((sum, file) => sum + (file.binary ? 0 : file.additions), 0)
+  const removed = artifacts.reduce((sum, file) => sum + (file.binary ? 0 : file.deletions), 0)
 
   return (
     <div className="artifacts-panel">
@@ -98,8 +111,15 @@ export function ArtifactsPanel(): ReactElement {
               <span className={`tag ${file.status === 'added' ? 'is-accent' : ''}`}>
                 {file.status === 'added' ? '新增' : '修改'}
               </span>
-              <span className="diff-add">+{file.additions}</span>
-              <span className="diff-del">−{file.deletions}</span>
+              {/* 二进制产物没有行号概念，显示大小比显示「+字节数」有意义 */}
+              {file.binary ? (
+                <span className="artifact-size">{formatBytes(file.additions)}</span>
+              ) : (
+                <>
+                  <span className="diff-add">+{file.additions}</span>
+                  <span className="diff-del">−{file.deletions}</span>
+                </>
+              )}
               {file.lastTurn > 0 ? (
                 <span className="artifact-turn">{`第 ${file.lastTurn} 轮`}</span>
               ) : null}

@@ -13,6 +13,10 @@ import { pickPath } from './lib/workspace-picker'
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const MAX_TEXT_BYTES = 256 * 1024
 
+function uiText(zh: string, en: string): string {
+  return document.documentElement.lang === 'en' ? en : zh
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     credentials: 'same-origin',
@@ -104,11 +108,16 @@ export function installWebBridge(): void {
         const payload = JSON.parse(event.data) as {
           kind: 'host'
           workspace: string
+          channel?: string
           event: HostEnvelope['event']
         }
         if (payload.kind !== 'host') return
         for (const listener of hostListeners) {
-          listener({ workspace: payload.workspace, event: payload.event })
+          listener({
+            workspace: payload.workspace,
+            event: payload.event,
+            ...(payload.channel ? { channel: payload.channel } : {})
+          })
         }
       } catch {
         // 忽略无法解析的事件
@@ -130,11 +139,17 @@ export function installWebBridge(): void {
 
   const bridge: PiBridge = {
     runtime: 'web',
-    send(workspace: string, command: HostCommand): void {
+    send(workspace: string, command: HostCommand, channel?: string): void {
       void api('/api/command', {
         method: 'POST',
-        body: JSON.stringify({ workspace, command })
+        body: JSON.stringify({ workspace, command, ...(channel ? { channel } : {}) })
       }).catch((error) => console.error('[pi-mobile] command failed', error))
+    },
+    async closeChannel(channel: string): Promise<void> {
+      await api('/api/channel/close', {
+        method: 'POST',
+        body: JSON.stringify({ channel })
+      })
     },
     onEvent(listener) {
       hostListeners.add(listener)
@@ -160,7 +175,12 @@ export function installWebBridge(): void {
         body: JSON.stringify({ path: path.trim() })
       })
       if (!result.ok || !result.path) {
-        window.alert('目录不存在，或当前账号没有访问权限')
+        window.alert(
+          uiText(
+            '目录不存在，或当前账号没有访问权限',
+            'The folder does not exist, or this account has no access'
+          )
+        )
         return null
       }
       return result.path
@@ -193,7 +213,12 @@ export function installWebBridge(): void {
         body: JSON.stringify({ path: path.trim() })
       })
       if (!result.ok) {
-        window.alert('目录不存在，或当前账号没有访问权限')
+        window.alert(
+          uiText(
+            '目录不存在，或当前账号没有访问权限',
+            'The folder does not exist, or this account has no access'
+          )
+        )
         return null
       }
       return result.path
@@ -285,7 +310,15 @@ export function installWebBridge(): void {
       })
     },
     async openExternal(url: string): Promise<void> {
-      window.open(url, '_blank', 'noopener,noreferrer')
+      if (!/^https?:\/\//i.test(url)) return
+      // 用真实链接点击打开，避免 window.open 在异步回调里被浏览器拦截。
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.target = '_blank'
+      anchor.rel = 'noopener noreferrer'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
     },
     async browserOpen(url?: string): Promise<void> {
       if (url) window.open(url, '_blank', 'noopener,noreferrer')

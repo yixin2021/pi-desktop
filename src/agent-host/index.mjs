@@ -9,15 +9,18 @@
  * 避免 pi 扩展写 stdout 破坏协议。
  */
 import { randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { createAutoToolDefinitions } from './auto-tools.mjs'
 import { withoutDuplicateSubagentExtension as dedupeSubagentExtensions } from './builtin-subagents.mjs'
+import { diffScans, isBinaryArtifact, scanWorkspace } from './artifact-scan.mjs'
+import { apiKeyProviderIds, credentialSourceFor } from './credential-source.mjs'
+import { discoverModels } from './model-discovery.mjs'
 import { openEventLedger } from './event-ledger.mjs'
 import {
   createContextCheckpoint,
@@ -56,6 +59,8 @@ const PI_SDK_PACKAGE_DIR = resolve(
   'pi-coding-agent'
 )
 const BUILTIN_SUBAGENTS_ENABLED = existsSync(join(PI_SUBAGENTS_PACKAGE_DIR, 'package.json'))
+/** 内置草稿工作区路径；只算路径，创建交给真正要在这里开会话的地方 */
+const scratchWorkspacePath = () => join(homedir(), '.pi', 'desktop-workspace')
 
 // 后台子代理进程需要找到宿主 SDK 才能解析 peer 依赖；agent-host 的 argv[1]
 // 指向 src/agent-host，自动探测会落空，所以这里显式告诉扩展。
@@ -358,13 +363,26 @@ let selectedModel = null
 let preferredDefaultModel = null
 let mode = MOCK ? 'mock' : 'pi'
 const pendingApprovals = new Map()
+/** ctx.ui.* 发起的交互请求：id -> { resolve, timer, signal, onAbort } */
+const pendingUiRequests = new Map()
+/** /login、/logout 与 MCP 登录流程的提示：id -> { resolve } */
+const pendingAuthPrompts = new Map()
+let activeAuthFlow = null
+let activeAuthAbort = null
 /** 本会话内的收窄授权：命令前缀、单文件指纹、或完全相同的工具参数 */
 const scopedGrants = new Map()
 let runTurnFiles = new Map()
+/** 这一轮开始时的文件快照，用于算出脚本产生的产物 */
+let turnScanBefore = null
 const pendingDiffTasks = new Set()
 let sessionCounter = 0
 let eventLedger = null
 let runLedger = null
+/**
+ * 运行中被请求的会话切换：进程内只可能有一个会话，不能当场重建，
+ * 否则当前这一轮会被 dispose 掉。等本轮 run-end 之后再执行。
+ */
+let pendingSessionSwitch = null
 let workingPlan = null
 let workingTodos = null
 let contextCheckpoint = null
@@ -708,6 +726,31 @@ function buildTranscript(agentSession) {
       }
       continue
     }
+    if (message.role === 'bashExecution') {
+      const itemId = nextId()
+      const failed = typeof message.exitCode === 'number' && message.exitCode !== 0
+      items.push({
+        kind: 'bash',
+        id: itemId,
+        command: String(message.command ?? ''),
+        output: String(message.output ?? ''),
+        exitCode: typeof message.exitCode === 'number' ? message.exitCode : undefined,
+        cancelled: !!message.cancelled,
+        truncated: !!message.truncated,
+        excludeFromContext: !!message.excludeFromContext,
+        at
+      })
+      addTrace({
+        turn: transcriptTurnIndex + 1,
+        kind: 'tool',
+        at,
+        label: `! ${String(message.command ?? '')}`.slice(0, 120),
+        detail: summarizeResultForTrace(String(message.output ?? ''), failed),
+        isError: failed,
+        itemId
+      })
+      continue
+    }
     if (message.role === 'assistant') {
       const blocks = assistantBlocks(message)
       if (blocks.text || blocks.thinking) {
@@ -878,6 +921,78 @@ function buildTranscript(agentSession) {
   }
 
   return { items, trace }
+}
+
+function sessionEntryKind(entry) {
+  if (entry?.type === 'message') {
+    const role = entry.message?.role
+    if (role === 'user') return 'user'
+    if (role === 'assistant') return 'assistant'
+    if (role === 'toolResult' || role === 'bashExecution') return 'tool'
+    if (role === 'custom') return 'custom_message'
+    return 'other'
+  }
+  if (
+    entry?.type === 'compaction' ||
+    entry?.type === 'branch_summary' ||
+    entry?.type === 'custom' ||
+    entry?.type === 'label' ||
+    entry?.type === 'session_info' ||
+    entry?.type === 'model_change' ||
+    entry?.type === 'thinking_level_change' ||
+    entry?.type === 'usage' ||
+    entry?.type === 'context_edit'
+  ) {
+    return entry.type
+  }
+  return 'other'
+}
+
+function sessionEntryText(entry) {
+  if (!entry) return ''
+  if (entry.type === 'message') {
+    const message = entry.message ?? {}
+    if (message.role === 'toolResult') return String(message.toolName ?? 'tool')
+    if (message.role === 'bashExecution') return `! ${String(message.command ?? '')}`
+    if (message.role === 'custom') return cleanCustomNotice(textOfContent(message.content))
+    return textOfContent(message.content)
+  }
+  if (entry.type === 'compaction' || entry.type === 'branch_summary') {
+    return String(entry.summary ?? '')
+  }
+  if (entry.type === 'session_info') return String(entry.name ?? '')
+  if (entry.type === 'model_change') return `${entry.provider}/${entry.modelId}`
+  if (entry.type === 'thinking_level_change') return String(entry.thinkingLevel ?? '')
+  if (entry.type === 'label') return String(entry.label ?? '')
+  if (entry.type === 'custom' || entry.type === 'custom_message') {
+    return String(entry.customType ?? '')
+  }
+  if (entry.type === 'context_edit') return 'context edit'
+  if (entry.type === 'usage') return String(entry.kind ?? 'usage')
+  return ''
+}
+
+function buildSessionTree() {
+  const manager = session?.sessionManager
+  if (!manager?.getTree) return []
+  const activeIds = new Set((manager.getBranch?.() ?? []).map((entry) => entry.id))
+  const leafId = manager.getLeafId?.() ?? null
+  const mapNode = (node) => {
+    const entry = node.entry
+    const text = sessionEntryText(entry).replace(/\s+/g, ' ').trim()
+    return {
+      id: entry.id,
+      parentId: entry.parentId ?? null,
+      kind: sessionEntryKind(entry),
+      text: text.length > 180 ? `${text.slice(0, 177)}…` : text,
+      label: node.label,
+      at: Date.parse(entry.timestamp ?? '') || 0,
+      active: activeIds.has(entry.id),
+      current: entry.id === leafId,
+      children: (node.children ?? []).map(mapNode)
+    }
+  }
+  return (manager.getTree() ?? []).map(mapNode)
 }
 
 // ---------------------------------------------------------------- 审批
@@ -1570,6 +1685,14 @@ async function addProviderEntry(command) {
 
   const baseUrl = String(command.baseUrl ?? '').trim()
   if (!baseUrl) throw new Error(t('新 provider 需要 baseUrl', 'A new provider needs a baseUrl'))
+  // 少了协议头写进 models.json 之后每次请求都失败，而且很难看出是自己填错了
+  if (!/^https?:\/\/[^\s]+$/i.test(baseUrl))
+    throw new Error(
+      t(
+        'baseUrl 需要以 http:// 或 https:// 开头',
+        'baseUrl must start with http:// or https://'
+      )
+    )
   const models = Array.isArray(command.models) ? command.models : []
   if (models.length === 0) throw new Error(t('至少添加一个模型', 'Add at least one model'))
 
@@ -2164,7 +2287,15 @@ function readMcpServers(agentDir) {
   const errors = []
   const globalRaw = readJsonFile(files.global)?.mcpServers ?? {}
   let projectRaw = {}
-  if (files.project && existsSync(files.project)) {
+  let projectTrusted = false
+  if (cwd) {
+    try {
+      projectTrusted = sdk?.ProjectTrustStore ? new sdk.ProjectTrustStore(agentDir).get(cwd) === true : false
+    } catch {
+      projectTrusted = false
+    }
+  }
+  if (files.project && projectTrusted && existsSync(files.project)) {
     try {
       projectRaw = readJsonFile(files.project)?.mcpServers ?? {}
     } catch (error) {
@@ -2194,7 +2325,8 @@ function readMcpServers(agentDir) {
       source: override ? files.project : files.global,
       scope: override ? 'project' : 'global',
       toolCount: config.toolExposure ? Object.keys(config.toolExposure).length : 0,
-      description: typeof config.description === 'string' ? config.description : undefined
+      description: typeof config.description === 'string' ? config.description : undefined,
+      oauth: !!config.url && !config.headers?.Authorization && !config.auth?.provider
     })
   }
   return { servers, errors }
@@ -2930,7 +3062,18 @@ async function updateProviderEntry(command) {
   if (!provider) throw new Error(t('没有找到这个供应商', 'Provider not found'))
   const patch = command.patch && typeof command.patch === 'object' ? command.patch : {}
   if (typeof patch.api === 'string' && patch.api.trim()) provider.api = patch.api.trim()
-  if (typeof patch.baseUrl === 'string' && patch.baseUrl.trim()) provider.baseUrl = patch.baseUrl.trim()
+  if (typeof patch.baseUrl === 'string' && patch.baseUrl.trim()) {
+    const nextBaseUrl = patch.baseUrl.trim()
+    // 与新建走同一条规则：地址必须有协议头，否则请求必然失败
+    if (!/^https?:\/\/[^\s]+$/i.test(nextBaseUrl))
+      throw new Error(
+        t(
+          'baseUrl 需要以 http:// 或 https:// 开头',
+          'baseUrl must start with http:// or https://'
+        )
+      )
+    provider.baseUrl = nextBaseUrl
+  }
   if (typeof patch.apiKey === 'string') {
     const key = patch.apiKey.trim()
     if (key) provider.apiKey = key
@@ -3205,6 +3348,9 @@ function composePromptWithRefs(text, command) {
   }
   if (blocks.length === 0) return body
   const header = blocks.join('\n')
+  // 扩展命令 / 提示模板必须让正文保持在最前面，否则前缀引用会让
+  // session.prompt() 认不出 `/command` 而把它当成普通消息。
+  if (body.startsWith('/')) return `${body}\n\n---\n\n${header}`
   return body ? `${header}\n\n---\n\n${body}` : header
 }
 
@@ -3215,6 +3361,7 @@ async function buildSettingsSnapshot() {
   const loader = session?.resourceLoader
   const extensionResult = loader?.getExtensions?.()
   const skillResult = loader?.getSkills?.()
+  const promptResult = loader?.getPrompts?.()
   const packages = packageSettingsEntries()
     .map(normalizePackageEntry)
     .filter((item) => item !== null)
@@ -3265,6 +3412,7 @@ async function buildSettingsSnapshot() {
     }
     return {
       id,
+      name: runtime?.getProvider?.(id)?.name || id,
       api: typeof entry.api === 'string' ? entry.api : 'openai-completions',
       baseUrl: typeof entry.baseUrl === 'string' ? entry.baseUrl : '',
       hasApiKey: typeof entry.apiKey === 'string' && entry.apiKey.length > 0,
@@ -3283,6 +3431,7 @@ async function buildSettingsSnapshot() {
     const enabledCount = groupedModels.filter((model) => isModelEnabled(model, enabledPatterns())).length
     providers.push({
       id: provider,
+      name: runtime?.getProvider?.(provider)?.name || provider,
       api: 'sdk',
       baseUrl: '',
       hasApiKey: false,
@@ -3327,6 +3476,7 @@ async function buildSettingsSnapshot() {
     agentDir,
     models: settingsModels,
     providers,
+    authProviders: buildAuthProviders(),
     enabledModels: enabledPatterns() ?? undefined,
     currentModel: toModelInfo(session?.model) ?? undefined,
     defaultModel: preferredDefaultModel ?? settingsDefault ?? undefined,
@@ -3342,6 +3492,34 @@ async function buildSettingsSnapshot() {
     skillDiagnostics: (skillResult?.diagnostics ?? []).map((item) =>
       typeof item === 'string' ? item : (item?.message ?? JSON.stringify(item))
     ),
+    customCommands: (() => {
+      const seen = new Set()
+      const out = []
+      for (const extension of extensionResult?.extensions ?? []) {
+        for (const name of extension.commands?.keys?.() ?? []) {
+          if (seen.has(name)) continue
+          seen.add(name)
+          const command = extension.commands?.get?.(name)
+          out.push({
+            name,
+            description: typeof command?.description === 'string' ? command.description : undefined,
+            kind: 'extension',
+            source: extension.path
+          })
+        }
+      }
+      for (const prompt of promptResult?.prompts ?? []) {
+        if (seen.has(prompt.name)) continue
+        seen.add(prompt.name)
+        out.push({
+          name: prompt.name,
+          description: prompt.description,
+          kind: 'prompt',
+          source: prompt.filePath
+        })
+      }
+      return out
+    })(),
     packages: packages.map((item) => ({
       source: item.source,
       enabled: item.enabled
@@ -3401,18 +3579,103 @@ async function ensureRuntime() {
   return runtime
 }
 
-function disposeSession() {
+function authMethodsOfProvider(provider) {
+  const methods = []
+  if (provider?.auth?.oauth) {
+    methods.push({
+      type: 'oauth',
+      label:
+        provider.auth.oauth.loginLabel ||
+        t('使用账号登录', 'Sign in with an account'),
+      subscription: provider.auth.oauth.isSubscription === true
+    })
+  }
+  if (provider?.auth?.apiKey) {
+    methods.push({
+      type: 'api_key',
+      label: provider.auth.apiKey.name || 'API Key'
+    })
+  }
+  return methods
+}
+
+/**
+ * 凭据实际存在哪里：auth.json（登录得到）还是 models.json（手填 apiKey）。
+ * 两者要清理的东西完全不同，界面上不能都叫「退出登录」。
+ */
+function modelsJsonApiKeyProviders() {
+  try {
+    const agentDir = sdk?.getAgentDir?.()
+    if (!agentDir) return new Set()
+    return apiKeyProviderIds(JSON.parse(readFileSync(join(agentDir, 'models.json'), 'utf8')))
+  } catch {
+    return new Set()
+  }
+}
+
+function buildAuthProviders() {
+  if (!runtime?.getProviders) return []
+  const modelsJsonKeys = modelsJsonApiKeyProviders()
+  const out = []
+  for (const provider of runtime.getProviders()) {
+    const methods = authMethodsOfProvider(provider)
+    if (methods.length === 0) continue
+    let status
+    try {
+      status = runtime.getProviderAuthStatus(provider.id)
+    } catch {
+      status = { configured: false }
+    }
+    let credentialType
+    try {
+      if (status?.configured) {
+        credentialType = runtime.isUsingOAuth(provider.id) ? 'oauth' : 'api_key'
+      }
+    } catch {
+      credentialType = undefined
+    }
+    out.push({
+      id: provider.id,
+      name: provider.name || provider.id,
+      methods,
+      configured: !!status?.configured,
+      credentialType,
+      // models.json 里的 apiKey 与 auth.json 的登录凭据要分开，否则
+      // 自定义供应商会显示「退出登录」，点了却清不掉任何东西
+      credentialSource: credentialSourceFor(provider.id, modelsJsonKeys, !!status?.configured),
+      source: status?.label || status?.source,
+      unresolved: !status?.configured && status?.source === 'stored'
+    })
+  }
+  out.sort((left, right) => left.name.localeCompare(right.name))
+  return out
+}
+
+async function disposeSession() {
   denyAllPending('session dispose')
+  denyAllUiRequests()
+  cancelAuthFlow()
   fileSnapshots.clear()
   scopedGrants.clear()
+  pendingPrompts.length = 0
+  promptActive = false
+  pendingSessionSwitch = null
   eventLedger?.append('session.closed', { reason: 'dispose' })
   eventLedger = null
+  const current = session
   try {
-    session?.dispose?.()
+    // 先 abort，让 SDK 把被中断的工具调用结果写回会话，再销毁。
+    // 直接 dispose 会留下只有 toolCall、没有 toolResult 的会话，后续无法继续。
+    await current?.abort?.()
+  } catch (error) {
+    log('abort before dispose failed', String(error))
+  }
+  session = null
+  try {
+    current?.dispose?.()
   } catch (error) {
     log('dispose failed', String(error))
   }
-  session = null
 }
 
 /**
@@ -3442,21 +3705,88 @@ function ledgerAppend(type, data = {}, extra = {}) {
   return ensureEventLedger()?.append(type, data, extra) ?? null
 }
 
+function settleUiRequest(id, value) {
+  const pending = pendingUiRequests.get(id)
+  if (!pending) return
+  pendingUiRequests.delete(id)
+  if (pending.timer) clearTimeout(pending.timer)
+  if (pending.signal && pending.onAbort) pending.signal.removeEventListener('abort', pending.onAbort)
+  pending.resolve(value)
+}
+
+function denyAllUiRequests() {
+  for (const id of [...pendingUiRequests.keys()]) settleUiRequest(id, null)
+}
+
 /**
- * 扩展侧把 ctx.hasUI 当作「有没有人在看」的开关：为 false 时 pi-subagents
- * 会跳过 tool_result 里的 ensurePoller，后台子代理跑完也没人去读结果文件，
- * 结果就永远回不到父会话。桌面端没有终端 UI，但必须让它认为有 UI，
- * 否则子代理只能启动、不能汇报。这里的实现全部是空操作，只提供能力声明。
+ * 扩展的 ctx.ui 交互桥。Pi 的扩展把 ctx.hasUI 当作“有没有人在看”，
+ * 所以必须保持 UI 能力；但桌面端不是终端 TUI，select/confirm/input/editor
+ * 通过 IPC 交给渲染端弹窗回答，custom 组件暂不支持（返回 undefined）。
  */
-function headlessUIContext() {
-  return {
-    select: async () => undefined,
-    confirm: async () => false,
-    input: async () => undefined,
-    notify: (message, type) => {
-      if (type === 'error' || type === 'warning') {
-        send({ type: 'notice', level: type === 'error' ? 'warn' : 'info', text: String(message) })
+function requestUi(request, options = {}) {
+  const id = randomUUID()
+  return new Promise((resolve, reject) => {
+    const finish = (value) => {
+      const pending = pendingUiRequests.get(id)
+      if (!pending) {
+        resolve(value)
+        return
       }
+      pendingUiRequests.delete(id)
+      if (pending.timer) clearTimeout(pending.timer)
+      if (pending.signal && pending.onAbort) pending.signal.removeEventListener('abort', pending.onAbort)
+      resolve(value)
+    }
+    const pending = { resolve: finish, timer: null, signal: options.signal, onAbort: null }
+    pendingUiRequests.set(id, pending)
+    if (options.signal?.aborted) {
+      pendingUiRequests.delete(id)
+      resolve(request.kind === 'confirm' ? false : null)
+      return
+    }
+    if (options.signal) {
+      pending.onAbort = () => {
+        settleUiRequest(id, request.kind === 'confirm' ? false : null)
+        reject(new Error('UI prompt cancelled'))
+      }
+      options.signal.addEventListener('abort', pending.onAbort, { once: true })
+    }
+    if (Number(options.timeout) > 0) {
+      pending.timer = setTimeout(() => {
+        settleUiRequest(id, request.kind === 'confirm' ? false : null)
+      }, Number(options.timeout))
+    }
+    send({ type: 'extension-ui-request', request: { id, ...request } })
+  })
+}
+
+function interactiveUIContext() {
+  return {
+    select: (title, options, opts = {}) =>
+      requestUi(
+        { kind: 'select', title, options: Array.isArray(options) ? options.map(String) : [] },
+        { signal: opts.signal, timeout: opts.timeout }
+      ),
+    confirm: (title, message, opts = {}) =>
+      requestUi(
+        { kind: 'confirm', title, message },
+        { signal: opts.signal, timeout: opts.timeout }
+      ),
+    input: (title, placeholder, opts = {}) =>
+      requestUi(
+        { kind: 'input', title, placeholder },
+        { signal: opts.signal, timeout: opts.timeout }
+      ),
+    editor: (title, prefill) =>
+      requestUi({ kind: 'editor', title, defaultValue: prefill ?? '' }),
+    notify: (message, type) => {
+      const text = String(message ?? '').trim()
+      if (!text) return
+      send({
+        type: 'notice',
+        level: type === 'error' ? 'error' : type === 'warning' ? 'warn' : 'info',
+        text
+      })
     },
     onTerminalInput: () => () => {},
     setStatus: () => {},
@@ -3468,11 +3798,13 @@ function headlessUIContext() {
     setFooter: () => {},
     setHeader: () => {},
     setTitle: () => {},
-    custom: async () => undefined,
-    pasteToEditor: () => {},
-    setEditorText: () => {},
+    custom: async () => {
+      log('extension custom UI is not supported in desktop renderer')
+      return undefined
+    },
+    pasteToEditor: (text) => send({ type: 'composer-text', text: String(text ?? '') }),
+    setEditorText: (text) => send({ type: 'composer-text', text: String(text ?? '') }),
     getEditorText: () => '',
-    editor: async () => undefined,
     addAutocompleteProvider: () => {},
     setEditorComponent: () => {},
     getEditorComponent: () => undefined,
@@ -3487,7 +3819,7 @@ function headlessUIContext() {
 function attachSession(agentSession) {
   // hasUI 必须为 true，否则扩展的后台结果投递链路整段不工作
   void Promise.resolve(
-    agentSession.bindExtensions?.({ uiContext: headlessUIContext(), mode: 'rpc' })
+    agentSession.bindExtensions?.({ uiContext: interactiveUIContext(), mode: 'rpc' })
   )
     .then(() => {
       // 扩展（MCP、computer_* 等）是在绑定后才注册进工具表的，
@@ -3582,6 +3914,8 @@ function attachSession(agentSession) {
     switch (event.type) {
       case 'agent_start':
         runTurnFiles = new Map()
+        // 脚本生成的 Excel/PDF 等没有统一 diff，靠执行前后的文件快照补进产物
+        turnScanBefore = scanWorkspace(cwd)
         pendingDiffTasks.clear()
         persistActiveToolSpec()
         persistPermissionMode()
@@ -3692,6 +4026,18 @@ function attachSession(agentSession) {
           if (pendingDiffTasks.size > 0) {
             await Promise.allSettled([...pendingDiffTasks])
           }
+          // 把快照差集并进这一轮的文件列表：write/edit 已有的文本 diff 优先，
+          // 快照只补它们没覆盖到的文件（脚本产物、二进制文件）
+          for (const change of diffScans(turnScanBefore, scanWorkspace(cwd))) {
+            runTurnFiles.set(join(cwd ?? '', change.path), {
+              path: join(cwd ?? '', change.path),
+              additions: change.status === 'added' ? change.size : 0,
+              deletions: 0,
+              status: change.status,
+              patch: ''
+            })
+          }
+          turnScanBefore = null
           const files = [...runTurnFiles.values()]
           const sessionFile = session?.sessionFile
           if (sessionFile && files.length > 0) {
@@ -3719,7 +4065,9 @@ function attachSession(agentSession) {
             () => {
               send({ type: 'status', context: contextInfo() })
               runTurnFiles = new Map()
-              finishPrompt()
+              // 有排队的会话切换就先切，别先跑下一轮再打断它
+              if (pendingSessionSwitch) void runPendingSessionSwitch().finally(() => finishPrompt())
+              else finishPrompt()
             }
           )
         })()
@@ -3859,7 +4207,7 @@ async function truncateSessionForEdit(entryId, replaceLast) {
     `${[header, ...keep.map((entry) => JSON.stringify(entry))].join('\n')}\n`,
     'utf8'
   )
-  disposeSession()
+  await disposeSession()
   await startPiSession({ file, newCwd: cwd ?? process.cwd(), silent: true })
 }
 
@@ -3871,23 +4219,62 @@ async function startPiSession({
   all,
   toolSpec,
   sessionManager: providedManager,
-  silent
+  silent,
+  deferWhileRunning
 }) {
   const {
     createAgentSession,
     SessionManager,
     SettingsManager,
     DefaultResourceLoader,
+    ProjectTrustStore,
+    hasTrustRequiringProjectResources,
     getAgentDir
   } = await ensureSdk()
-  disposeSession()
+  // 打开的就是内存里这个会话文件：补发快照即可。重建会 dispose + abort，
+  // 正在跑的一轮直接夭折（多客户端同时在线时每次连入都会触发）。
+  if (file && session && (session.sessionFile ?? null) === file) {
+    sendSessionSnapshot()
+    return
+  }
+  // 运行中要换会话：记下来等这一轮跑完再切，不能当场打断。
+  if (deferWhileRunning && session?.isStreaming) {
+    pendingSessionSwitch = { file, newCwd, model, tools, all, toolSpec }
+    send({
+      type: 'notice',
+      level: 'info',
+      text: t(
+        '本轮结束后再切换会话',
+        'The chat will switch after the current run finishes'
+      )
+    })
+    return
+  }
+  await disposeSession()
 
   cwd = newCwd ?? cwd
   if (!cwd) throw new Error(t('缺少工作区路径', 'Workspace path is required'))
+  // 真正要在这个目录里开会话时才把草稿目录建出来。
+  // 只读路径（取路径、判断归属）不创建，用户删掉后就不会自己复活。
+  if (cwd === scratchWorkspacePath() && !existsSync(cwd)) {
+    try {
+      mkdirSync(cwd, { recursive: true })
+    } catch (error) {
+      log('create scratch workspace failed', String(error))
+    }
+  }
 
   const agentDir = getAgentDir()
   hardenPrivateConfigs(agentDir)
-  const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
+  const trustStore = new ProjectTrustStore(agentDir)
+  const projectTrusted = trustStore.get(cwd) === true
+  let hasProjectResources = false
+  try {
+    hasProjectResources = hasTrustRequiringProjectResources(cwd)
+  } catch (error) {
+    log('project trust probe failed', String(error))
+  }
+  const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted })
   const sessionManager = providedManager ?? (file ? SessionManager.open(file) : SessionManager.create(cwd))
 
   // 内置 pi-subagents 不会被 SDK 自动发现，需要显式把包目录加进扩展加载路径。
@@ -3966,24 +4353,662 @@ async function startPiSession({
   persistPermissionMode()
   send({ type: 'tools', active: created.getActiveToolNames(), ...toolModePayload(activeToolSpec) })
   if (silent) return
-  const transcript = buildTranscript(created)
+  send({ type: 'project-trust', cwd, hasResources: hasProjectResources, trusted: projectTrusted })
+  sendSessionSnapshot()
+}
+
+/**
+ * 执行排队中的会话切换。只在真正空闲时调用，保证不会打断正在跑的一轮。
+ */
+function runPendingSessionSwitch() {
+  const next = pendingSessionSwitch
+  if (!next) return Promise.resolve()
+  if (session?.isStreaming) return Promise.resolve()
+  pendingSessionSwitch = null
+  return startPiSession({ ...next, deferWhileRunning: true }).catch((error) => {
+    log('pending session switch failed', String(error))
+  })
+}
+
+/**
+ * 把当前会话的完整快照推给所有客户端。
+ * 会话本来就在内存里时（另一个客户端连上来、点开正在看的会话），
+ * 只补发快照即可，绝不能再 dispose 重建——那会打断正在跑的一轮。
+ */
+function sendSessionSnapshot() {
+  if (!session) return
+  const meta = sessionMeta()
+  const transcript = buildTranscript(session)
+  // 会话可能正跑着：带上实况状态，否则连进来的客户端会以为这一轮已经结束
+  const running = session.isStreaming === true
+  const live = running ? session.agent?.state?.streamingMessage : undefined
+  const liveBlocks = live ? assistantBlocks(live) : null
   send({
     type: 'session',
-    session: { ...meta, messageCount: created.messages?.length ?? 0 },
+    session: { ...meta, messageCount: session.messages?.length ?? 0 },
     messages: transcript.items,
     trace: transcript.trace,
-    model: toModelInfo(created.model),
+    model: toModelInfo(session.model),
     thinking,
     permission: permissionMode,
     plan: workingPlan,
     todos: workingTodos,
     contextCheckpoint,
     context: contextInfo(),
-    usage: sessionUsage(created),
+    usage: sessionUsage(session),
     // 每次打开会话都上报注入清单，切换回来时仍能看到会话启动时的上下文
     injection: contextInjection(),
+    ...(running
+      ? {
+          running: true,
+          liveText: liveBlocks?.text ?? '',
+          liveThinking: liveBlocks?.thinking ?? ''
+        }
+      : {}),
     ...toolModePayload(activeToolSpec)
   })
+}
+
+// ---------------------------------------------------------------- 登录与 MCP 授权
+
+/** 已被取消的流程 id：它后续再冒出来的事件一律丢弃 */
+let cancelledAuthFlowId = null
+
+function emitAuthFlow(flow) {
+  // SDK 的 login 在取消后仍可能继续回调（网络请求还没断），
+  // 不过滤就会把已经关掉的弹窗重新弹出来。
+  if (flow.id && flow.id === cancelledAuthFlowId && flow.phase !== 'cancelled') return
+  activeAuthFlow = flow
+  send({ type: 'auth-flow', flow })
+}
+
+function authEventInfo(event) {
+  if (!event || typeof event !== 'object') return undefined
+  if (event.type === 'info') {
+    return {
+      type: 'info',
+      message: String(event.message ?? ''),
+      links: Array.isArray(event.links)
+        ? event.links
+            .filter((link) => link && typeof link.url === 'string')
+            .map((link) => ({ url: link.url, label: link.label }))
+        : undefined
+    }
+  }
+  if (event.type === 'auth_url') {
+    return {
+      type: 'auth_url',
+      url: String(event.url ?? ''),
+      instructions: event.instructions
+    }
+  }
+  if (event.type === 'device_code') {
+    return {
+      type: 'device_code',
+      userCode: String(event.userCode ?? ''),
+      verificationUri: String(event.verificationUri ?? ''),
+      openBrowserOnConfirm: event.openBrowserOnConfirm,
+      copyCodeOnConfirm: event.copyCodeOnConfirm,
+      intervalSeconds: event.intervalSeconds,
+      expiresInSeconds: event.expiresInSeconds
+    }
+  }
+  if (event.type === 'progress') {
+    return { type: 'progress', message: String(event.message ?? '') }
+  }
+  return undefined
+}
+
+function updateAuthFlow(patch) {
+  if (!activeAuthFlow) return
+  emitAuthFlow({ ...activeAuthFlow, ...patch })
+}
+
+function requestAuthPrompt(prompt, signal, flowId) {
+  const id = randomUUID()
+  const flow = activeAuthFlow
+  if (!flow) throw new Error(t('没有进行中的登录流程', 'No login flow is running'))
+  // 旧登录流程可能还在等网络；它晚到的提示不能盖到新流程上
+  if (flowId && flow.id !== flowId) {
+    throw new Error(t('登录流程已被新的登录替换', 'The login flow was superseded by a new one'))
+  }
+  updateAuthFlow({
+    phase: 'waiting',
+    prompt: {
+      id,
+      type: prompt.type,
+      message: prompt.message,
+      placeholder: prompt.placeholder,
+      options: prompt.options
+    }
+  })
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error(t('登录已取消', 'Login cancelled')))
+      return
+    }
+    const finish = (value) => {
+      pendingAuthPrompts.delete(id)
+      if (signal) signal.removeEventListener('abort', onAbort)
+      resolve(value)
+    }
+    const fail = (error) => {
+      pendingAuthPrompts.delete(id)
+      if (signal) signal.removeEventListener('abort', onAbort)
+      reject(error)
+    }
+    const onAbort = () => fail(new Error(t('登录已取消', 'Login cancelled')))
+    pendingAuthPrompts.set(id, { resolve: finish, reject: fail })
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function settleAuthPrompt(id, value) {
+  const pending = pendingAuthPrompts.get(id)
+  if (!pending) return
+  // 空的 API Key 一旦提交，SDK 会把它当成有效凭据写进 auth.json，
+  // 界面显示「已登录」但每次请求都失败。在这里就挡掉，让用户重填。
+  const prompt = activeAuthFlow?.prompt
+  if (prompt?.id === id && String(prompt.type ?? '') === 'password') {
+    const filled = String(value ?? '').trim()
+    if (!filled) {
+      emitAuthFlow({
+        ...activeAuthFlow,
+        phase: 'waiting',
+        error: t('API Key 不能为空', 'API key cannot be empty')
+      })
+      return
+    }
+  }
+  pending.resolve(value)
+  if (activeAuthFlow?.prompt?.id === id) {
+    updateAuthFlow({ phase: 'running', prompt: undefined, error: undefined })
+  }
+}
+
+function cancelAuthFlow() {
+  const flow = activeAuthFlow
+  activeAuthAbort?.abort()
+  activeAuthAbort = null
+  for (const pending of pendingAuthPrompts.values()) {
+    pending.reject(new Error(t('登录已取消', 'Login cancelled')))
+  }
+  pendingAuthPrompts.clear()
+  if (!flow) return
+  // 记住这个 id：取消之后 SDK 晚到的回调不能再把弹窗拉回来
+  if (flow.id) cancelledAuthFlowId = flow.id
+  // 已经结束的流程不再改写结果；切会话时不能把“已登录”翻成“已取消”
+  if (flow.phase === 'success' || flow.phase === 'error' || flow.phase === 'cancelled') {
+    activeAuthFlow = null
+    return
+  }
+  emitAuthFlow({ ...flow, phase: 'cancelled', prompt: undefined })
+}
+
+async function refreshAuthState() {
+  try {
+    await runtime?.refresh?.({
+      allowNetwork: true,
+      force: true,
+      signal: AbortSignal.timeout(20_000)
+    })
+  } catch (error) {
+    log('auth model refresh failed', String(error))
+  }
+  try {
+    const available = await runtime?.getAvailable?.()
+    if (Array.isArray(available)) models = available.map(toModelInfo)
+  } catch (error) {
+    log('auth model reload failed', String(error))
+  }
+  send({ type: 'models', models: visibleModels(), current: selectedModel ?? undefined })
+  try {
+    send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+  } catch (error) {
+    log('auth settings refresh failed', String(error))
+  }
+}
+
+async function startProviderLogin(providerId, authType) {
+  // 新的登录尝试一开始就作废旧流程，即使这次参数校验失败也不会让旧授权继续弹窗
+  cancelAuthFlow()
+  const rt = await ensureRuntime()
+  const provider = rt.getProvider?.(providerId)
+  if (!provider) {
+    throw new Error(t(`未找到供应商 ${providerId}`, `Provider not found: ${providerId}`))
+  }
+  const methods = authMethodsOfProvider(provider)
+  if (!methods.some((method) => method.type === authType)) {
+    throw new Error(t(`${providerId} 不支持这种登录方式`, `${providerId} does not support this login method`))
+  }
+  const id = randomUUID()
+  cancelledAuthFlowId = null
+  const controller = new AbortController()
+  activeAuthAbort = controller
+  const label = t(`登录 ${provider.name || providerId}`, `Sign in to ${provider.name || providerId}`)
+  emitAuthFlow({ id, kind: 'provider', target: providerId, label, phase: 'running' })
+  const interaction = {
+    signal: controller.signal,
+    prompt: (prompt) => requestAuthPrompt(prompt, controller.signal, id),
+    notify: (event) => {
+      if (activeAuthFlow?.id !== id) return
+      const info = authEventInfo(event)
+      if (info) updateAuthFlow({ event: info })
+    }
+  }
+  try {
+    await rt.login(providerId, authType, interaction, { agentName: 'Pi Desktop' })
+    if (activeAuthAbort === controller) activeAuthAbort = null
+    const current = activeAuthFlow
+    if (current?.id === id) {
+      emitAuthFlow({ ...current, phase: 'success', prompt: undefined })
+    }
+    void refreshAuthState()
+  } catch (error) {
+    if (activeAuthAbort === controller) activeAuthAbort = null
+    const message = error instanceof Error ? error.message : String(error)
+    const current = activeAuthFlow
+    if (current?.id === id) {
+      emitAuthFlow({
+        ...current,
+        phase: controller.signal.aborted ? 'cancelled' : 'error',
+        prompt: undefined,
+        error: controller.signal.aborted ? undefined : message
+      })
+    }
+    if (!controller.signal.aborted) throw error
+  }
+}
+
+async function logoutProvider(providerId) {
+  const rt = await ensureRuntime()
+  await rt.logout(providerId, { signal: AbortSignal.timeout(15_000) })
+  send({
+    type: 'notice',
+    level: 'info',
+    text: t(`已退出 ${providerId}，环境变量和 models.json 不变`, `Logged out of ${providerId}. Environment variables and models.json are unchanged.`)
+  })
+  await refreshAuthState()
+}
+
+async function importSdkModule(relativePath) {
+  const modulePath = join(PI_SDK_PACKAGE_DIR, 'dist', relativePath)
+  return import(pathToFileURL(modulePath).href)
+}
+
+async function mcpEntryFor(name) {
+  const { getAgentDir, ProjectTrustStore } = await ensureSdk()
+  const agentDir = getAgentDir()
+  const { loadMcpConfig } = await importSdkModule('extensions/mcp/config.js')
+  let projectTrusted = false
+  try {
+    projectTrusted = cwd ? new ProjectTrustStore(agentDir).get(cwd) === true : false
+  } catch {
+    projectTrusted = false
+  }
+  const loaded = loadMcpConfig({ agentDir, cwd: cwd ?? process.cwd(), projectTrusted })
+  const entry = loaded.servers.find((server) => server.name === name)
+  if (!entry) throw new Error(t(`未找到 MCP 服务 ${name}`, `MCP server not found: ${name}`))
+  if (!entry.config?.url) {
+    throw new Error(t(`${name} 不是 HTTP 服务，无法进行 OAuth 登录`, `${name} is not an HTTP server and cannot use OAuth sign-in`))
+  }
+  return { entry, agentDir }
+}
+
+/**
+ * MCP 凭据变化后需要重载会话，pi 的 MCP 扩展才会重新建立连接。
+ * 运行中不能重载，否则会把正在流式输出的一轮直接打断。
+ */
+async function reloadSessionForMcp(warnWhileRunning, warnOnFailure) {
+  if (!session) return
+  if (session.isStreaming) {
+    send({ type: 'notice', level: 'warn', text: warnWhileRunning })
+    return
+  }
+  try {
+    await session.reload()
+  } catch (error) {
+    log('mcp session reload failed', String(error))
+    send({ type: 'notice', level: 'warn', text: warnOnFailure })
+  }
+}
+
+async function startMcpLogin(name) {
+  cancelAuthFlow()
+  const { entry } = await mcpEntryFor(name)
+  const {
+    McpServerConnection,
+    createDefaultTransport,
+    McpOAuthCredentialStore,
+    signInMcpServer
+  } = await importSdkModule('extensions/mcp/runtime.js')
+  const credentials = new McpOAuthCredentialStore()
+  const connection = new McpServerConnection({
+    entry,
+    cwd: cwd ?? process.cwd(),
+    createTransport: createDefaultTransport,
+    credentials,
+    onTools: () => {}
+  })
+  const id = randomUUID()
+  const controller = new AbortController()
+  activeAuthAbort = controller
+  // 取消登录时立即中止临时连接；否则 getClient 可能一直等到超时。
+  const onAbort = () => {
+    void connection.close().catch(() => {})
+  }
+  controller.signal.addEventListener('abort', onAbort, { once: true })
+  const label = t(`登录 MCP 服务 ${name}`, `Sign in to MCP server ${name}`)
+  emitAuthFlow({ id, kind: 'mcp', target: name, label, phase: 'running' })
+  try {
+    try {
+      await connection.getClient()
+      const current = activeAuthFlow
+      if (current?.id === id) emitAuthFlow({ ...current, phase: 'success' })
+      send({ type: 'notice', level: 'info', text: t(`MCP 服务 ${name} 已连接`, `MCP server ${name} is already connected`) })
+      await reloadSessionForMcp(
+        t(
+          'MCP 凭据有效，但当前会话正在运行；结束后重载会话生效',
+          'MCP credentials are valid, but the chat is running; reload it afterwards to apply'
+        ),
+        t(
+          'MCP 凭据有效，但会话重载失败；请手动重载会话。',
+          'MCP credentials are valid, but the chat failed to reload. Reload it manually.'
+        )
+      )
+      send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+      return
+    } catch (error) {
+      if (connection.state !== 'needs-auth') {
+        throw new Error(connection.error || (error instanceof Error ? error.message : String(error)))
+      }
+    }
+    const serverUrl = entry.config.url
+    await signInMcpServer({
+      serverUrl,
+      store: credentials.forServer(name, serverUrl),
+      settings: connection.oauthSettings(),
+      challenge: connection.challenge,
+      signal: controller.signal,
+      prompt: {
+        showAuthorizationUrl: (authorizationUrl) => {
+          if (activeAuthFlow?.id !== id) return
+          updateAuthFlow({
+            event: { type: 'auth_url', url: authorizationUrl.href }
+          })
+        },
+        promptForRedirectUrl: async (signal) => {
+          try {
+            return await requestAuthPrompt(
+              {
+                type: 'manual_code',
+                message: t(
+                  '如果浏览器无法回调本机，请粘贴浏览器地址栏里的重定向 URL',
+                  'If the browser cannot reach this machine, paste the redirected URL'
+                ),
+                placeholder: 'http://127.0.0.1:.../callback?...'
+              },
+              signal,
+              id
+            )
+          } catch {
+            return undefined
+          }
+        }
+      }
+    })
+    await connection.reconnect()
+    if (activeAuthAbort === controller) activeAuthAbort = null
+    const current = activeAuthFlow
+    if (current?.id === id) emitAuthFlow({ ...current, phase: 'success', prompt: undefined })
+    send({ type: 'notice', level: 'info', text: t(`已登录 MCP 服务 ${name}`, `Signed in to MCP server ${name}`) })
+    await reloadSessionForMcp(
+      t(
+        '凭据已保存，但当前会话正在运行；结束后重载会话生效',
+        'Credentials saved, but the chat is running; reload it afterwards to apply'
+      ),
+      t(
+        '凭据已保存，但会话重载失败；请手动重载会话。',
+        'Credentials saved, but the chat failed to reload. Reload it manually.'
+      )
+    )
+    send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+  } catch (error) {
+    if (activeAuthAbort === controller) activeAuthAbort = null
+    const message = error instanceof Error ? error.message : String(error)
+    const current = activeAuthFlow
+    if (current?.id === id) {
+      emitAuthFlow({
+        ...current,
+        phase: controller.signal.aborted ? 'cancelled' : 'error',
+        prompt: undefined,
+        error: controller.signal.aborted ? undefined : message
+      })
+    }
+    if (!controller.signal.aborted) throw error
+  } finally {
+    controller.signal.removeEventListener('abort', onAbort)
+    await connection.close().catch(() => {})
+  }
+}
+
+async function logoutMcpServer(name) {
+  const { entry } = await mcpEntryFor(name)
+  const { McpOAuthCredentialStore } = await importSdkModule('extensions/mcp/runtime.js')
+  const removed = new McpOAuthCredentialStore().remove(name, entry.config.url)
+  send({
+    type: 'notice',
+    level: 'info',
+    text: removed
+      ? t(`已清除 MCP 服务 ${name} 的 OAuth 凭据`, `Removed the OAuth credentials for MCP server ${name}`)
+      : t(`MCP 服务 ${name} 没有已保存的 OAuth 凭据`, `MCP server ${name} has no stored OAuth credentials`)
+  })
+  await reloadSessionForMcp(
+    t(
+      '凭据已清除，但当前会话正在运行；结束后重载会话生效',
+      'Credentials removed, but the chat is running; reload it afterwards to apply'
+    ),
+    t(
+      '凭据已清除，但会话重载失败；请手动重载会话。',
+      'Credentials removed, but the chat failed to reload. Reload it manually.'
+    )
+  )
+  send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+}
+
+async function reconnectMcpServer(name) {
+  // 会话内的连接由 pi 的 MCP 扩展持有；reload 会重新加载扩展并重连全部服务。
+  if (!session) {
+    send({
+      type: 'notice',
+      level: 'warn',
+      text: t('没有活动会话，无法重连 MCP 服务', 'No active chat to reconnect MCP servers')
+    })
+    return
+  }
+  if (session.isStreaming) {
+    send({
+      type: 'notice',
+      level: 'warn',
+      text: t('当前会话正在运行，结束后再重连 MCP 服务', 'The chat is running; reconnect MCP servers after it finishes')
+    })
+    return
+  }
+  try {
+    await session.reload()
+    send({
+      type: 'notice',
+      level: 'info',
+      text: t(`已重新加载会话并重连 MCP 服务 ${name}`, `Reloaded the chat and reconnected MCP server ${name}`)
+    })
+  } catch (error) {
+    log('mcp session reload failed on reconnect', String(error))
+    send({
+      type: 'notice',
+      level: 'warn',
+      text: t('会话重载失败，未能重连 MCP 服务', 'The chat failed to reload, so MCP servers were not reconnected')
+    })
+  }
+  send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
+}
+
+function shareViewerUrl(gistId) {
+  const base = process.env.PI_SHARE_VIEWER_URL || 'https://pi.dev/session/'
+  return `${base}#${gistId}`
+}
+
+async function providerBearer(providerId) {
+  const auth = await runtime?.getAuth?.(providerId, { minOAuthValidityMs: 5 * 60_000 })
+  if (!auth) return undefined
+  if (auth.auth?.apiKey) return auth.auth.apiKey
+  const authorization = Object.entries(auth.auth?.headers ?? {}).find(
+    ([name]) => name.toLowerCase() === 'authorization'
+  )?.[1]
+  return typeof authorization === 'string'
+    ? /^Bearer\s+(.+)$/iu.exec(authorization)?.[1]
+    : undefined
+}
+
+function addShareTrailingEntry(jsonlPath) {
+  const raw = readFileSync(jsonlPath, 'utf8').trimEnd()
+  const lines = raw ? raw.split(/\r?\n/) : []
+  let parentId = null
+  const last = lines.length > 0 ? JSON.parse(lines[lines.length - 1]) : null
+  if (last && typeof last.id === 'string') parentId = last.id
+  const entry = {
+    type: 'custom',
+    customType: 'pi.share',
+    id: randomUUID().slice(0, 8),
+    parentId,
+    timestamp: new Date().toISOString(),
+    data: {
+      systemPrompt: session?.state?.systemPrompt,
+      tools: (session?.state?.tools ?? []).map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters
+      }))
+    }
+  }
+  writeFileSync(jsonlPath, `${lines.join('\n')}\n${JSON.stringify(entry)}\n`, 'utf8')
+}
+
+async function uploadToRadius(jsonlPath) {
+  const token = await providerBearer('radius')
+  if (!token) return undefined
+  let gateway = 'https://radius.pi.dev'
+  try {
+    const config = await import('@earendil-works/pi-ai/providers/radius-config')
+    gateway = config.DEFAULT_RADIUS_GATEWAY || gateway
+  } catch {
+    // 使用默认网关
+  }
+  const body = readFileSync(jsonlPath)
+  const url = new URL('/v1/artifacts', gateway)
+  url.searchParams.set('visibility', 'organization')
+  url.searchParams.set('title', 'Pi session')
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/x-ndjson',
+      'Content-Length': String(body.byteLength)
+    },
+    body,
+    signal: AbortSignal.timeout(60_000)
+  })
+  const json = await response.json().catch(() => null)
+  if (!response.ok || !json?.artifact?.canonical_url) {
+    throw new Error(
+      t(
+        `Radius 上传失败：${json?.error || response.statusText || response.status}`,
+        `Radius upload failed: ${json?.error || response.statusText || response.status}`
+      )
+    )
+  }
+  return json.artifact.canonical_url
+}
+
+async function shareViaGist(htmlPath) {
+  try {
+    await execFileAsync('gh', ['auth', 'status'], { timeout: 15_000 })
+  } catch {
+    throw new Error(
+      t(
+        '分享需要 GitHub CLI。请先安装 gh 并执行 gh auth login，或在设置中选择 Radius。',
+        'Sharing needs the GitHub CLI. Install gh and run gh auth login, or choose Radius in settings.'
+      )
+    )
+  }
+  const result = await new Promise((resolve) => {
+    const proc = spawn('gh', ['gist', 'create', '--public=false', htmlPath])
+    let stdout = ''
+    let stderr = ''
+    proc.stdout?.on('data', (chunk) => {
+      stdout += chunk.toString()
+    })
+    proc.stderr?.on('data', (chunk) => {
+      stderr += chunk.toString()
+    })
+    proc.on('error', (error) => resolve({ code: null, stdout, stderr: stderr || error.message }))
+    proc.on('close', (code) => resolve({ code, stdout, stderr }))
+  })
+  if (result.code !== 0) {
+    throw new Error(
+      t(
+        `创建 Gist 失败：${result.stderr?.trim() || '未知错误'}`,
+        `Failed to create gist: ${result.stderr?.trim() || 'Unknown error'}`
+      )
+    )
+  }
+  const gistUrl = result.stdout?.trim()
+  const gistId = gistUrl?.split('/').pop()
+  if (!gistId) throw new Error(t('无法解析 Gist 地址', 'Failed to parse the gist URL'))
+  return { url: shareViewerUrl(gistId), gistUrl }
+}
+
+async function shareCurrentSession() {
+  if (!session?.sessionFile) {
+    send({
+      type: 'share-result',
+      ok: false,
+      error: t('当前会话还没有写入磁盘，先发一条消息再分享', 'Send a message before sharing this session')
+    })
+    return
+  }
+  const tempDir = mkdtempSync(join(tmpdir(), 'pi-share-'))
+  try {
+    const jsonlPath = join(tempDir, 'session.jsonl')
+    session.exportToJsonl(jsonlPath)
+    addShareTrailingEntry(jsonlPath)
+    const destination = session.settingsManager?.getSessionShareDestination?.() ?? 'auto'
+    if (destination !== 'gist') {
+      const url = await uploadToRadius(jsonlPath)
+      if (url) {
+        send({ type: 'share-result', ok: true, destination: 'radius', url })
+        return
+      }
+      if (destination === 'radius') {
+        throw new Error(t('Radius 尚未登录，请先在模型设置里登录 Radius。', 'Radius is not signed in. Sign in to Radius in model settings first.'))
+      }
+    }
+    const htmlPath = join(tempDir, 'session.html')
+    await session.exportToHtml(htmlPath, { themeName: 'dark' })
+    const { url } = await shareViaGist(htmlPath)
+    send({ type: 'share-result', ok: true, destination: 'gist', url })
+  } catch (error) {
+    send({
+      type: 'share-result',
+      ok: false,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  } finally {
+    try {
+      rmSync(tempDir, { recursive: true, force: true })
+    } catch {
+      // 清理失败不影响分享结果
+    }
+  }
 }
 
 async function handlePi(command) {
@@ -4002,6 +5027,7 @@ async function handlePi(command) {
         newCwd: command.cwd ?? cwd,
         tools: command.tools,
         all: command.all,
+        deferWhileRunning: true,
         toolSpec:
           Array.isArray(command.tools) || command.all || command.auto
             ? {
@@ -4018,6 +5044,7 @@ async function handlePi(command) {
       await startPiSession({
         file: command.file,
         newCwd: cwd,
+        deferWhileRunning: true,
         toolSpec:
           Array.isArray(command.tools) || command.all || command.auto || command.modeId
             ? {
@@ -4065,9 +5092,80 @@ async function handlePi(command) {
       persistActiveToolSpec()
       break
     }
+    case 'run-bash': {
+      if (!session) throw new Error(t('没有活动会话', 'No active session'))
+      await runUserBash(command.command, command.excludeFromContext)
+      break
+    }
+    case 'extension-ui-response': {
+      settleUiRequest(command.id, command.value)
+      break
+    }
+    case 'session-tree': {
+      send({ type: 'session-tree', entries: buildSessionTree() })
+      break
+    }
+    case 'navigate-tree': {
+      await navigateSessionTree(command.entryId, command.summarize !== false)
+      break
+    }
+    case 'export-session': {
+      await exportCurrentSession(command.format, command.path)
+      break
+    }
+    case 'share-session': {
+      await shareCurrentSession()
+      break
+    }
+    case 'import-session': {
+      await importSessionFile(command.file)
+      break
+    }
+    case 'set-project-trust': {
+      if (session?.isStreaming) {
+        throw new Error(
+          t('当前会话正在运行，结束后再重新加载项目资源', 'The chat is running; reload project resources after it finishes')
+        )
+      }
+      const { ProjectTrustStore, getAgentDir } = await ensureSdk()
+      const agentDir = getAgentDir()
+      new ProjectTrustStore(agentDir).set(cwd, !!command.trusted)
+      const file = session?.sessionFile
+      if (file) {
+        await startPiSession({ file, newCwd: cwd })
+      } else {
+        send({ type: 'project-trust', cwd, hasResources: false, trusted: !!command.trusted })
+      }
+      break
+    }
+    case 'login-start':
+      await startProviderLogin(command.provider, command.authType)
+      break
+    case 'auth-prompt-response':
+      settleAuthPrompt(command.id, command.value)
+      break
+    case 'auth-cancel':
+      cancelAuthFlow()
+      break
+    case 'logout-provider':
+      await logoutProvider(command.provider)
+      break
+    case 'mcp-login':
+      await startMcpLogin(command.name)
+      break
+    case 'mcp-logout':
+      await logoutMcpServer(command.name)
+      break
+    case 'mcp-reconnect':
+      await reconnectMcpServer(command.name)
+      break
     case 'abort':
       denyAllPending('abort')
+      denyAllUiRequests()
       pendingPrompts.length = 0
+      // 用户主动中止：排队中的切换没必要再等这一轮
+      pendingSessionSwitch = null
+      session?.abortBash?.()
       await session?.abort?.()
       break
     case 'set-model': {
@@ -4207,6 +5305,24 @@ async function handlePi(command) {
       send({ type: 'settings', snapshot: await buildSettingsSnapshot() })
       break
     }
+    case 'discover-models': {
+      // 只读探测：不写任何配置，失败就如实告诉用户原因
+      try {
+        const result = await discoverModels({
+          baseUrl: command.baseUrl,
+          api: command.api,
+          apiKey: command.apiKey
+        })
+        send({ type: 'discovered-models', ok: true, models: result.models, endpoint: result.endpoint })
+      } catch (error) {
+        send({
+          type: 'discovered-models',
+          ok: false,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+      break
+    }
     case 'add-provider': {
       await addProviderEntry(command)
       send({ type: 'notice', level: 'info', text: `已添加供应商 ${command.provider}（${command.models?.length ?? 0} 个模型）` })
@@ -4320,7 +5436,7 @@ async function handlePi(command) {
     }
       break
     case 'shutdown':
-      disposeSession()
+      await disposeSession()
       process.exit(0)
       break
     default:
@@ -4341,16 +5457,143 @@ async function submitPrompt(command) {
         .filter((image) => image && typeof image.data === 'string' && image.data.length > 0)
         .map((image) => ({ type: 'image', data: image.data, mimeType: image.mimeType || 'image/png' }))
     : []
+  let disposition
   const options = {
     ...(command.behavior ? { streamingBehavior: command.behavior } : {}),
-    ...(images.length > 0 ? { images } : {})
+    ...(images.length > 0 ? { images } : {}),
+    // 扩展命令和 input hook 处理完不会触发 run-end，需要主动释放提示队列
+    preflightResult: (value) => {
+      disposition = value
+    }
   }
   const promise = session.prompt(text, options)
   announceUserEntry(previousUserId)
+  promise.then(() => {
+    // 扩展命令在运行中也能立即执行；这时不能提前释放当前轮的队列
+    if (disposition === 'handled' && !session?.isStreaming) finishPrompt()
+  })
   promise.catch((error) => {
     send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
   })
   await promise
+}
+
+async function runUserBash(command, excludeFromContext) {
+  if (!session) throw new Error(t('没有活动会话', 'No active session'))
+  const id = randomUUID()
+  const at = Date.now()
+  send({ type: 'bash-start', id, command, excludeFromContext: !!excludeFromContext, at })
+  // 用户手动执行的 ! 命令不走 agent 轮次，单独算它产出的文件
+  const before = scanWorkspace(cwd)
+  let streamed = ''
+  try {
+    const result = await session.executeBash(
+      command,
+      (chunk) => {
+        streamed += chunk
+        send({ type: 'bash-update', id, chunk })
+      },
+      { excludeFromContext: !!excludeFromContext, id }
+    )
+    const produced = diffScans(before, scanWorkspace(cwd))
+    send({
+      type: 'bash-end',
+      id,
+      output: result.output || streamed,
+      exitCode: result.exitCode,
+      cancelled: result.cancelled,
+      truncated: result.truncated,
+      excludeFromContext: !!excludeFromContext,
+      ...(produced.length > 0
+        ? {
+            files: produced.map((change) => ({
+              path: join(cwd ?? '', change.path),
+              additions: change.status === 'added' ? change.size : 0,
+              deletions: 0,
+              status: change.status,
+              patch: ''
+            }))
+          }
+        : {}),
+      at: Date.now()
+    })
+  } catch (error) {
+    send({
+      type: 'bash-end',
+      id,
+      output: `${streamed}${streamed ? '\n' : ''}${error instanceof Error ? error.message : String(error)}`,
+      exitCode: 1,
+      cancelled: false,
+      truncated: false,
+      excludeFromContext: !!excludeFromContext,
+      at: Date.now()
+    })
+    throw error
+  }
+}
+
+async function navigateSessionTree(entryId, summarize = true) {
+  if (!session) throw new Error(t('没有活动会话', 'No active session'))
+  const result = await session.navigateTree(entryId, { summarize: summarize !== false })
+  if (result.cancelled) return
+  if (typeof result.editorText === 'string' && result.editorText.length > 0) {
+    send({ type: 'composer-text', text: result.editorText })
+  }
+  send({ type: 'session-tree', entries: buildSessionTree() })
+  const transcript = buildTranscript(session)
+  send({
+    type: 'session',
+    session: { ...sessionMeta(), messageCount: session.messages?.length ?? 0 },
+    messages: transcript.items,
+    trace: transcript.trace,
+    model: toModelInfo(session.model),
+    thinking,
+    permission: permissionMode,
+    plan: workingPlan,
+    todos: workingTodos,
+    contextCheckpoint,
+    context: contextInfo(),
+    usage: sessionUsage(session),
+    injection: contextInjection(),
+    ...toolModePayload(activeToolSpec)
+  })
+  if (result.summaryEntry) {
+    send({ type: 'notice', level: 'info', text: t('已切换到该分支，并生成分支摘要', 'Switched branches and saved a branch summary') })
+  }
+}
+
+async function exportCurrentSession(format, requestedPath) {
+  if (!session) throw new Error(t('没有活动会话', 'No active session'))
+  const outFormat = format === 'jsonl' ? 'jsonl' : 'html'
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const fallback = join(homedir(), 'Downloads', `pi-session-${stamp}.${outFormat}`)
+  const target = requestedPath?.trim() || fallback
+  mkdirSync(dirname(target), { recursive: true })
+  const path =
+    outFormat === 'html'
+      ? await session.exportToHtml(target)
+      : session.exportToJsonl(target)
+  send({ type: 'export-result', format: outFormat, path })
+}
+
+async function importSessionFile(file) {
+  if (!file || !existsSync(file)) throw new Error(t('找不到要导入的会话文件', 'Session file not found'))
+  const raw = readFileSync(file, 'utf8')
+  const first = raw.split(/\r?\n/, 1)[0]
+  let header
+  try {
+    header = JSON.parse(first)
+  } catch {
+    throw new Error(t('会话文件不是有效的 JSONL', 'Session file is not valid JSONL'))
+  }
+  if (header?.type !== 'session') throw new Error(t('文件头不是 pi 会话', 'File header is not a pi session'))
+  const { sessionsRoot } = await sessionRoots()
+  mkdirSync(sessionsRoot, { recursive: true })
+  const target = join(sessionsRoot, `imported-${Date.now()}-${basename(file)}`)
+  writeFileSync(target, raw, 'utf8')
+  send({ type: 'sessions', sessions: await listSessions() })
+  await startPiSession({ file: target, newCwd: cwd ?? process.cwd() })
+  send({ type: 'notice', level: 'info', text: t('会话已导入', 'Session imported') })
 }
 
 async function dispatchCommand(command) {
@@ -4360,6 +5603,21 @@ async function dispatchCommand(command) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     log('command failed', command.type, message)
+    if (command.type === 'login-start' || command.type === 'mcp-login') {
+      // 参数校验可能发生在 emitAuthFlow 之前；补一个失败结果，避免弹窗一直显示“等待授权”
+      const flow = activeAuthFlow
+      if (flow?.phase !== 'error') {
+        const target = command.type === 'mcp-login' ? command.name : command.provider
+        emitAuthFlow({
+          id: flow?.id ?? randomUUID(),
+          kind: command.type === 'mcp-login' ? 'mcp' : 'provider',
+          target: String(target ?? ''),
+          label: flow?.label ?? String(target ?? ''),
+          phase: 'error',
+          error: message
+        })
+      }
+    }
     if (
       command.type === 'install-package' ||
       command.type === 'remove-package' ||
@@ -4473,8 +5731,11 @@ async function handleMock(command) {
           cwd: cwd ?? '',
           agentDir: '',
           models: selectedModel ? [selectedModel] : [],
+          providers: [],
+          authProviders: [],
           currentModel: selectedModel ?? undefined,
           skills: [],
+          customCommands: [],
           skillDiagnostics: [],
           packages: [],
           extensions: [],
@@ -4579,8 +5840,38 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  */
 let controlQueue = Promise.resolve()
 
+/** 这些命令只读，不进串行队列：它们卡在建会话后面只会让界面缺数据 */
+const READ_ONLY_COMMANDS = new Set([
+  'list-sessions',
+  'list-models',
+  'list-files',
+  'list-dir',
+  'list-tree',
+  'list-archived',
+  'read-file',
+  'settings-snapshot',
+  'models',
+  'context-details'
+])
+
 process.on('message', (command) => {
   if (!command || typeof command.type !== 'string') return
+  // 登录、MCP 授权与分享会等待用户输入或网络请求，不能占住控制队列；
+  // 否则 auth-prompt-response 永远排不到执行。
+  if (
+    command.type === 'login-start' ||
+    command.type === 'auth-prompt-response' ||
+    command.type === 'auth-cancel' ||
+    command.type === 'logout-provider' ||
+    command.type === 'mcp-login' ||
+    command.type === 'mcp-logout' ||
+    command.type === 'mcp-reconnect' ||
+    command.type === 'share-session' ||
+    command.type === 'abort'
+  ) {
+    void dispatchCommand(command)
+    return
+  }
   if (command.type === 'abort') pendingPrompts.length = 0
   if (command.type === 'prompt') {
     if (promptActive || session?.isStreaming) {
@@ -4593,6 +5884,12 @@ process.on('message', (command) => {
       return
     }
     promptActive = true
+    void dispatchCommand(command)
+    return
+  }
+  // 只读查询不改变会话，没必要排在建会话/开会话后面。
+  // 建会话要加载 SDK，可能几秒；把 list-models 一起卡住会让新会话迟迟没有模型可选。
+  if (READ_ONLY_COMMANDS.has(command.type)) {
     void dispatchCommand(command)
     return
   }

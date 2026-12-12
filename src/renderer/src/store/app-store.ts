@@ -6,10 +6,19 @@ import {
   type ThemePresetId
 } from '../lib/theme-presets'
 import { rememberThreadUse } from '../lib/thread-switcher-order'
+import { nextModel } from '../lib/model-cycle'
+import {
+  pickRecyclableChannels,
+  planSessionChannel,
+  resolveActiveChannel,
+  type ChannelPlan
+} from '../lib/session-channel'
 import { isHtmlPreviewPath, openWebHtmlPreview } from '../lib/web-preview'
 import type {
   ApprovalRequest,
   ArchivedSession,
+  AuthFlowInfo,
+  AuthType,
   ChatMode,
   ComposerRef,
   ContextDetails,
@@ -18,6 +27,8 @@ import type {
   ContextCheckpoint,
   CompactStrategy,
   DesktopSettings,
+  DiscoveredModelInfo,
+  ExtensionUiRequest,
   HostCommand,
   HostEvent,
   FilePreview,
@@ -28,6 +39,7 @@ import type {
   PlanState,
   RefFileData,
   SessionMeta,
+  SessionTreeEntryInfo,
   SettingsSnapshot,
   ThinkingLevel,
   ToolItem,
@@ -175,6 +187,8 @@ const EMPTY_TARGET: SessionTarget = { branch: '', newBranch: '', worktree: false
 
 export interface WsSlice {
   booted: boolean
+  /** 这条通道属于哪个工作区：切片按通道索引后，键不再等于工作区 */
+  workspace: string
   mode: 'pi' | 'mock' | null
   nodeVersion: string | null
   errorText: string | null
@@ -247,6 +261,7 @@ interface PromptPayload {
 
 const EMPTY_SLICE: WsSlice = {
   booted: false,
+  workspace: '',
   mode: null,
   nodeVersion: null,
   errorText: null,
@@ -303,12 +318,19 @@ export interface ArchiveUndo {
   workspace: string
 }
 
-function emptySlice(pendingOpenFile: string | null = null): WsSlice {
-  return { ...EMPTY_SLICE, pendingOpenFile }
+function emptySlice(pendingOpenFile: string | null = null, workspace = ''): WsSlice {
+  return { ...EMPTY_SLICE, workspace, pendingOpenFile }
 }
 
-interface AppState {
+export interface AppState {
+  /** 按通道索引：一个工作区可以同时开多条通道，每条跑一个会话 */
   slices: Record<string, WsSlice>
+  /** 每个工作区当前显示哪条通道 */
+  activeChannels: Record<string, string>
+  /** 会话键（${workspace}\u0000${file?id}）当前挂在哪条通道上 */
+  sessionChannels: Record<string, string>
+  /** 通道最近一次被用到的时间，回收空闲 host 时按它挑最久的 */
+  channelUsedAt: Record<string, number>
   active: string | null
   /** 所有项目的会话（SessionManager.listAll），侧栏按 cwd 过滤后展示 */
   allSessions: SessionMeta[]
@@ -380,7 +402,25 @@ interface AppState {
   /** 内置终端面板高度（像素） */
   terminalHeight: number
   /** 主区域当前显示：对话 / 执行轨迹 / 本会话产物 */
-  mainView: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled'
+  mainView: 'chat' | 'trace' | 'tree' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled'
+  /** 当前会话树；切到树视图时按需拉取 */
+  sessionTree: SessionTreeEntryInfo[]
+  sessionTreeLoading: boolean
+  /** 扩展 ctx.ui 发起的待回答弹窗 */
+  extensionUi: (ExtensionUiRequest & { workspace: string; channel?: string }) | null
+  /** /login 或 MCP OAuth 的当前流程 */
+  authFlow: AuthFlowInfo | null
+  /** 模型自动发现的结果：进行中 / 成功 / 失败 */
+  modelDiscovery: {
+    loading: boolean
+    models: DiscoveredModelInfo[] | null
+    endpoint?: string
+    error?: string
+  }
+  /** 分享完成后的链接 */
+  shareResult: { ok: boolean; destination?: 'radius' | 'gist'; url?: string; error?: string } | null
+  /** 项目是否包含需要信任的 .pi / .agents 资源 */
+  projectTrust: { cwd: string; hasResources: boolean; trusted: boolean } | null
   /** 从轨迹跳到子代理面板时要选中的那次运行 */
   subagentFocusRunId: string | null
   filePreviews: Record<string, FilePreview>
@@ -400,7 +440,7 @@ interface AppState {
   sessionTarget: SessionTarget
 
   init: () => Promise<void>
-  handleEvent: (workspace: string, event: HostEvent) => void
+  handleEvent: (workspace: string, event: HostEvent, channel?: string) => void
   switchWorkspace: (workspace: string) => Promise<void>
   closeWorkspace: (workspace: string) => Promise<void>
   chooseWorkspace: () => Promise<string | null>
@@ -436,6 +476,8 @@ interface AppState {
   abort: () => void
   decide: (requestId: string, decision: 'once' | 'always' | 'deny', workspace?: string) => void
   setModel: (model: ModelInfo) => void
+  /** 在启用模型之间循环切换（对应 pi 的 /scoped-models 循环） */
+  cycleModel: (direction?: 1 | -1) => void
   setThinking: (level: ThinkingLevel) => void
   setPermission: (mode: PermissionMode) => void
   renameSession: (name: string) => void
@@ -488,6 +530,8 @@ interface AppState {
     }>
   }) => void
   updateProvider: (provider: string, patch: { api?: string; baseUrl?: string; apiKey?: string }) => void
+  /** 探测供应商提供的模型列表；结果通过 discovered-models 事件回来 */
+  discoverModels: (input: { baseUrl: string; api?: string; apiKey?: string }) => void
   removeProvider: (provider: string) => void
   addSkill: (input: { name: string; description: string; body: string }) => void
   addSubagent: (input: {
@@ -565,7 +609,26 @@ interface AppState {
   /** 收起 / 展开侧栏 */
   toggleSidebar: () => void
   /** 在对话、执行轨迹、子代理、任务与产物之间切换 */
-  setMainView: (view: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled') => void
+  setMainView: (view: 'chat' | 'trace' | 'tree' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled') => void
+  /** 发送 ! / !! 用户命令 */
+  runBashCommand: (command: string, excludeFromContext?: boolean) => void
+  /** 回答扩展 ctx.ui 请求 */
+  respondExtensionUi: (value: string | boolean | null) => void
+  loadSessionTree: () => void
+  navigateTree: (entryId: string, summarize?: boolean) => void
+  exportSession: (format: 'html' | 'jsonl') => void
+  importSession: () => Promise<void>
+  setProjectTrust: (trusted: boolean) => void
+  startLogin: (provider: string, authType: AuthType) => void
+  respondAuthPrompt: (value: string) => void
+  cancelAuth: () => void
+  dismissAuthFlow: () => void
+  logoutProvider: (provider: string) => void
+  loginMcp: (name: string) => void
+  logoutMcp: (name: string) => void
+  reconnectMcp: (name: string) => void
+  shareSession: () => void
+  dismissShareResult: () => void
   /** 打开子代理面板并选中指定运行 */
   openSubagentRun: (runId: string) => void
   openFilePanel: (path?: string) => void
@@ -826,39 +889,164 @@ function basename(path: string | null): string {
 }
 
 export const useAppStore = create<AppState>((set, get) => {
+  /**
+   * 通道键：一个工作区可以同时开多条通道（每条一个会话，各自一个 host）。
+   * 第一条通道沿用工作区路径作为键，后续通道用 `${workspace}\u0000${n}`，
+   * 这样单会话场景（含旧存档与外部脚本）行为保持不变。
+   */
+  const primaryChannel = (workspace: string): string => workspace
+
+  /** 新通道的序号；只增不减，保证同一次运行里通道键不重复 */
+  let channelSeq = 0
+
+  /**
+   * 工作区当前应该显示哪条通道：
+   * 优先用户最近点开的会话所在通道，否则回退到该工作区的第一条通道。
+   */
+  const channelFor = (workspace: string | null): string | null => {
+    if (!workspace) return null
+    const state = get()
+    return resolveActiveChannel(state.slices, state.activeChannels, workspace)
+  }
+
   const send = (command: HostCommand): void => {
     const workspace = get().active
-    if (workspace) window.pi.send(workspace, command)
+    if (!workspace) return
+    const channel = channelFor(workspace) ?? primaryChannel(workspace)
+    window.pi.send(workspace, command, channel)
   }
 
-  const patchSlice = (workspace: string, patch: Partial<WsSlice>): void => {
+  /** 当前显示通道的键；写当前会话状态时用它 */
+  const currentChannelFor = (): string => {
+    const workspace = get().active
+    if (!workspace) return ''
+    return channelFor(workspace) ?? primaryChannel(workspace)
+  }
+
+  /** 当前显示通道的切片 */
+  const currentSlice = (): WsSlice | null => {
+    const channel = currentChannelFor()
+    return channel ? (get().slices[channel] ?? null) : null
+  }
+
+  /** 通道 -> 工作区；事件只带通道时用它把状态放回正确的工作区视图 */
+  const workspaceOfChannel = (channel: string): string =>
+    get().slices[channel]?.workspace ?? get().active ?? channel
+
+  const patchSlice = (channel: string, patch: Partial<WsSlice>): void => {
     set((state) => {
-      const current = state.slices[workspace] ?? emptySlice()
-      return { slices: { ...state.slices, [workspace]: { ...current, ...patch } } }
+      const current = state.slices[channel] ?? emptySlice(null, state.active ?? channel)
+      return { slices: { ...state.slices, [channel]: { ...current, ...patch } } }
     })
   }
 
-  const updateSlice = (workspace: string, updater: (slice: WsSlice) => Partial<WsSlice>): void => {
+  const updateSlice = (channel: string, updater: (slice: WsSlice) => Partial<WsSlice>): void => {
     set((state) => {
-      const current = state.slices[workspace] ?? emptySlice()
-      return { slices: { ...state.slices, [workspace]: { ...current, ...updater(current) } } }
+      const current = state.slices[channel] ?? emptySlice(null, state.active ?? channel)
+      return { slices: { ...state.slices, [channel]: { ...current, ...updater(current) } } }
     })
   }
 
-  const bootstrap = (workspace: string): void => {
-    window.pi.send(workspace, { type: 'list-sessions' })
-    window.pi.send(workspace, { type: 'list-models' })
+  const bootstrap = (channel: string): void => {
+    const workspace = get().slices[channel]?.workspace ?? channel
+    window.pi.send(workspace, { type: 'list-sessions' }, channel)
+    window.pi.send(workspace, { type: 'list-models' }, channel)
   }
 
   /** 启动某个工作区的 host（host 返回 ready 后再拉会话列表） */
-  const startWorkspace = (workspace: string): void => {
-    window.pi.send(workspace, { type: 'init', cwd: workspace })
+  const startWorkspace = (workspace: string, channel?: string): void => {
+    const target = channel ?? primaryChannel(workspace)
+    ensureSlice(workspace, target)
+    window.pi.send(workspace, { type: 'init', cwd: workspace }, target)
   }
 
-  const ensureSlice = (workspace: string): void => {
-    if (get().slices[workspace]) return
-    set((state) => ({ slices: { ...state.slices, [workspace]: emptySlice() } }))
+  const ensureSlice = (workspace: string, channel?: string): string => {
+    const key = channel ?? primaryChannel(workspace)
+    if (!get().slices[key]) {
+      set((state) => ({ slices: { ...state.slices, [key]: emptySlice(null, workspace) } }))
+    }
+    return key
   }
+
+  /**
+   * 打开会话时决定落到哪条通道：
+   * 已经挂着就复用（后台继续跑），否则新开一条并行加载。
+   */
+  const planChannelFor = (workspace: string, file: string): ChannelPlan => {
+    const state = get()
+    return planSessionChannel(workspace, file, state.slices, state.sessionChannels, () =>
+      allocateChannel(workspace)
+    )
+  }
+
+  /**
+   * 为会话新开一条通道。
+   * 通道键以工作区开头并带递增序号，避免和工作区路径、会话文件路径撞车。
+   */
+  const allocateChannel = (workspace: string): string => {
+    channelSeq += 1
+    const channel = `${workspace}\u0000ch${channelSeq}`
+    ensureSlice(workspace, channel)
+    window.pi.send(workspace, { type: 'init', cwd: workspace }, channel)
+    return channel
+  }
+
+  /** 把某条通道设成这个工作区当前显示的通道 */
+  const focusChannel = (workspace: string, channel: string): void => {
+    set((state) => ({
+      activeChannels:
+        state.activeChannels[workspace] === channel
+          ? state.activeChannels
+          : { ...state.activeChannels, [workspace]: channel },
+      channelUsedAt: { ...state.channelUsedAt, [channel]: Date.now() }
+    }))
+  }
+
+  /** 同时最多留几条后台通道；超出就回收最久没用的那条 host */
+  const MAX_IDLE_CHANNELS = 6
+
+  /**
+   * 回收多余的通道。
+   * 每打开一个会话就开一个 host 进程，不回收的话内存只涨不落；
+   * 这里只关掉「没在跑、也不是当前显示」的最久未用通道，会话本身还在磁盘上，
+   * 再点开会重新加载。
+   */
+  const pruneChannels = (workspace: string): void => {
+    const state = get()
+    const drop = pickRecyclableChannels(
+      state.slices,
+      workspace,
+      state.activeChannels[workspace] ?? null,
+      state.channelUsedAt,
+      MAX_IDLE_CHANNELS
+    )
+    if (drop.length === 0) return
+    set((s) => {
+      const slices = { ...s.slices }
+      const activeChannels = { ...s.activeChannels }
+      const sessionChannels = { ...s.sessionChannels }
+      const channelUsedAt = { ...s.channelUsedAt }
+      const droppedFiles = new Set<string>()
+      for (const channel of drop) {
+        const slice = slices[channel]
+        const file = slice?.session?.file
+        if (file) droppedFiles.add(sessionKey(workspace, file))
+        delete slices[channel]
+        delete channelUsedAt[channel]
+      }
+      // 会话映射只保留还活着的通道，否则下次点开会指向已关闭的 host
+      for (const [key, channel] of Object.entries(sessionChannels)) {
+        if (!slices[channel]) delete sessionChannels[key]
+      }
+      // 当前通道一定不会被回收，这里只是防御
+      if (activeChannels[workspace] && !slices[activeChannels[workspace]]) {
+        activeChannels[workspace] = workspace
+      }
+      return { slices, activeChannels, sessionChannels, channelUsedAt }
+    })
+    for (const channel of drop) void window.pi.closeChannel(channel)
+  }
+
 
   /**
    * 草稿按会话保存：同一个输入框在切换会话时先存后取。
@@ -869,7 +1057,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   const writeDraft = (text: string, refs: ComposerRef[]): void => {
     const workspace = get().active
-    const session = workspace ? get().slices[workspace]?.session : null
+    const session = workspace ? currentSlice()?.session : null
     const key = workspace ? draftKeyOf(workspace, session?.file ?? session?.id) : null
     set((state) => ({
       composerDraft: text,
@@ -1005,7 +1193,7 @@ export const useAppStore = create<AppState>((set, get) => {
       at: Date.now(),
       ...(refs.length > 0 ? { refs } : {})
     }
-    updateSlice(workspace, (s) => ({
+    updateSlice(currentChannelFor(), (s) => ({
       messages: [...s.messages, userItem],
       errorText: null,
       traceTurn: s.traceTurn + 1,
@@ -1019,7 +1207,7 @@ export const useAppStore = create<AppState>((set, get) => {
       })
     }))
     // 新会话在首条消息发出前只是草稿，不进侧栏；发出后再显示并置顶
-    const activeSession = get().slices[workspace]?.session
+    const activeSession = currentSlice()?.session
     if (activeSession?.draft) {
       const now = Date.now()
       set((state) => ({
@@ -1027,7 +1215,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ...activeSession,
           created: activeSession.created ?? now,
           modified: now,
-          messageCount: get().slices[workspace]?.messages.length ?? 1
+          messageCount: currentSlice()?.messages.length ?? 1
         })
       }))
     } else {
@@ -1035,16 +1223,21 @@ export const useAppStore = create<AppState>((set, get) => {
       // 等这一轮跑完宿主返回真实时间再覆盖
       bumpSessionActivity(workspace)
     }
-    window.pi.send(workspace, {
-      type: 'prompt',
-      ...payload,
-      ...(options?.behavior ? { behavior: options.behavior } : {})
-    })
+    // 必须带上通道：不带就会落到主通道，把消息发到这个项目的另一个会话里
+    window.pi.send(
+      workspace,
+      {
+        type: 'prompt',
+        ...payload,
+        ...(options?.behavior ? { behavior: options.behavior } : {})
+      },
+      currentChannelFor()
+    )
   }
 
   /** 把某个工作区当前会话的修改时间更新为现在，让侧栏立即置顶 */
   const bumpSessionActivity = (workspace: string): void => {
-    const slice = get().slices[workspace]
+    const slice = currentSlice()
     const key = slice?.session?.file ?? slice?.session?.id
     if (!key) return
     set((state) => ({
@@ -1056,8 +1249,944 @@ export const useAppStore = create<AppState>((set, get) => {
     }))
   }
 
+  /**
+   * 所有宿主事件都在这里落到「通道切片」上。
+   * 旧的 handleEvent 主体原样保留，只是把切片键从工作区换成通道，
+   * 这样同一个项目的多个会话各自有独立的消息流、运行状态与审批队列。
+   */
+  const handleChannelEvent = (workspace: string, channel: string, event: HostEvent): void => {
+    if (!get().slices[channel]) ensureSlice(workspace, channel)
+    const slice = get().slices[channel]
+    /** 回给宿主的命令要沿同一条通道走，否则会落到这个项目的另一个会话上 */
+    const sendHost = (command: HostCommand): void => window.pi.send(workspace, command, channel)
+
+      switch (event.type) {
+        case 'ready':
+          patchSlice(channel, { booted: true, mode: event.mode, nodeVersion: event.node, errorText: null })
+          // bootstrap 收的是通道：它会用切片记下的工作区去发命令
+          bootstrap(channel)
+          break
+        case 'models':
+          patchSlice(channel, { models: event.models, currentModel: event.current ?? slice.currentModel })
+          break
+        case 'sessions': {
+          // 空白的“新会话”不放进侧栏；只有已经发过消息的草稿才保留，
+          // 等宿主把它写盘并出现在列表里后再换成正式条目。
+          const listedIds = new Set(event.sessions.map((item) => item.id))
+          const listedFiles = new Set(
+            event.sessions.map((item) => item.file).filter((file): file is string => Boolean(file))
+          )
+          const drafts = get().allSessions.filter((item) => {
+            if (!item.draft) return false
+            if (listedIds.has(item.id) || (item.file && listedFiles.has(item.file))) return false
+            if ((item.messageCount ?? 0) > 0) return true
+            // 切片键是通道：按会话所在的通道找，不能直接拿 cwd 当下标
+            const slice = Object.values(get().slices).find(
+              (candidate) => candidate.workspace === item.cwd
+            )
+            const current = slice?.session
+            const same =
+              current !== null &&
+              current !== undefined &&
+              (current.file ?? current.id) === (item.file ?? item.id)
+            return Boolean(same && (slice?.messages.length ?? 0) > 0)
+          })
+          set({
+            allSessions: sortSessions([...event.sessions, ...drafts]),
+            sessionsLoaded: true
+          })
+          patchSlice(channel, { sessions: event.sessions, sessionsLoading: false, sessionsError: null })
+          // 草稿已经写盘：换成正式条目，标题和修改时间跟着更新
+          const draftSession = get().slices[channel]?.session
+          const persisted = draftSession?.draft
+            ? event.sessions.find(
+                (item) =>
+                  item.id === draftSession.id ||
+                  (Boolean(draftSession.file) && item.file === draftSession.file)
+              )
+            : undefined
+          if (draftSession && persisted) {
+            patchSlice(channel, { session: { ...draftSession, ...persisted, draft: undefined } })
+          }
+          const current = get().slices[channel]
+          if (pendingNewWorkspace.delete(workspace)) {
+            forceNewWorkspace = null
+            patchSlice(channel, { pendingOpenFile: null })
+            get().newSession(workspace)
+            break
+          }
+          // 多个客户端会同时请求会话列表，列表事件也会广播给每个客户端。
+          // 第一次事件已经发起 open-session 后，后续事件不能再重复打开，
+          // 否则晚到的旧会话事件会覆盖用户刚创建的新会话。
+          if (current.session || current.streaming || current.sessionLoading) break
+          if (forceNewWorkspace === workspace) {
+            forceNewWorkspace = null
+            patchSlice(channel, { pendingOpenFile: null })
+            const forcedMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+            sendHost({
+              type: 'new-session',
+              cwd: workspace,
+              tools: forcedMode.tools,
+              all: forcedMode.all,
+              auto: forcedMode.auto,
+              modeId: forcedMode.id,
+              modeName: forcedMode.name
+            })
+            break
+          }
+          const candidates = event.sessions.filter((item) => item.cwd === workspace)
+          const target = current.pendingOpenFile
+          const wanted = target && candidates.some((item) => item.file === target) ? target : candidates[0]?.file
+          if (wanted) {
+            patchSlice(channel, { sessionLoading: true })
+            const openMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+            sendHost({
+              type: 'open-session',
+              file: wanted,
+              tools: openMode.tools,
+              all: openMode.all,
+              auto: openMode.auto,
+              modeId: openMode.id,
+              modeName: openMode.name
+            })
+          } else {
+            const freshMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+            sendHost({
+              type: 'new-session',
+              cwd: workspace,
+              tools: freshMode.tools,
+              all: freshMode.all,
+              auto: freshMode.auto,
+              modeId: freshMode.id,
+              modeName: freshMode.name
+            })
+          }
+          break
+        }
+        case 'session': {
+          // 会话 -> 通道登记：之后点这个会话时直接切到这条通道，不再重开 host
+          if (event.session?.file) {
+            const key = sessionKey(workspace, event.session.file)
+            set((state) =>
+              state.sessionChannels[key] === channel
+                ? {}
+                : { sessionChannels: { ...state.sessionChannels, [key]: channel } }
+            )
+          }
+          // 新会话落盘后，把「#new」占位的草稿迁移到真实会话键下
+          migrateDraftSession(workspace, slice.session, event.session)
+          if (event.session && event.session.file && !event.session.draft) {
+            const session = event.session
+            const known = get().allSessions.some(
+              (item) => item.id === session.id || item.file === session.file
+            )
+            if (!known) {
+              // 分支出来的会话还没进过列表：让宿主重新扫一遍，补上标题和时间
+              sendHost({ type: 'list-sessions' })
+            }
+          }
+          patchSlice(channel, {
+            session: event.session,
+            messages: event.messages,
+            currentModel: event.model ?? slice.currentModel,
+            thinking: event.thinking,
+            permission: event.permission ?? slice.permission,
+            plan: event.plan ?? null,
+            todos: event.todos ?? null,
+            contextCheckpoint: event.contextCheckpoint ?? null,
+            context: event.context ?? null,
+            // 恢复历史会话时用宿主算好的累计用量，否则状态栏要等到下一轮才有数
+            sessionTokens: event.usage?.totalTokens ?? 0,
+            turns: 0,
+            steps: 0,
+            tokensPerSec: 0,
+            cacheReadTokens: event.usage?.cacheRead ?? 0,
+            inputTokens: event.usage?.input ?? 0,
+            outputTokens: event.usage?.output ?? 0,
+            lastOutputTokens: 0,
+            // 运行中的会话重新下发快照时保留本端未决的审批，
+            // 否则另一个客户端连入就会把这里的审批清空，等审批的轮次直接卡住
+            approvals: event.running === true ? slice.approvals : [],
+            // 宿主重发正在运行中的会话快照时，这一轮并没有结束：
+            // 按快照带的实况接着显示，别把界面拉回静止状态
+            streaming: event.running === true,
+            liveText: event.liveText ?? '',
+            liveThinking: event.liveThinking ?? '',
+            ...(event.running === true && !slice.streaming
+              ? { runStartedAt: Date.now(), runStartTokens: slice.sessionTokens, runStartIndex: slice.messages.length }
+              : {}),
+            pendingOpenFile: null,
+            sessionLoading: false,
+            // 历史会话用宿主重建的轨迹；轮次序号取轨迹里最大的那个
+            trace: event.trace ?? [],
+            traceTurn: (event.trace ?? []).reduce((max, item) => Math.max(max, item.turn), 0),
+            // 宿主还原会话时会告诉我们这个会话实际用的工具模式，
+            // 再用全局默认模式显示就会「标签说全部、实际只有默认工具」
+            ...(event.modeId !== undefined || event.modeName !== undefined
+              ? { modeId: event.modeId, modeName: event.modeName }
+              : {})
+          })
+          if (event.session.file && workspace === get().active) {
+            void window.pi.updateSettings({ lastSessionFile: event.session.file })
+          }
+          if (
+            devAutoprompt &&
+            workspace === devAutopromptWorkspace &&
+            workspace === get().active &&
+            !autopromptSent.has(workspace)
+          ) {
+            autopromptSent.add(workspace)
+            const text = devAutoprompt
+            setTimeout(() => {
+              if (get().active === workspace) get().sendPrompt(text)
+            }, 700)
+          }
+          break
+        }
+        case 'settings':
+          set({
+            settings: event.snapshot,
+            settingsLoading: false,
+            settingsBusy: false,
+            installingSource: null,
+            removingSource: null,
+            settingsError: null
+          })
+          break
+        case 'package-updates':
+          set({
+            packageUpdates: event.updates,
+            packageUpdateError: event.error ?? null,
+            checkingPackageUpdates: false,
+            updatingPackage: null
+          })
+          break
+        case 'archived':
+          set({ archived: event.sessions, archivedLoading: false })
+          break
+        case 'settings-error':
+          set({
+            settingsBusy: false,
+            installingSource: null,
+            removingSource: null,
+            checkingPackageUpdates: false,
+            updatingPackage: null,
+            settingsError: event.message
+          })
+          break
+        case 'tools':
+          patchSlice(channel, {
+            activeTools: event.active,
+            ...('modeId' in event || 'modeName' in event
+              ? { modeId: event.modeId, modeName: event.modeName }
+              : {})
+          })
+          break
+        case 'files':
+          // 文件面板/补全是全局单实例：只接受当前工作区的事件
+          if (workspace !== get().active) break
+          set({ files: event.files })
+          break
+        case 'dir-entries':
+          if (workspace !== get().active) break
+          set({ dirPath: event.path, dirEntries: event.entries })
+          break
+        case 'file-preview': {
+          // 切项目后旧工作区的读文件响应才回来时，不能覆盖新项目的预览
+          if (workspace !== get().active) break
+          const key = fileKey(workspace, event.path)
+          set((state) => ({
+            filePreviews: {
+              ...state.filePreviews,
+              [key]: {
+                path: event.path,
+                content: event.content,
+                size: event.size,
+                truncated: event.truncated,
+                binary: event.binary,
+                error: event.error
+              }
+            },
+            filePreviewLoading: { ...state.filePreviewLoading, [key]: false }
+          }))
+          break
+        }
+        case 'tree-entries':
+          // 关键：目录树是全局状态。切项目时旧工作区的 list-tree 可能还在路上，
+          // 不校验归属就会把新项目的树覆盖成旧项目的文件列表。
+          if (workspace !== get().active) break
+          set((state) => ({
+            treeEntries: { ...state.treeEntries, [event.path]: event.entries },
+            treeLoading: { ...state.treeLoading, [event.path]: false }
+          }))
+          break
+        case 'context-details':
+          patchSlice(channel, { contextDetails: event.details })
+          break
+        case 'session-meta':
+          // 草稿会话写盘后先以 session-meta 上报，这里同样迁移侧边栏
+          migrateDraftSession(workspace, get().slices[channel]?.session ?? null, event.session)
+          patchSlice(channel, { session: event.session })
+          // 空白草稿不进侧栏；写盘后的会话才合并进列表
+          if (event.session && !event.session.draft) {
+            set({ allSessions: mergeSessionMeta(get().allSessions, event.session) })
+          }
+          break
+        case 'run-start':
+          updateSlice(channel, (s) => ({
+            streaming: true,
+            liveText: '',
+            liveThinking: '',
+            approvals: [],
+            turns: s.turns + 1,
+            // agent_start 每次 LLM 调用都会触发（工具调用后还会续跑），
+            // 所以只在真正开始新一轮时才记起点，否则最终耗时会只剩最后一段
+            runStartedAt: s.streaming ? s.runStartedAt : Date.now(),
+            runStartTokens: s.streaming ? s.runStartTokens : s.sessionTokens,
+            runStartIndex: s.streaming ? s.runStartIndex : s.messages.length,
+            lastOutputTokens: 0
+          }))
+          break
+        case 'user-entry':
+          updateSlice(channel, (s) => {
+            const messages = [...s.messages]
+            for (let index = messages.length - 1; index >= 0; index--) {
+              const message = messages[index]
+              if (message.kind === 'user' && !message.entryId) {
+                messages[index] = { ...message, entryId: event.entryId }
+                break
+              }
+            }
+            return { messages }
+          })
+          // 首条消息写入磁盘后草稿才有正式文件，刷新一次把标题换成真实内容
+          if (get().slices[channel]?.session?.draft) {
+            sendHost({ type: 'list-sessions' })
+          }
+          break
+        case 'text-delta':
+          updateSlice(channel, (s) => ({ liveText: s.liveText + event.delta }))
+          break
+        case 'thinking-delta':
+          updateSlice(channel, (s) => ({ liveThinking: s.liveThinking + event.delta }))
+          break
+        case 'assistant-end': {
+          const text = event.text || ''
+          const thinking = event.thinking || ''
+          if (!text.trim() && !thinking.trim()) {
+            patchSlice(channel, { liveText: '', liveThinking: '' })
+            break
+          }
+          updateSlice(channel, (s) => {
+            const at = Date.now()
+            const itemId = nextId('a')
+            let trace = s.trace
+            if (thinking.trim()) {
+              trace = pushTrace(trace, {
+                id: traceId(),
+                turn: s.traceTurn,
+                kind: 'thinking',
+                at,
+                label: '思考',
+                detail: plainTextForTrace(thinking),
+                itemId
+              })
+            }
+            if (text.trim()) {
+              trace = pushTrace(trace, {
+                id: traceId(),
+                turn: s.traceTurn,
+                kind: 'assistant',
+                at,
+                label: '模型回复',
+                detail: plainTextForTrace(text),
+                tokens: s.lastOutputTokens || undefined,
+                itemId
+              })
+            }
+            return {
+              messages: [...s.messages, { kind: 'assistant' as const, id: itemId, text, thinking, at }],
+              liveText: '',
+              liveThinking: '',
+              trace
+            }
+          })
+          break
+        }
+        case 'tool-start':
+          updateSlice(channel, (s) => {
+            const itemId = nextId('t')
+            const subagent = isSubagentTool(event.toolName)
+            const info = subagent ? subagentTraceInfo(event.args) : { agent: '', task: '' }
+            return {
+              steps: s.steps + 1,
+              messages: [
+                ...s.messages,
+                {
+                  kind: 'tool' as const,
+                  id: itemId,
+                  toolCallId: event.toolCallId,
+                  toolName: event.toolName,
+                  args: event.args,
+                  status: 'running' as const,
+                  startedAt: event.at,
+                  ...(subagent && info.agent ? { subagentAgent: info.agent } : {}),
+                  trace: [{ phase: 'start' as const, at: event.at, offsetMs: 0 }]
+                }
+              ],
+              trace: pushTrace(s.trace, {
+                id: traceId(),
+                turn: s.traceTurn,
+                kind: subagent ? 'subagent' : 'tool',
+                at: event.at,
+                running: true,
+                label: subagent ? info.agent || event.toolName : event.toolName,
+                detail: subagent ? info.task || summarizeArgs(event.args) : summarizeArgs(event.args),
+                ...(subagent && info.agent ? { subagentAgent: info.agent } : {}),
+                toolCallId: event.toolCallId,
+                itemId
+              })
+            }
+          })
+          break
+        case 'tool-update':
+          updateSlice(channel, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'tool' && item.toolCallId === event.toolCallId
+                ? {
+                    ...item,
+                    output: event.text,
+                    trace: appendTrace(item, {
+                      phase: 'update',
+                      at: event.at,
+                      offsetMs: Math.max(0, event.at - item.startedAt),
+                      bytes: event.bytes
+                    })
+                  }
+                : item
+            )
+          }))
+          break
+        case 'tool-end':
+          updateSlice(channel, (s) => {
+            const run =
+              event.subagentRunId && event.subagentAgent
+                ? { runId: event.subagentRunId, agent: event.subagentAgent }
+                : subagentRunOf(event.output)
+            const prev = s.trace.find(
+              (item) => item.toolCallId === event.toolCallId && item.running === true
+            )
+            return {
+              messages: s.messages.map((item) =>
+                item.kind === 'tool' && item.toolCallId === event.toolCallId
+                  ? {
+                      ...item,
+                      status: 'done' as const,
+                      output: event.output,
+                      isError: event.isError,
+                      durationMs: event.durationMs,
+                      diff: event.diff ?? item.diff,
+                      ...(run ? { subagentRunId: run.runId, subagentAgent: run.agent } : {}),
+                      trace: appendTrace(item, {
+                        phase: 'end',
+                        at: event.at,
+                        offsetMs: Math.max(0, event.at - item.startedAt),
+                        detail: event.isError ? '执行失败' : '执行完成'
+                      })
+                    }
+                  : item
+              ),
+              trace: settleTrace(
+                s.trace,
+                (item) => item.toolCallId === event.toolCallId && item.running === true,
+                {
+                  at: event.at,
+                  durationMs: event.durationMs,
+                  isError: event.isError,
+                  detail:
+                    prev?.kind === 'subagent' && prev.detail
+                      ? prev.detail
+                      : summarizeResult(event.output, event.isError),
+                  ...(run
+                    ? {
+                        kind: 'subagent' as const,
+                        label: run.agent,
+                        subagentRunId: run.runId,
+                        subagentAgent: run.agent
+                      }
+                    : {})
+                }
+              )
+            }
+          })
+          break
+        case 'approval-required': {
+          updateSlice(channel, (s) => ({
+            approvals: [
+              ...s.approvals,
+              {
+                requestId: event.requestId,
+                toolCallId: event.toolCallId,
+                toolName: event.toolName,
+                args: event.args,
+                canAlwaysAllow: event.canAlwaysAllow,
+                alwaysLabel: event.alwaysLabel,
+                at: Date.now()
+              }
+            ]
+          }))
+          // 审批也是调用轨迹里的一环：等授权多久、结论是什么
+          const now = Date.now()
+          updateSlice(channel, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'tool' && item.toolCallId === event.toolCallId
+                ? {
+                    ...item,
+                    trace: appendTrace(item, {
+                      phase: 'approval',
+                      at: now,
+                      offsetMs: Math.max(0, now - item.startedAt),
+                      detail: `等待授权：${event.toolName}`
+                    })
+                  }
+                : item
+            )
+          }))
+          const file = get().slices[channel]?.session?.file ?? null
+          if (file) {
+            set((state) => ({
+              pendingApprovalSessions: { ...state.pendingApprovalSessions, [sessionKey(workspace, file)]: true }
+            }))
+            // 正看着这个会话时审批卡片就在眼前，否则交给系统通知 + Dock 角标
+            if (!isLookingAt(workspace, file)) {
+              notifyDesktop({
+                kind: 'approval',
+                title: get().locale === 'en' ? 'Approval needed' : '等待授权',
+                body:
+                  get().locale === 'en'
+                    ? `${workspaceName(workspace)} · ${event.toolName} needs your confirmation`
+                    : `${workspaceName(workspace)} · ${event.toolName} 需要你的确认`,
+                workspace,
+                sessionFile: file
+              })
+            }
+          }
+          if (devAutoApprove) {
+            const requestId = event.requestId
+            const target = workspace
+            setTimeout(() => get().decide(requestId, 'once', target), 1500)
+          }
+          break
+        }
+        case 'tool-permission':
+          updateSlice(channel, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'tool' && item.toolCallId === event.toolCallId
+                ? {
+                    ...item,
+                    trace: appendTrace(item, {
+                      phase: event.decision === 'approved' || event.decision === 'auto' || event.decision === 'full' ? 'decision' : 'end',
+                      at: event.at,
+                      offsetMs: Math.max(0, event.at - item.startedAt),
+                      detail:
+                        event.detail ??
+                        (event.decision === 'auto'
+                          ? '自动放行'
+                          : event.decision === 'full'
+                            ? '完全权限放行'
+                            : event.decision === 'approved'
+                              ? '用户已允许'
+                              : '已拦截')
+                    })
+                  }
+                : item
+            )
+          }))
+          break
+        case 'approval-resolved': {
+          // 先把 toolCallId 找出来，审批结论要记到对应工具的轨迹上
+          const pending = get().slices[channel]?.approvals.find((item) => item.requestId === event.requestId)
+          updateSlice(channel, (s) => ({
+            approvals: s.approvals.filter((item) => item.requestId !== event.requestId)
+          }))
+          if (pending?.toolCallId) {
+            const now = Date.now()
+            const label =
+              event.decision === 'deny' ? '已拒绝' : event.decision === 'always' ? '本会话始终允许' : '已允许一次'
+            updateSlice(channel, (s) => ({
+              messages: s.messages.map((item) =>
+                item.kind === 'tool' && item.toolCallId === pending.toolCallId
+                  ? {
+                      ...item,
+                      trace: appendTrace(item, {
+                        phase: 'decision',
+                        at: now,
+                        offsetMs: Math.max(0, now - item.startedAt),
+                        detail: label
+                      })
+                    }
+                  : item
+              )
+            }))
+          }
+          const file = get().slices[channel]?.session?.file ?? null
+          // 还有别的待审批就不清标记，否则会话会看起来「已处理」
+          if (file && (get().slices[channel]?.approvals.length ?? 0) === 0) {
+            const key = sessionKey(workspace, file)
+            set((state) => {
+              if (!state.pendingApprovalSessions[key]) return {}
+              const next = { ...state.pendingApprovalSessions }
+              delete next[key]
+              return { pendingApprovalSessions: next }
+            })
+          }
+          break
+        }
+        case 'subagents-changed':
+          updateSlice(channel, (s) => ({ subagentRevision: s.subagentRevision + 1 }))
+          break
+        case 'working-state':
+          updateSlice(channel, () => ({ plan: event.plan, todos: event.todos }))
+          break
+        case 'context-checkpoint':
+          updateSlice(channel, () => ({ contextCheckpoint: event.checkpoint }))
+          break
+        case 'run-end':
+          if (get().suppressRunEnd) {
+            set({ suppressRunEnd: false })
+            if (event.aborted) break
+          }
+          updateSlice(channel, (s) => {
+            const now = Date.now()
+            const elapsedMs = s.runStartedAt ? now - s.runStartedAt : 0
+            const elapsed = elapsedMs / 1000
+            const tokensPerSec = elapsed > 0 ? Math.round(s.lastOutputTokens / elapsed) : 0
+            const turnTokens = Math.max(0, s.sessionTokens - s.runStartTokens)
+            const fileMap = new Map()
+            for (const item of s.messages.slice(s.runStartIndex)) {
+              if (item.kind !== 'tool' || !item.diff?.path) continue
+              const diff = item.diff
+              const prev = fileMap.get(diff.path) ?? {
+                path: diff.path,
+                additions: 0,
+                deletions: 0,
+                status: diff.status ?? 'modified',
+                patch: diff.patch
+              }
+              prev.additions += diff.additions
+              prev.deletions += diff.deletions
+              prev.patch = diff.patch
+              if (diff.status === 'added') prev.status = 'added'
+              fileMap.set(diff.path, prev)
+            }
+            const leftover = s.liveText.trim()
+              ? [
+                  {
+                    kind: 'assistant' as const,
+                    id: nextId('a'),
+                    text: s.liveText,
+                    thinking: s.liveThinking,
+                    at: Date.now()
+                  }
+                ]
+              : []
+            return {
+              streaming: false,
+              liveText: '',
+              liveThinking: '',
+              approvals: [],
+              tokensPerSec,
+              messages: [
+                ...s.messages,
+                ...leftover,
+                ...(turnTokens > 0 || elapsedMs > 0
+                  ? [
+                      {
+                        kind: 'turn' as const,
+                        id: nextId('turn'),
+                        tokens: turnTokens,
+                        durationMs: elapsedMs,
+                        at: now,
+                        entryId: event.entryId,
+                        files:
+                          event.files && event.files.length > 0
+                            ? event.files
+                            : fileMap.size > 0
+                              ? [...fileMap.values()]
+                              : undefined
+                      }
+                    ]
+                  : [])
+              ]
+            }
+          })
+          // 队列里的下一条：当前一轮正常结束后自动发送。
+          // 手动停止（aborted）或编辑消息引发的截断不自动继续，队列留在界面上由用户决定。
+          let continued = false
+          if (!event.aborted) {
+            const next = get().slices[channel]?.queuedPrompts[0]
+            if (next) {
+              continued = true
+              updateSlice(channel, (s) => ({
+                queuedPrompts: s.queuedPrompts.filter((item) => item.id !== next.id)
+              }))
+              dispatchPrompt(workspace, next.text, next.refs)
+            }
+          }
+          // 一轮结束后刷新会话列表，让新会话立刻出现在侧栏
+          sendHost({ type: 'list-sessions' })
+          // agent 可能改过文件：刷新已打开文件的预览与目录树，避免看到旧内容
+          if (!event.aborted) get().refreshAfterRun(workspace, event.files)
+          // 会话跑完：标未读 + 弹通知。正看着这个会话就不用提醒了
+          {
+            const slice = get().slices[channel]
+            const file = slice?.session?.file ?? null
+            if (file && !event.aborted && !continued && !isLookingAt(workspace, file)) {
+              const reply = lastAssistantNotification(slice?.messages ?? [], slice?.runStartIndex ?? 0)
+              get().markSessionUnread(workspace, file)
+              notifyDesktop({
+                kind: 'run-end',
+                title: get().locale === 'en' ? 'Session finished' : '会话已完成',
+                body:
+                  get().locale === 'en'
+                    ? `${workspaceName(workspace)} · ${reply || slice?.session?.name || 'Session finished'}`
+                    : `${workspaceName(workspace)} · ${reply || slice?.session?.name || '会话已跑完'}`,
+                workspace,
+                sessionFile: file
+              })
+            }
+          }
+          break
+        case 'notice':
+          updateSlice(channel, (s) => {
+            const at = Date.now()
+            const itemId = nextId('n')
+            return {
+              messages: [...s.messages, { kind: 'notice' as const, id: itemId, level: event.level, text: event.text, at }],
+              // 子代理完成、压缩上下文这类提示也算对话里发生的事，进轨迹
+              trace: pushTrace(s.trace, {
+                id: traceId(),
+                turn: s.traceTurn,
+                kind: 'notice',
+                at,
+                label: event.level === 'info' ? '提示' : event.level === 'warn' ? '警告' : '错误',
+                detail: plainTextForTrace(event.text),
+                isError: event.level === 'error',
+                itemId
+              })
+            }
+          })
+          break
+        case 'extension-ui-request':
+          set({ extensionUi: { ...event.request, workspace, channel } })
+          break
+        case 'auth-flow':
+          set({ authFlow: event.flow })
+          break
+        case 'discovered-models':
+          set({
+            modelDiscovery: event.ok
+              ? { loading: false, models: event.models ?? [], endpoint: event.endpoint }
+              : { loading: false, models: null, error: event.error }
+          })
+          break
+        case 'share-result':
+          set({ shareResult: event })
+          break
+        case 'composer-text':
+          if (workspace === get().active) set({ composerDraft: event.text })
+          break
+        case 'bash-start':
+          updateSlice(channel, (s) => ({
+            messages: [
+              ...s.messages,
+              {
+                kind: 'bash' as const,
+                id: event.id,
+                command: event.command,
+                output: '',
+                excludeFromContext: event.excludeFromContext,
+                streaming: true,
+                at: event.at
+              }
+            ],
+            trace: pushTrace(s.trace, {
+              id: traceId(),
+              turn: s.traceTurn,
+              kind: 'tool',
+              at: event.at,
+              label: `! ${event.command}`.slice(0, 120),
+              detail: event.excludeFromContext ? '!! 不进入上下文' : '输出会进入上下文',
+              running: true,
+              itemId: event.id
+            })
+          }))
+          break
+        case 'bash-update':
+          updateSlice(channel, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'bash' && item.id === event.id
+                ? { ...item, output: item.output + event.chunk }
+                : item
+            )
+          }))
+          break
+        case 'bash-end':
+          updateSlice(channel, (s) => ({
+            messages: s.messages.map((item) =>
+              item.kind === 'bash' && item.id === event.id
+                ? {
+                    ...item,
+                    output: event.output,
+                    exitCode: event.exitCode,
+                    cancelled: event.cancelled,
+                    truncated: event.truncated,
+                    excludeFromContext: event.excludeFromContext,
+                    streaming: false,
+                    ...(event.files && event.files.length > 0 ? { files: event.files } : {})
+                  }
+                : item
+            ),
+            trace: s.trace.map((entry) =>
+              entry.itemId === event.id
+                ? {
+                    ...entry,
+                    running: false,
+                    durationMs: Math.max(0, event.at - entry.at),
+                    isError: typeof event.exitCode === 'number' && event.exitCode !== 0,
+                    detail: `exit ${event.exitCode ?? '?'}`
+                  }
+                : entry
+            )
+          }))
+          break
+        case 'session-tree':
+          set({ sessionTree: event.entries, sessionTreeLoading: false })
+          break
+        case 'export-result':
+          updateSlice(channel, (s) => ({
+            messages: [
+              ...s.messages,
+              {
+                kind: 'notice' as const,
+                id: nextId('n'),
+                level: 'info' as const,
+                text: `已导出 ${event.format.toUpperCase()}：${event.path}`,
+                at: Date.now()
+              }
+            ]
+          }))
+          break
+        case 'project-trust':
+          set({
+            projectTrust: {
+              cwd: event.cwd,
+              hasResources: event.hasResources,
+              trusted: event.trusted
+            }
+          })
+          break
+        case 'status': {
+          const patch: Partial<WsSlice> = {}
+          if (event.model) patch.currentModel = event.model
+          if (event.thinking) patch.thinking = event.thinking
+          if (event.permission) patch.permission = event.permission
+          if (event.usage) {
+            patch.usage = event.usage
+            updateSlice(channel, (s) => ({
+              sessionTokens: s.sessionTokens + event.usage!.totalTokens,
+              inputTokens: s.inputTokens + event.usage!.input,
+              cacheReadTokens: s.cacheReadTokens + event.usage!.cacheRead,
+              outputTokens: s.outputTokens + event.usage!.output,
+              lastOutputTokens: event.usage!.output
+            }))
+          }
+          if (event.context) patch.context = event.context
+          patchSlice(channel, patch)
+          break
+        }
+        case 'compact-result': {
+          const state = get()
+          const pinned = state.settings?.pinnedContext ?? []
+          const redact = state.settings?.compactRedactSecrets ?? true
+          const summary = redact ? redactCompactSecrets(event.summary) : event.summary
+          const pinnedText = pinned.map((item) => `${item.label}:\n${item.text}`).join('\n\n')
+          const customInstructions = [
+            summary ? `上一轮压缩摘要：\n${summary}` : '',
+            pinnedText ? `必须保留的固定上下文：\n${pinnedText}` : ''
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+          if (customInstructions) {
+            sendHost({
+              type: 'compact',
+              strategy: event.strategy,
+              customInstructions,
+              redactSecrets: false,
+              skipResultAugmentation: true
+            })
+          }
+          break
+        }
+        case 'error': {
+          // login-start / mcp-login 在宿主发出 auth-flow 之前就可能失败（供应商不存在等），
+          // 此时只有本地占位流程，需要把它标成失败，否则弹窗会一直停在“等待授权”。
+          const pendingAuth = get().authFlow
+          if (
+            pendingAuth &&
+            /^(local|mcp)-/.test(pendingAuth.id) &&
+            (pendingAuth.phase === 'running' || pendingAuth.phase === 'waiting')
+          ) {
+            set({
+              authFlow: {
+                ...pendingAuth,
+                phase: 'error',
+                prompt: undefined,
+                error: event.message
+              }
+            })
+          }
+          const failedSlice = get().slices[channel]
+          const wasRunning = failedSlice?.streaming === true
+          const failedFile = failedSlice?.session?.file ?? null
+          set({
+            settingsBusy: false,
+            installingSource: null,
+            removingSource: null,
+            treeLoading: {},
+            filePreviewLoading: {}
+          })
+          updateSlice(channel, (s) => ({
+            errorText: event.message,
+            streaming: false,
+            sessionLoading: false,
+            ...(s.sessionsLoading ? { sessionsLoading: false, sessionsError: event.message } : {}),
+            messages: [
+              ...s.messages,
+              { kind: 'notice', id: nextId('n'), level: 'error', text: event.message, at: Date.now() }
+            ]
+          }))
+          if (wasRunning && failedFile && !isLookingAt(workspace, failedFile)) {
+            notifyDesktop({
+              kind: 'failure',
+              title: get().locale === 'en' ? 'Run failed' : '运行失败',
+              body: `${workspaceName(workspace)} · ${event.message}`,
+              workspace,
+              sessionFile: failedFile
+            })
+          }
+          break
+        }
+        default:
+          break
+      }
+  }
+
   return {
     slices: {},
+    activeChannels: {},
+    sessionChannels: {},
+    channelUsedAt: {},
     active: null,
     allSessions: [],
     sessionsLoaded: false,
@@ -1109,6 +2238,13 @@ export const useAppStore = create<AppState>((set, get) => {
     sidebarCollapsed: false,
     sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
     mainView: 'chat' as const,
+    sessionTree: [],
+    sessionTreeLoading: false,
+    extensionUi: null,
+    authFlow: null,
+    shareResult: null,
+    modelDiscovery: { loading: false, models: null },
+    projectTrust: null,
     subagentFocusRunId: null,
     filePreviews: {},
     filePreviewLoading: {},
@@ -1207,8 +2343,16 @@ export const useAppStore = create<AppState>((set, get) => {
             )
           : {},
         slices: workspace
-          ? { [workspace]: emptySlice(settings.devFreshSession ? null : settings.lastSessionFile) }
-          : {}
+          ? {
+              [workspace]: emptySlice(
+                settings.devFreshSession ? null : settings.lastSessionFile,
+                // 切片必须记住自己属于哪个工作区：通道键不再等于工作区路径
+                workspace
+              )
+            }
+          : {},
+        // 主通道沿用工作区路径作为键，单会话行为与旧版完全一致
+        activeChannels: workspace ? { [workspace]: workspace } : {},
       })
       document.documentElement.style.setProperty('--sidebar-width', `${get().sidebarWidth}px`)
 
@@ -1220,7 +2364,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (!get().panelState().open) return
         get().setFilePanelWidth(get().filePanelWidth)
       })
-      window.pi.onEvent(({ workspace: ws, event }) => get().handleEvent(ws, event))
+      window.pi.onEvent(({ workspace: ws, event, channel }) => get().handleEvent(ws, event, channel))
 
       for (const step of settings.devSwitchPlan ?? []) {
         setTimeout(() => {
@@ -1231,784 +2375,9 @@ export const useAppStore = create<AppState>((set, get) => {
       if (workspace) startWorkspace(workspace)
     },
 
-    handleEvent(workspace, event) {
-      if (!get().slices[workspace]) ensureSlice(workspace)
-      const slice = get().slices[workspace]
-
-      switch (event.type) {
-        case 'ready':
-          patchSlice(workspace, { booted: true, mode: event.mode, nodeVersion: event.node, errorText: null })
-          bootstrap(workspace)
-          break
-        case 'models':
-          patchSlice(workspace, { models: event.models, currentModel: event.current ?? slice.currentModel })
-          break
-        case 'sessions': {
-          // 空白的“新会话”不放进侧栏；只有已经发过消息的草稿才保留，
-          // 等宿主把它写盘并出现在列表里后再换成正式条目。
-          const listedIds = new Set(event.sessions.map((item) => item.id))
-          const listedFiles = new Set(
-            event.sessions.map((item) => item.file).filter((file): file is string => Boolean(file))
-          )
-          const drafts = get().allSessions.filter((item) => {
-            if (!item.draft) return false
-            if (listedIds.has(item.id) || (item.file && listedFiles.has(item.file))) return false
-            if ((item.messageCount ?? 0) > 0) return true
-            const slice = get().slices[item.cwd]
-            const current = slice?.session
-            const same =
-              current !== null &&
-              current !== undefined &&
-              (current.file ?? current.id) === (item.file ?? item.id)
-            return Boolean(same && (slice?.messages.length ?? 0) > 0)
-          })
-          set({
-            allSessions: sortSessions([...event.sessions, ...drafts]),
-            sessionsLoaded: true
-          })
-          patchSlice(workspace, { sessions: event.sessions, sessionsLoading: false, sessionsError: null })
-          // 草稿已经写盘：换成正式条目，标题和修改时间跟着更新
-          const draftSession = get().slices[workspace]?.session
-          const persisted = draftSession?.draft
-            ? event.sessions.find(
-                (item) =>
-                  item.id === draftSession.id ||
-                  (Boolean(draftSession.file) && item.file === draftSession.file)
-              )
-            : undefined
-          if (draftSession && persisted) {
-            patchSlice(workspace, { session: { ...draftSession, ...persisted, draft: undefined } })
-          }
-          const current = get().slices[workspace]
-          if (pendingNewWorkspace.delete(workspace)) {
-            forceNewWorkspace = null
-            patchSlice(workspace, { pendingOpenFile: null })
-            get().newSession(workspace)
-            break
-          }
-          // 多个客户端会同时请求会话列表，列表事件也会广播给每个客户端。
-          // 第一次事件已经发起 open-session 后，后续事件不能再重复打开，
-          // 否则晚到的旧会话事件会覆盖用户刚创建的新会话。
-          if (current.session || current.streaming || current.sessionLoading) break
-          if (forceNewWorkspace === workspace) {
-            forceNewWorkspace = null
-            patchSlice(workspace, { pendingOpenFile: null })
-            const forcedMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
-            window.pi.send(workspace, {
-              type: 'new-session',
-              cwd: workspace,
-              tools: forcedMode.tools,
-              all: forcedMode.all,
-              auto: forcedMode.auto,
-              modeId: forcedMode.id,
-              modeName: forcedMode.name
-            })
-            break
-          }
-          const candidates = event.sessions.filter((item) => item.cwd === workspace)
-          const target = current.pendingOpenFile
-          const wanted = target && candidates.some((item) => item.file === target) ? target : candidates[0]?.file
-          if (wanted) {
-            patchSlice(workspace, { sessionLoading: true })
-            const openMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
-            window.pi.send(workspace, {
-              type: 'open-session',
-              file: wanted,
-              tools: openMode.tools,
-              all: openMode.all,
-              auto: openMode.auto,
-              modeId: openMode.id,
-              modeName: openMode.name
-            })
-          } else {
-            const freshMode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
-            window.pi.send(workspace, {
-              type: 'new-session',
-              cwd: workspace,
-              tools: freshMode.tools,
-              all: freshMode.all,
-              auto: freshMode.auto,
-              modeId: freshMode.id,
-              modeName: freshMode.name
-            })
-          }
-          break
-        }
-        case 'session': {
-          // 新会话落盘后，把「#new」占位的草稿迁移到真实会话键下
-          migrateDraftSession(workspace, slice.session, event.session)
-          if (event.session && event.session.file && !event.session.draft) {
-            const session = event.session
-            const known = get().allSessions.some(
-              (item) => item.id === session.id || item.file === session.file
-            )
-            if (!known) {
-              // 分支出来的会话还没进过列表：让宿主重新扫一遍，补上标题和时间
-              window.pi.send(workspace, { type: 'list-sessions' })
-            }
-          }
-          patchSlice(workspace, {
-            session: event.session,
-            messages: event.messages,
-            currentModel: event.model ?? slice.currentModel,
-            thinking: event.thinking,
-            permission: event.permission ?? slice.permission,
-            plan: event.plan ?? null,
-            todos: event.todos ?? null,
-            contextCheckpoint: event.contextCheckpoint ?? null,
-            context: event.context ?? null,
-            // 恢复历史会话时用宿主算好的累计用量，否则状态栏要等到下一轮才有数
-            sessionTokens: event.usage?.totalTokens ?? 0,
-            turns: 0,
-            steps: 0,
-            tokensPerSec: 0,
-            cacheReadTokens: event.usage?.cacheRead ?? 0,
-            inputTokens: event.usage?.input ?? 0,
-            outputTokens: event.usage?.output ?? 0,
-            lastOutputTokens: 0,
-            approvals: [],
-            streaming: false,
-            liveText: '',
-            liveThinking: '',
-            pendingOpenFile: null,
-            sessionLoading: false,
-            // 历史会话用宿主重建的轨迹；轮次序号取轨迹里最大的那个
-            trace: event.trace ?? [],
-            traceTurn: (event.trace ?? []).reduce((max, item) => Math.max(max, item.turn), 0),
-            // 宿主还原会话时会告诉我们这个会话实际用的工具模式，
-            // 再用全局默认模式显示就会「标签说全部、实际只有默认工具」
-            ...(event.modeId !== undefined || event.modeName !== undefined
-              ? { modeId: event.modeId, modeName: event.modeName }
-              : {})
-          })
-          if (event.session.file && workspace === get().active) {
-            void window.pi.updateSettings({ lastSessionFile: event.session.file })
-          }
-          if (
-            devAutoprompt &&
-            workspace === devAutopromptWorkspace &&
-            workspace === get().active &&
-            !autopromptSent.has(workspace)
-          ) {
-            autopromptSent.add(workspace)
-            const text = devAutoprompt
-            setTimeout(() => {
-              if (get().active === workspace) get().sendPrompt(text)
-            }, 700)
-          }
-          break
-        }
-        case 'settings':
-          set({
-            settings: event.snapshot,
-            settingsLoading: false,
-            settingsBusy: false,
-            installingSource: null,
-            removingSource: null,
-            settingsError: null
-          })
-          break
-        case 'package-updates':
-          set({
-            packageUpdates: event.updates,
-            packageUpdateError: event.error ?? null,
-            checkingPackageUpdates: false,
-            updatingPackage: null
-          })
-          break
-        case 'archived':
-          set({ archived: event.sessions, archivedLoading: false })
-          break
-        case 'settings-error':
-          set({
-            settingsBusy: false,
-            installingSource: null,
-            removingSource: null,
-            checkingPackageUpdates: false,
-            updatingPackage: null,
-            settingsError: event.message
-          })
-          break
-        case 'tools':
-          patchSlice(workspace, {
-            activeTools: event.active,
-            ...('modeId' in event || 'modeName' in event
-              ? { modeId: event.modeId, modeName: event.modeName }
-              : {})
-          })
-          break
-        case 'files':
-          // 文件面板/补全是全局单实例：只接受当前工作区的事件
-          if (workspace !== get().active) break
-          set({ files: event.files })
-          break
-        case 'dir-entries':
-          if (workspace !== get().active) break
-          set({ dirPath: event.path, dirEntries: event.entries })
-          break
-        case 'file-preview': {
-          // 切项目后旧工作区的读文件响应才回来时，不能覆盖新项目的预览
-          if (workspace !== get().active) break
-          const key = fileKey(workspace, event.path)
-          set((state) => ({
-            filePreviews: {
-              ...state.filePreviews,
-              [key]: {
-                path: event.path,
-                content: event.content,
-                size: event.size,
-                truncated: event.truncated,
-                binary: event.binary,
-                error: event.error
-              }
-            },
-            filePreviewLoading: { ...state.filePreviewLoading, [key]: false }
-          }))
-          break
-        }
-        case 'tree-entries':
-          // 关键：目录树是全局状态。切项目时旧工作区的 list-tree 可能还在路上，
-          // 不校验归属就会把新项目的树覆盖成旧项目的文件列表。
-          if (workspace !== get().active) break
-          set((state) => ({
-            treeEntries: { ...state.treeEntries, [event.path]: event.entries },
-            treeLoading: { ...state.treeLoading, [event.path]: false }
-          }))
-          break
-        case 'context-details':
-          patchSlice(workspace, { contextDetails: event.details })
-          break
-        case 'session-meta':
-          // 草稿会话写盘后先以 session-meta 上报，这里同样迁移侧边栏
-          migrateDraftSession(workspace, get().slices[workspace]?.session ?? null, event.session)
-          patchSlice(workspace, { session: event.session })
-          // 空白草稿不进侧栏；写盘后的会话才合并进列表
-          if (event.session && !event.session.draft) {
-            set({ allSessions: mergeSessionMeta(get().allSessions, event.session) })
-          }
-          break
-        case 'run-start':
-          updateSlice(workspace, (s) => ({
-            streaming: true,
-            liveText: '',
-            liveThinking: '',
-            approvals: [],
-            turns: s.turns + 1,
-            // agent_start 每次 LLM 调用都会触发（工具调用后还会续跑），
-            // 所以只在真正开始新一轮时才记起点，否则最终耗时会只剩最后一段
-            runStartedAt: s.streaming ? s.runStartedAt : Date.now(),
-            runStartTokens: s.streaming ? s.runStartTokens : s.sessionTokens,
-            runStartIndex: s.streaming ? s.runStartIndex : s.messages.length,
-            lastOutputTokens: 0
-          }))
-          break
-        case 'user-entry':
-          updateSlice(workspace, (s) => {
-            const messages = [...s.messages]
-            for (let index = messages.length - 1; index >= 0; index--) {
-              const message = messages[index]
-              if (message.kind === 'user' && !message.entryId) {
-                messages[index] = { ...message, entryId: event.entryId }
-                break
-              }
-            }
-            return { messages }
-          })
-          // 首条消息写入磁盘后草稿才有正式文件，刷新一次把标题换成真实内容
-          if (get().slices[workspace]?.session?.draft) {
-            window.pi.send(workspace, { type: 'list-sessions' })
-          }
-          break
-        case 'text-delta':
-          updateSlice(workspace, (s) => ({ liveText: s.liveText + event.delta }))
-          break
-        case 'thinking-delta':
-          updateSlice(workspace, (s) => ({ liveThinking: s.liveThinking + event.delta }))
-          break
-        case 'assistant-end': {
-          const text = event.text || ''
-          const thinking = event.thinking || ''
-          if (!text.trim() && !thinking.trim()) {
-            patchSlice(workspace, { liveText: '', liveThinking: '' })
-            break
-          }
-          updateSlice(workspace, (s) => {
-            const at = Date.now()
-            const itemId = nextId('a')
-            let trace = s.trace
-            if (thinking.trim()) {
-              trace = pushTrace(trace, {
-                id: traceId(),
-                turn: s.traceTurn,
-                kind: 'thinking',
-                at,
-                label: '思考',
-                detail: plainTextForTrace(thinking),
-                itemId
-              })
-            }
-            if (text.trim()) {
-              trace = pushTrace(trace, {
-                id: traceId(),
-                turn: s.traceTurn,
-                kind: 'assistant',
-                at,
-                label: '模型回复',
-                detail: plainTextForTrace(text),
-                tokens: s.lastOutputTokens || undefined,
-                itemId
-              })
-            }
-            return {
-              messages: [...s.messages, { kind: 'assistant' as const, id: itemId, text, thinking, at }],
-              liveText: '',
-              liveThinking: '',
-              trace
-            }
-          })
-          break
-        }
-        case 'tool-start':
-          updateSlice(workspace, (s) => {
-            const itemId = nextId('t')
-            const subagent = isSubagentTool(event.toolName)
-            const info = subagent ? subagentTraceInfo(event.args) : { agent: '', task: '' }
-            return {
-              steps: s.steps + 1,
-              messages: [
-                ...s.messages,
-                {
-                  kind: 'tool' as const,
-                  id: itemId,
-                  toolCallId: event.toolCallId,
-                  toolName: event.toolName,
-                  args: event.args,
-                  status: 'running' as const,
-                  startedAt: event.at,
-                  ...(subagent && info.agent ? { subagentAgent: info.agent } : {}),
-                  trace: [{ phase: 'start' as const, at: event.at, offsetMs: 0 }]
-                }
-              ],
-              trace: pushTrace(s.trace, {
-                id: traceId(),
-                turn: s.traceTurn,
-                kind: subagent ? 'subagent' : 'tool',
-                at: event.at,
-                running: true,
-                label: subagent ? info.agent || event.toolName : event.toolName,
-                detail: subagent ? info.task || summarizeArgs(event.args) : summarizeArgs(event.args),
-                ...(subagent && info.agent ? { subagentAgent: info.agent } : {}),
-                toolCallId: event.toolCallId,
-                itemId
-              })
-            }
-          })
-          break
-        case 'tool-update':
-          updateSlice(workspace, (s) => ({
-            messages: s.messages.map((item) =>
-              item.kind === 'tool' && item.toolCallId === event.toolCallId
-                ? {
-                    ...item,
-                    output: event.text,
-                    trace: appendTrace(item, {
-                      phase: 'update',
-                      at: event.at,
-                      offsetMs: Math.max(0, event.at - item.startedAt),
-                      bytes: event.bytes
-                    })
-                  }
-                : item
-            )
-          }))
-          break
-        case 'tool-end':
-          updateSlice(workspace, (s) => {
-            const run =
-              event.subagentRunId && event.subagentAgent
-                ? { runId: event.subagentRunId, agent: event.subagentAgent }
-                : subagentRunOf(event.output)
-            const prev = s.trace.find(
-              (item) => item.toolCallId === event.toolCallId && item.running === true
-            )
-            return {
-              messages: s.messages.map((item) =>
-                item.kind === 'tool' && item.toolCallId === event.toolCallId
-                  ? {
-                      ...item,
-                      status: 'done' as const,
-                      output: event.output,
-                      isError: event.isError,
-                      durationMs: event.durationMs,
-                      diff: event.diff ?? item.diff,
-                      ...(run ? { subagentRunId: run.runId, subagentAgent: run.agent } : {}),
-                      trace: appendTrace(item, {
-                        phase: 'end',
-                        at: event.at,
-                        offsetMs: Math.max(0, event.at - item.startedAt),
-                        detail: event.isError ? '执行失败' : '执行完成'
-                      })
-                    }
-                  : item
-              ),
-              trace: settleTrace(
-                s.trace,
-                (item) => item.toolCallId === event.toolCallId && item.running === true,
-                {
-                  at: event.at,
-                  durationMs: event.durationMs,
-                  isError: event.isError,
-                  detail:
-                    prev?.kind === 'subagent' && prev.detail
-                      ? prev.detail
-                      : summarizeResult(event.output, event.isError),
-                  ...(run
-                    ? {
-                        kind: 'subagent' as const,
-                        label: run.agent,
-                        subagentRunId: run.runId,
-                        subagentAgent: run.agent
-                      }
-                    : {})
-                }
-              )
-            }
-          })
-          break
-        case 'approval-required': {
-          updateSlice(workspace, (s) => ({
-            approvals: [
-              ...s.approvals,
-              {
-                requestId: event.requestId,
-                toolCallId: event.toolCallId,
-                toolName: event.toolName,
-                args: event.args,
-                canAlwaysAllow: event.canAlwaysAllow,
-                alwaysLabel: event.alwaysLabel,
-                at: Date.now()
-              }
-            ]
-          }))
-          // 审批也是调用轨迹里的一环：等授权多久、结论是什么
-          const now = Date.now()
-          updateSlice(workspace, (s) => ({
-            messages: s.messages.map((item) =>
-              item.kind === 'tool' && item.toolCallId === event.toolCallId
-                ? {
-                    ...item,
-                    trace: appendTrace(item, {
-                      phase: 'approval',
-                      at: now,
-                      offsetMs: Math.max(0, now - item.startedAt),
-                      detail: `等待授权：${event.toolName}`
-                    })
-                  }
-                : item
-            )
-          }))
-          const file = get().slices[workspace]?.session?.file ?? null
-          if (file) {
-            set((state) => ({
-              pendingApprovalSessions: { ...state.pendingApprovalSessions, [sessionKey(workspace, file)]: true }
-            }))
-            // 正看着这个会话时审批卡片就在眼前，否则交给系统通知 + Dock 角标
-            if (!isLookingAt(workspace, file)) {
-              notifyDesktop({
-                kind: 'approval',
-                title: get().locale === 'en' ? 'Approval needed' : '等待授权',
-                body:
-                  get().locale === 'en'
-                    ? `${workspaceName(workspace)} · ${event.toolName} needs your confirmation`
-                    : `${workspaceName(workspace)} · ${event.toolName} 需要你的确认`,
-                workspace,
-                sessionFile: file
-              })
-            }
-          }
-          if (devAutoApprove) {
-            const requestId = event.requestId
-            const target = workspace
-            setTimeout(() => get().decide(requestId, 'once', target), 1500)
-          }
-          break
-        }
-        case 'tool-permission':
-          updateSlice(workspace, (s) => ({
-            messages: s.messages.map((item) =>
-              item.kind === 'tool' && item.toolCallId === event.toolCallId
-                ? {
-                    ...item,
-                    trace: appendTrace(item, {
-                      phase: event.decision === 'approved' || event.decision === 'auto' || event.decision === 'full' ? 'decision' : 'end',
-                      at: event.at,
-                      offsetMs: Math.max(0, event.at - item.startedAt),
-                      detail:
-                        event.detail ??
-                        (event.decision === 'auto'
-                          ? '自动放行'
-                          : event.decision === 'full'
-                            ? '完全权限放行'
-                            : event.decision === 'approved'
-                              ? '用户已允许'
-                              : '已拦截')
-                    })
-                  }
-                : item
-            )
-          }))
-          break
-        case 'approval-resolved': {
-          // 先把 toolCallId 找出来，审批结论要记到对应工具的轨迹上
-          const pending = get().slices[workspace]?.approvals.find((item) => item.requestId === event.requestId)
-          updateSlice(workspace, (s) => ({
-            approvals: s.approvals.filter((item) => item.requestId !== event.requestId)
-          }))
-          if (pending?.toolCallId) {
-            const now = Date.now()
-            const label =
-              event.decision === 'deny' ? '已拒绝' : event.decision === 'always' ? '本会话始终允许' : '已允许一次'
-            updateSlice(workspace, (s) => ({
-              messages: s.messages.map((item) =>
-                item.kind === 'tool' && item.toolCallId === pending.toolCallId
-                  ? {
-                      ...item,
-                      trace: appendTrace(item, {
-                        phase: 'decision',
-                        at: now,
-                        offsetMs: Math.max(0, now - item.startedAt),
-                        detail: label
-                      })
-                    }
-                  : item
-              )
-            }))
-          }
-          const file = get().slices[workspace]?.session?.file ?? null
-          // 还有别的待审批就不清标记，否则会话会看起来「已处理」
-          if (file && (get().slices[workspace]?.approvals.length ?? 0) === 0) {
-            const key = sessionKey(workspace, file)
-            set((state) => {
-              if (!state.pendingApprovalSessions[key]) return {}
-              const next = { ...state.pendingApprovalSessions }
-              delete next[key]
-              return { pendingApprovalSessions: next }
-            })
-          }
-          break
-        }
-        case 'subagents-changed':
-          updateSlice(workspace, (s) => ({ subagentRevision: s.subagentRevision + 1 }))
-          break
-        case 'working-state':
-          updateSlice(workspace, () => ({ plan: event.plan, todos: event.todos }))
-          break
-        case 'context-checkpoint':
-          updateSlice(workspace, () => ({ contextCheckpoint: event.checkpoint }))
-          break
-        case 'run-end':
-          if (get().suppressRunEnd) {
-            set({ suppressRunEnd: false })
-            if (event.aborted) break
-          }
-          updateSlice(workspace, (s) => {
-            const now = Date.now()
-            const elapsedMs = s.runStartedAt ? now - s.runStartedAt : 0
-            const elapsed = elapsedMs / 1000
-            const tokensPerSec = elapsed > 0 ? Math.round(s.lastOutputTokens / elapsed) : 0
-            const turnTokens = Math.max(0, s.sessionTokens - s.runStartTokens)
-            const fileMap = new Map()
-            for (const item of s.messages.slice(s.runStartIndex)) {
-              if (item.kind !== 'tool' || !item.diff?.path) continue
-              const diff = item.diff
-              const prev = fileMap.get(diff.path) ?? {
-                path: diff.path,
-                additions: 0,
-                deletions: 0,
-                status: diff.status ?? 'modified',
-                patch: diff.patch
-              }
-              prev.additions += diff.additions
-              prev.deletions += diff.deletions
-              prev.patch = diff.patch
-              if (diff.status === 'added') prev.status = 'added'
-              fileMap.set(diff.path, prev)
-            }
-            const leftover = s.liveText.trim()
-              ? [
-                  {
-                    kind: 'assistant' as const,
-                    id: nextId('a'),
-                    text: s.liveText,
-                    thinking: s.liveThinking,
-                    at: Date.now()
-                  }
-                ]
-              : []
-            return {
-              streaming: false,
-              liveText: '',
-              liveThinking: '',
-              approvals: [],
-              tokensPerSec,
-              messages: [
-                ...s.messages,
-                ...leftover,
-                ...(turnTokens > 0 || elapsedMs > 0
-                  ? [
-                      {
-                        kind: 'turn' as const,
-                        id: nextId('turn'),
-                        tokens: turnTokens,
-                        durationMs: elapsedMs,
-                        at: now,
-                        entryId: event.entryId,
-                        files:
-                          event.files && event.files.length > 0
-                            ? event.files
-                            : fileMap.size > 0
-                              ? [...fileMap.values()]
-                              : undefined
-                      }
-                    ]
-                  : [])
-              ]
-            }
-          })
-          // 队列里的下一条：当前一轮正常结束后自动发送。
-          // 手动停止（aborted）或编辑消息引发的截断不自动继续，队列留在界面上由用户决定。
-          let continued = false
-          if (!event.aborted) {
-            const next = get().slices[workspace]?.queuedPrompts[0]
-            if (next) {
-              continued = true
-              updateSlice(workspace, (s) => ({
-                queuedPrompts: s.queuedPrompts.filter((item) => item.id !== next.id)
-              }))
-              dispatchPrompt(workspace, next.text, next.refs)
-            }
-          }
-          // 一轮结束后刷新会话列表，让新会话立刻出现在侧栏
-          window.pi.send(workspace, { type: 'list-sessions' })
-          // agent 可能改过文件：刷新已打开文件的预览与目录树，避免看到旧内容
-          if (!event.aborted) get().refreshAfterRun(workspace, event.files)
-          // 会话跑完：标未读 + 弹通知。正看着这个会话就不用提醒了
-          {
-            const slice = get().slices[workspace]
-            const file = slice?.session?.file ?? null
-            if (file && !event.aborted && !continued && !isLookingAt(workspace, file)) {
-              const reply = lastAssistantNotification(slice?.messages ?? [], slice?.runStartIndex ?? 0)
-              get().markSessionUnread(workspace, file)
-              notifyDesktop({
-                kind: 'run-end',
-                title: get().locale === 'en' ? 'Session finished' : '会话已完成',
-                body:
-                  get().locale === 'en'
-                    ? `${workspaceName(workspace)} · ${reply || slice?.session?.name || 'Session finished'}`
-                    : `${workspaceName(workspace)} · ${reply || slice?.session?.name || '会话已跑完'}`,
-                workspace,
-                sessionFile: file
-              })
-            }
-          }
-          break
-        case 'notice':
-          updateSlice(workspace, (s) => {
-            const at = Date.now()
-            const itemId = nextId('n')
-            return {
-              messages: [...s.messages, { kind: 'notice' as const, id: itemId, level: event.level, text: event.text, at }],
-              // 子代理完成、压缩上下文这类提示也算对话里发生的事，进轨迹
-              trace: pushTrace(s.trace, {
-                id: traceId(),
-                turn: s.traceTurn,
-                kind: 'notice',
-                at,
-                label: event.level === 'info' ? '提示' : event.level === 'warn' ? '警告' : '错误',
-                detail: plainTextForTrace(event.text),
-                isError: event.level === 'error',
-                itemId
-              })
-            }
-          })
-          break
-        case 'status': {
-          const patch: Partial<WsSlice> = {}
-          if (event.model) patch.currentModel = event.model
-          if (event.thinking) patch.thinking = event.thinking
-          if (event.permission) patch.permission = event.permission
-          if (event.usage) {
-            patch.usage = event.usage
-            updateSlice(workspace, (s) => ({
-              sessionTokens: s.sessionTokens + event.usage!.totalTokens,
-              inputTokens: s.inputTokens + event.usage!.input,
-              cacheReadTokens: s.cacheReadTokens + event.usage!.cacheRead,
-              outputTokens: s.outputTokens + event.usage!.output,
-              lastOutputTokens: event.usage!.output
-            }))
-          }
-          if (event.context) patch.context = event.context
-          patchSlice(workspace, patch)
-          break
-        }
-        case 'compact-result': {
-          const state = get()
-          const pinned = state.settings?.pinnedContext ?? []
-          const redact = state.settings?.compactRedactSecrets ?? true
-          const summary = redact ? redactCompactSecrets(event.summary) : event.summary
-          const pinnedText = pinned.map((item) => `${item.label}:\n${item.text}`).join('\n\n')
-          const customInstructions = [
-            summary ? `上一轮压缩摘要：\n${summary}` : '',
-            pinnedText ? `必须保留的固定上下文：\n${pinnedText}` : ''
-          ]
-            .filter(Boolean)
-            .join('\n\n')
-          if (customInstructions) {
-            window.pi.send(workspace, {
-              type: 'compact',
-              strategy: event.strategy,
-              customInstructions,
-              redactSecrets: false,
-              skipResultAugmentation: true
-            })
-          }
-          break
-        }
-        case 'error': {
-          const failedSlice = get().slices[workspace]
-          const wasRunning = failedSlice?.streaming === true
-          const failedFile = failedSlice?.session?.file ?? null
-          set({
-            settingsBusy: false,
-            installingSource: null,
-            removingSource: null,
-            treeLoading: {},
-            filePreviewLoading: {}
-          })
-          updateSlice(workspace, (s) => ({
-            errorText: event.message,
-            streaming: false,
-            sessionLoading: false,
-            ...(s.sessionsLoading ? { sessionsLoading: false, sessionsError: event.message } : {}),
-            messages: [
-              ...s.messages,
-              { kind: 'notice', id: nextId('n'), level: 'error', text: event.message, at: Date.now() }
-            ]
-          }))
-          if (wasRunning && failedFile && !isLookingAt(workspace, failedFile)) {
-            notifyDesktop({
-              kind: 'failure',
-              title: get().locale === 'en' ? 'Run failed' : '运行失败',
-              body: `${workspaceName(workspace)} · ${event.message}`,
-              workspace,
-              sessionFile: failedFile
-            })
-          }
-          break
-        }
-        default:
-          break
-      }
+    handleEvent(workspace: string, event: HostEvent, channel?: string) {
+      const target = channel ?? primaryChannel(workspace)
+      return handleChannelEvent(workspace, target, event)
     },
 
     async switchWorkspace(workspace) {
@@ -2021,23 +2390,34 @@ export const useAppStore = create<AppState>((set, get) => {
       saveDraft()
       // 默认工作区不属于任何项目，不进入项目列表，侧栏单独一组展示
       const isScratch = workspace === current.scratchWorkspace
+      // 已有项目一律不动位置：顺序是用户拖出来的，切过去不该改变它。
+      // 新项目追加到末尾，避免把用户排好的顺序整体推移。
       const recent = isScratch
         ? current.recentWorkspaces
         : current.recentWorkspaces.includes(workspace)
           ? current.recentWorkspaces
-          : [workspace, ...current.recentWorkspaces].slice(0, 12)
+          : [...current.recentWorkspaces, workspace].slice(-12)
       await window.pi.updateSettings({ workspace, ...(isScratch ? {} : { recentWorkspaces: recent }) })
       // await 期间用户可能又点了别的项目：这次切换已过期，直接放弃
       if (seq !== switchSeq) return
       set({ active: workspace, recentWorkspaces: recent })
-      const slice = get().slices[workspace]
-      if (!slice.booted) {
-        patchSlice(workspace, { sessionsLoading: true })
+      const slice = currentSlice()
+      if (!slice?.booted) {
+        patchSlice(currentChannelFor(), { sessionsLoading: true })
         startWorkspace(workspace)
       }
       // 切项目等于换一批会话，轨迹视图也跟着回对话
-      set({ editingMessage: null, mainView: 'chat' })
-      restoreDraft(workspace, get().slices[workspace])
+      set({
+        editingMessage: null,
+        mainView: 'chat',
+        sessionTree: [],
+        sessionTreeLoading: false,
+        extensionUi: null,
+        authFlow: null,
+        shareResult: null,
+        projectTrust: null
+      })
+      restoreDraft(workspace, currentSlice() ?? undefined)
       // 文件预览缓存和目录树属于当前项目：切项目必须清空，否则会残留上一个项目的树。
       // 侧边栏的打开状态与标签按会话保存在 panels 里，不受这里影响。
       const panel = get().panelState()
@@ -2056,14 +2436,29 @@ export const useAppStore = create<AppState>((set, get) => {
       await window.pi.closeWorkspace(workspace)
       const state = get()
       const recent = state.recentWorkspaces.filter((item) => item !== workspace)
+      // 关项目要把它名下所有通道一起丢掉，不能只删同名的那一个
       const slices = { ...state.slices }
-      delete slices[workspace]
+      for (const [channel, slice] of Object.entries(slices)) {
+        if (slice.workspace === workspace) delete slices[channel]
+      }
       const wasActive = state.active === workspace
       const next = recent[0] ?? null
       const prefix = `${workspace}\u0000`
+      // 指已关闭通道的指针和会话映射要一起清掉，否则下次点开指向不存在的 host
+      const activeChannels = { ...state.activeChannels }
+      delete activeChannels[workspace]
+      const sessionChannels = Object.fromEntries(
+        Object.entries(state.sessionChannels).filter(([, channel]) => slices[channel])
+      )
+      const channelUsedAt = Object.fromEntries(
+        Object.entries(state.channelUsedAt).filter(([channel]) => slices[channel])
+      )
       set({
         recentWorkspaces: recent,
         slices,
+        activeChannels,
+        sessionChannels,
+        channelUsedAt,
         // 关掉的项目里未落盘的草稿已经没有对应 host，不能继续挂在侧栏
         allSessions: state.allSessions.filter((item) => !(item.draft && item.cwd === workspace)),
         // 项目关掉后它的终端和侧边栏状态都不再需要保留
@@ -2131,9 +2526,9 @@ export const useAppStore = create<AppState>((set, get) => {
 
       /** 失败原因直接留在对话里，避免「点了没反应」 */
       const fail = (text: string): false => {
-        patchSlice(workspace, {
+        patchSlice(currentChannelFor(), {
           messages: [
-            ...(get().slices[workspace]?.messages ?? []),
+            ...(currentSlice()?.messages ?? []),
             { kind: 'notice', id: nextId('n'), level: 'error', text, at: Date.now() }
           ]
         })
@@ -2168,7 +2563,7 @@ export const useAppStore = create<AppState>((set, get) => {
     async createSession({ workspace }) {
       if (isMobileWeb()) set({ sidebarCollapsed: true })
       ensureSlice(workspace)
-      const slice = get().slices[workspace]
+      const slice = currentSlice()
       const booted = slice?.booted === true
       const hasSessionList = slice?.sessionsLoading === false
       if (get().active !== workspace) await get().switchWorkspace(workspace)
@@ -2185,8 +2580,8 @@ export const useAppStore = create<AppState>((set, get) => {
         pendingNewWorkspace.add(workspace)
         forceNewWorkspace = null
         if (!booted) {
-          if (get().slices[workspace]?.sessionsLoading !== true) {
-            patchSlice(workspace, { sessionsLoading: true })
+          if (currentSlice()?.sessionsLoading !== true) {
+            patchSlice(currentChannelFor(), { sessionsLoading: true })
             startWorkspace(workspace)
           }
         }
@@ -2201,7 +2596,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!workspace) return
       // 先把旧会话的输入存到它自己的键下。新建会话本身用 #new 占位，
       // 这里不能把待创建的 #new 草稿当成旧会话存起来。
-      const previous = get().slices[workspace]?.session
+      const previous = currentSlice()?.session ?? null
       if (previous) saveDraftFor(workspace, previous.file ?? previous.id)
       discardDraftPanel(workspace, previous)
       // 上一个会话如果还是没发过消息的草稿，换会话后就不该继续留在侧栏；
@@ -2216,6 +2611,8 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         editingMessage: null,
         mainView: 'chat',
+        sessionTree: [],
+        extensionUi: null,
         ...(target ? { active: target } : {})
       })
       // 新建会话从空白输入开始；旧会话的草稿已经按会话键存好
@@ -2234,8 +2631,27 @@ export const useAppStore = create<AppState>((set, get) => {
         })
       }
       const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
-      patchSlice(workspace, {
+      // 新建会话单独占一条通道：原来那条可能还在跑，重建 host 会把它打断。
+      // 必须先分配通道再重置状态——否则会把正在跑的那个会话清空。
+      // 复用条件：这个工作区只有一条通道，且它已经启动、还没有会话。
+      // 不能直接看 slices[workspace]——那条键可能已经被别的会话占用。
+      const ownedChannels = Object.keys(get().slices).filter(
+        (key) => get().slices[key]?.workspace === workspace
+      )
+      const reusable =
+        ownedChannels.length === 1 &&
+        get().slices[ownedChannels[0]]?.booted === true &&
+        !get().slices[ownedChannels[0]]?.session
+      const channel = reusable ? workspace : allocateChannel(workspace)
+      // 新通道的 init 是异步的，它自己会拉到模型列表；在那之前先用已有的，
+      // 否则新会话的模型芯片会短暂空着，看起来像“没加载模型”。
+      const knownModels = get().slices[ownedChannels[0]]?.models ?? []
+      const knownModel = get().slices[ownedChannels[0]]?.currentModel ?? null
+      patchSlice(channel, {
         session: null,
+        ...(knownModels.length > 0 && (get().slices[channel]?.models.length ?? 0) === 0
+          ? { models: knownModels, currentModel: knownModel }
+          : {}),
         messages: [],
         sessionLoading: true,
         approvals: [],
@@ -2254,15 +2670,21 @@ export const useAppStore = create<AppState>((set, get) => {
         modeId: mode.id,
         modeName: mode.name
       })
-      window.pi.send(workspace, {
-        type: 'new-session',
-        cwd: workspace,
-        tools: mode.tools,
-        all: mode.all,
-        auto: mode.auto,
-        modeId: mode.id,
-        modeName: mode.name
-      })
+      focusChannel(workspace, channel)
+      window.pi.send(
+        workspace,
+        {
+          type: 'new-session',
+          cwd: workspace,
+          tools: mode.tools,
+          all: mode.all,
+          auto: mode.auto,
+          modeId: mode.id,
+          modeName: mode.name
+        },
+        channel
+      )
+      if (!reusable) pruneChannels(workspace)
       if (isMobileWeb()) set({ sidebarCollapsed: true })
     },
 
@@ -2271,15 +2693,19 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ currentModeId: mode.id })
       void window.pi.updateSettings({ defaultModeId: mode.id })
       if (!workspace) return
-      patchSlice(workspace, { modeId: mode.id, modeName: mode.name })
-      window.pi.send(workspace, {
-        type: 'set-active-tools',
-        tools: mode.tools,
-        all: mode.all,
-        auto: mode.auto,
-        modeId: mode.id,
-        modeName: mode.name
-      })
+      patchSlice(currentChannelFor(), { modeId: mode.id, modeName: mode.name })
+      window.pi.send(
+        workspace,
+        {
+          type: 'set-active-tools',
+          tools: mode.tools,
+          all: mode.all,
+          auto: mode.auto,
+          modeId: mode.id,
+          modeName: mode.name
+        },
+        currentChannelFor()
+      )
     },
 
     openTools() {
@@ -2296,8 +2722,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = get().active
       if (!workspace) return
       // 手动勾选不再对应任何预设模式，标签显示「自定义」
-      patchSlice(workspace, { activeTools: tools, modeId: undefined, modeName: '自定义' })
-      window.pi.send(workspace, { type: 'set-active-tools', tools, modeName: '自定义' })
+      patchSlice(currentChannelFor(), { activeTools: tools, modeId: undefined, modeName: '自定义' })
+      window.pi.send(workspace, { type: 'set-active-tools', tools, modeName: '自定义' }, currentChannelFor())
     },
 
     saveMode(mode) {
@@ -2333,61 +2759,60 @@ export const useAppStore = create<AppState>((set, get) => {
     openSession(file) {
       const workspace = get().active
       if (!workspace) return false
-      const current = get().slices[workspace]?.session
-      // 当前会话本来就是用户正在看的页面，点它只需收起手机侧栏。
-      if (current?.file === file) {
+      // 打开会话不再被「当前会话还在跑」挡住：
+      // 会话已经挂着通道就直接切过去（它在后台继续跑），没挂才新开一条并行加载。
+      const plan = planChannelFor(workspace, file)
+      const channel = plan.channel
+      const currentChannel = channelFor(workspace) ?? primaryChannel(workspace)
+      const current = get().slices[currentChannel]?.session
+      if (!plan.created && current?.file === file) {
         rememberThreadUse(sessionKey(workspace, file))
         if (isMobileWeb()) set({ sidebarCollapsed: true })
         return true
-      }
-      if (get().slices[workspace]?.streaming) {
-        updateSlice(workspace, (slice) => ({
-          messages: [
-            ...slice.messages,
-            {
-              kind: 'notice' as const,
-              id: nextId('n'),
-              level: 'warn',
-              text: '当前会话正在运行，结束后再切换会话',
-              at: Date.now()
-            }
-          ]
-        }))
-        if (isMobileWeb()) set({ sidebarCollapsed: true })
-        return false
       }
       // 换会话前先存当前输入，再恢复目标会话的草稿
       saveDraft()
       // 当前是全新会话占位时，它的侧边栏不能被带进要打开的历史会话
       if (!current || current.draft) discardDraftPanel(workspace, current ?? null)
-      // 打开历史会话意味着放弃空白的新会话草稿；已经发过消息的条目保留
-      set((state) => ({
-        allSessions: state.allSessions.filter(
-          (item) => !(item.draft && item.cwd === workspace && (item.messageCount ?? 0) === 0)
-        )
-      }))
+      if (plan.created) {
+        // 打开历史会话意味着放弃空白的新会话草稿；已经发过消息的条目保留
+        set((state) => ({
+          allSessions: state.allSessions.filter(
+            (item) => !(item.draft && item.cwd === workspace && (item.messageCount ?? 0) === 0)
+          )
+        }))
+      }
       // 轨迹是「看这个会话」的临时视图，换会话就回到对话，
       // 否则会拿上一个会话的轨迹页去配新会话的内容
-      set({ editingMessage: null, mainView: 'chat' })
+      set({ editingMessage: null, mainView: 'chat', sessionTree: [], extensionUi: null })
       restoreDraftFor(workspace, file)
-      patchSlice(workspace, {
-        approvals: [],
-        modeId: undefined,
-        modeName: undefined,
-        sessionLoading: true,
-        queuedPrompts: []
-      })
-      const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
-      window.pi.send(workspace, {
-        type: 'open-session',
-        file,
-        tools: mode.tools,
-        all: mode.all,
-        auto: mode.auto,
-        modeId: mode.id,
-        modeName: mode.name
-      })
+      focusChannel(workspace, channel)
+      // 已在后台跑着的会话不重发 open-session：那会重建 host，把这一轮打断
+      if (plan.created) {
+        patchSlice(channel, {
+          approvals: [],
+          modeId: undefined,
+          modeName: undefined,
+          sessionLoading: true,
+          queuedPrompts: []
+        })
+        const mode = get().modes.find((item) => item.id === get().currentModeId) ?? PRESET_MODES[0]
+        window.pi.send(
+          workspace,
+          {
+            type: 'open-session',
+            file,
+            tools: mode.tools,
+            all: mode.all,
+            auto: mode.auto,
+            modeId: mode.id,
+            modeName: mode.name
+          },
+          channel
+        )
+      }
       rememberThreadUse(sessionKey(workspace, file))
+      if (plan.created) pruneChannels(workspace)
       if (isMobileWeb()) set({ sidebarCollapsed: true })
       return true
     },
@@ -2433,7 +2858,29 @@ export const useAppStore = create<AppState>((set, get) => {
       const refs = get().composerRefs
       if (!workspace) return
       if (!trimmed && refs.length === 0) return
-      const slice = get().slices[workspace]
+      // pi 的 ! / !! 直接执行 shell，不进入模型；引用块不参与这种命令
+      if (refs.length === 0 && /^!!?/.test(trimmed)) {
+        const excludeFromContext = trimmed.startsWith('!!')
+        const command = trimmed.slice(excludeFromContext ? 2 : 1).trim()
+        if (!command) return
+        writeDraft('', [])
+        get().runBashCommand(command, excludeFromContext)
+        return
+      }
+      // 扩展命令由 pi 直接执行，不会写入用户消息；不要先在本地伪造一条。
+      const extensionName = /^\/([^\s]+)/.exec(trimmed)?.[1]
+      if (
+        refs.length === 0 &&
+        extensionName &&
+        (get().settings?.customCommands ?? []).some(
+          (command) => command.kind === 'extension' && command.name === extensionName
+        )
+      ) {
+        writeDraft('', [])
+        window.pi.send(workspace, { type: 'prompt', text: trimmed }, currentChannelFor())
+        return
+      }
+      const slice = currentSlice()
       if (!slice) return
       const { payload, displayText } = buildPrompt(trimmed, refs)
       const editing = get().editingMessage
@@ -2449,7 +2896,7 @@ export const useAppStore = create<AppState>((set, get) => {
           at: Date.now(),
           ...(refs.length > 0 ? { refs } : {})
         }
-        updateSlice(workspace, (s) => ({
+        updateSlice(currentChannelFor(), (s) => ({
           messages: [...keep, userItem],
           errorText: null,
           streaming: false,
@@ -2468,16 +2915,20 @@ export const useAppStore = create<AppState>((set, get) => {
         }))
         set({ editingMessage: null })
         writeDraft('', [])
-        window.pi.send(workspace, {
-          type: 'prompt',
-          ...payload,
-          ...(editing.entryId ? { editEntryId: editing.entryId } : { replaceLast: true })
-        })
+        window.pi.send(
+          workspace,
+          {
+            type: 'prompt',
+            ...payload,
+            ...(editing.entryId ? { editEntryId: editing.entryId } : { replaceLast: true })
+          },
+          currentChannelFor()
+        )
         return
       }
       // 运行中按 Enter：先排进消息队列，不打断当前这一轮
       if (slice.streaming) {
-        updateSlice(workspace, (s) => ({
+        updateSlice(currentChannelFor(), (s) => ({
           queuedPrompts: [
             ...s.queuedPrompts,
             { id: nextId('q'), text: trimmed, refs, at: Date.now() }
@@ -2493,7 +2944,7 @@ export const useAppStore = create<AppState>((set, get) => {
     removeQueuedPrompt(id) {
       const workspace = get().active
       if (!workspace) return
-      updateSlice(workspace, (s) => ({
+      updateSlice(currentChannelFor(), (s) => ({
         queuedPrompts: s.queuedPrompts.filter((item) => item.id !== id)
       }))
     },
@@ -2501,9 +2952,9 @@ export const useAppStore = create<AppState>((set, get) => {
     editQueuedPrompt(id) {
       const workspace = get().active
       if (!workspace) return
-      const item = get().slices[workspace]?.queuedPrompts.find((entry) => entry.id === id)
+      const item = currentSlice()?.queuedPrompts.find((entry) => entry.id === id)
       if (!item) return
-      updateSlice(workspace, (s) => ({
+      updateSlice(currentChannelFor(), (s) => ({
         queuedPrompts: s.queuedPrompts.filter((entry) => entry.id !== id)
       }))
       writeDraft(item.text, item.refs)
@@ -2513,10 +2964,10 @@ export const useAppStore = create<AppState>((set, get) => {
     sendQueuedPromptNow(id) {
       const workspace = get().active
       if (!workspace) return
-      const slice = get().slices[workspace]
+      const slice = currentSlice()
       const item = slice?.queuedPrompts.find((entry) => entry.id === id)
       if (!item) return
-      updateSlice(workspace, (s) => ({
+      updateSlice(currentChannelFor(), (s) => ({
         queuedPrompts: s.queuedPrompts.filter((entry) => entry.id !== id)
       }))
       // 运行中立即发送 = 引导，插入当前这一轮；空闲时就是普通发送
@@ -2541,7 +2992,7 @@ export const useAppStore = create<AppState>((set, get) => {
     panelKey() {
       const workspace = get().active
       if (!workspace) return ''
-      const session = get().slices[workspace]?.session
+      const session = currentSlice()?.session
       return panelKeyOf(workspace, session?.file ?? session?.id)
     },
 
@@ -2899,6 +3350,147 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setMainView(view) {
       set({ mainView: view, ...(view === 'subagents' ? {} : { subagentFocusRunId: null }) })
+      if (view === 'tree') get().loadSessionTree()
+    },
+
+    runBashCommand(command, excludeFromContext) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'run-bash', command, excludeFromContext }, currentChannelFor())
+    },
+
+    respondExtensionUi(value) {
+      const request = get().extensionUi
+      if (!request) return
+      // 扩展弹窗属于发起它的那条通道，回答必须发回同一条，否则会落到别的会话
+      window.pi.send(
+        request.workspace,
+        { type: 'extension-ui-response', id: request.id, value },
+        request.channel ?? undefined
+      )
+      set({ extensionUi: null })
+    },
+
+    loadSessionTree() {
+      const workspace = get().active
+      if (!workspace) return
+      set({ sessionTreeLoading: true })
+      window.pi.send(workspace, { type: 'session-tree' }, currentChannelFor())
+    },
+
+    navigateTree(entryId, summarize = true) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ mainView: 'chat', sessionTreeLoading: true })
+      window.pi.send(workspace, { type: 'navigate-tree', entryId, summarize }, currentChannelFor())
+    },
+
+    exportSession(format) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'export-session', format }, currentChannelFor())
+    },
+
+    async importSession() {
+      const workspace = get().active
+      if (!workspace) return
+      const files = await window.pi.pickRefFiles()
+      const file = files.find((item) => item.path && /\.jsonl$/i.test(item.path))
+      if (!file?.path) {
+        if (files.length > 0) alert(get().locale === 'en' ? 'Pick a .jsonl session file.' : '请选择 .jsonl 会话文件。')
+        return
+      }
+      window.pi.send(workspace, { type: 'import-session', file: file.path })
+    },
+
+    setProjectTrust(trusted) {
+      const workspace = get().active
+      if (!workspace) return
+      set((state) => ({ projectTrust: state.projectTrust ? { ...state.projectTrust, trusted } : null }))
+      window.pi.send(workspace, { type: 'set-project-trust', trusted }, currentChannelFor())
+    },
+
+    startLogin(provider, authType) {
+      const workspace = get().active
+      if (!workspace) return
+      set({
+        authFlow: {
+          id: `local-${Date.now()}`,
+          kind: 'provider',
+          target: provider,
+          label: provider,
+          phase: 'running'
+        }
+      })
+      window.pi.send(workspace, { type: 'login-start', provider, authType }, currentChannelFor())
+    },
+
+    respondAuthPrompt(value) {
+      const workspace = get().active
+      const prompt = get().authFlow?.prompt
+      if (!workspace || !prompt) return
+      window.pi.send(workspace, { type: 'auth-prompt-response', id: prompt.id, value }, currentChannelFor())
+      set((state) =>
+        state.authFlow
+          ? { authFlow: { ...state.authFlow, phase: 'running', prompt: undefined } }
+          : {}
+      )
+    },
+
+    cancelAuth() {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'auth-cancel' }, currentChannelFor())
+      set((state) =>
+        state.authFlow ? { authFlow: { ...state.authFlow, phase: 'cancelled', prompt: undefined } } : {}
+      )
+    },
+
+    dismissAuthFlow() {
+      set({ authFlow: null })
+    },
+
+    logoutProvider(provider) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'logout-provider', provider }, currentChannelFor())
+    },
+
+    loginMcp(name) {
+      const workspace = get().active
+      if (!workspace) return
+      set({
+        authFlow: {
+          id: `mcp-${Date.now()}`,
+          kind: 'mcp',
+          target: name,
+          label: name,
+          phase: 'running'
+        }
+      })
+      window.pi.send(workspace, { type: 'mcp-login', name }, currentChannelFor())
+    },
+
+    logoutMcp(name) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'mcp-logout', name }, currentChannelFor())
+    },
+
+    reconnectMcp(name) {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'mcp-reconnect', name }, currentChannelFor())
+    },
+
+    shareSession() {
+      const workspace = get().active
+      if (!workspace) return
+      window.pi.send(workspace, { type: 'share-session' }, currentChannelFor())
+    },
+
+    dismissShareResult() {
+      set({ shareResult: null })
     },
 
     openSubagentRun(runId) {
@@ -3059,13 +3651,13 @@ export const useAppStore = create<AppState>((set, get) => {
     editUserMessage(itemId) {
       const workspace = get().active
       if (!workspace) return
-      const slice = get().slices[workspace]
+      const slice = currentSlice()
       const item = slice?.messages.find((message) => message.kind === 'user' && message.id === itemId)
       if (!item || item.kind !== 'user') return
-      if (slice.streaming) {
+      if (slice?.streaming) {
         set({ suppressRunEnd: true })
         get().abort()
-        patchSlice(workspace, {
+        patchSlice(currentChannelFor(), {
           streaming: false,
           liveText: '',
           liveThinking: '',
@@ -3144,7 +3736,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     fetchContextDetails() {
       const workspace = get().active
-      if (workspace) window.pi.send(workspace, { type: 'context-details' })
+      if (workspace) window.pi.send(workspace, { type: 'context-details' }, currentChannelFor())
     },
 
     requestSettings() {
@@ -3156,7 +3748,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const workspace = get().active
       if (!workspace) return
       set({ sessionsLoaded: false })
-      patchSlice(workspace, { sessionsLoading: true, sessionsError: null })
+      patchSlice(currentChannelFor(), { sessionsLoading: true, sessionsError: null })
       window.pi.send(workspace, { type: 'list-sessions' })
     },
 
@@ -3175,7 +3767,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     branchSession(entryId) {
       const workspace = get().active
-      if (workspace) window.pi.send(workspace, { type: 'branch-session', entryId })
+      if (workspace) window.pi.send(workspace, { type: 'branch-session', entryId }, currentChannelFor())
     },
 
     abort() {
@@ -3190,7 +3782,15 @@ export const useAppStore = create<AppState>((set, get) => {
       // 审批属于发起它的工作区，不能跟着“当前激活的工作区”走
       const target = workspace ?? get().active
       if (!target) return
-      window.pi.send(target, { type: 'approval', requestId, decision })
+      // 审批也要回到发起它的通道：同项目里另一个会话可能停着同样的工具请求
+      const owner = Object.values(get().slices).find((slice) =>
+        slice.approvals.some((item) => item.requestId === requestId)
+      )
+      const channel =
+        owner && owner.workspace === target
+          ? Object.keys(get().slices).find((key) => get().slices[key] === owner)
+          : currentChannelFor()
+      window.pi.send(target, { type: 'approval', requestId, decision }, channel)
       updateSlice(target, (s) => ({
         approvals: s.approvals.filter((item) => item.requestId !== requestId)
       }))
@@ -3199,41 +3799,51 @@ export const useAppStore = create<AppState>((set, get) => {
     setModel(model) {
       const workspace = get().active
       if (!workspace) return
-      patchSlice(workspace, { currentModel: model })
-      window.pi.send(workspace, { type: 'set-model', provider: model.provider, modelId: model.id })
+      patchSlice(currentChannelFor(), { currentModel: model })
+      window.pi.send(workspace, { type: 'set-model', provider: model.provider, modelId: model.id }, currentChannelFor())
       // 设置面板里的“当前会话/默认”标记要立刻跟上
       set((state) => ({
         settings: state.settings ? { ...state.settings, currentModel: model } : state.settings
       }))
     },
 
+    cycleModel(direction = 1) {
+      const workspace = get().active
+      if (!workspace) return
+      const slice = currentSlice()
+      const list = slice?.models ?? []
+      if (list.length < 2) return
+      const next = nextModel(list, slice?.currentModel, direction)
+      if (next) get().setModel(next)
+    },
+
     setThinking(level) {
       const workspace = get().active
       if (!workspace) return
-      patchSlice(workspace, { thinking: level })
-      window.pi.send(workspace, { type: 'set-thinking', level })
+      patchSlice(currentChannelFor(), { thinking: level })
+      window.pi.send(workspace, { type: 'set-thinking', level }, currentChannelFor())
     },
 
     setPermission(mode) {
       const workspace = get().active
       if (!workspace) return
-      patchSlice(workspace, { permission: mode })
-      window.pi.send(workspace, { type: 'set-permission', mode })
+      patchSlice(currentChannelFor(), { permission: mode })
+      window.pi.send(workspace, { type: 'set-permission', mode }, currentChannelFor())
     },
 
     renameSession(name) {
       const workspace = get().active
       if (!workspace) return
-      const slice = get().slices[workspace]
+      const slice = currentSlice()
       if (!slice?.session) return
       const trimmed = name.trim()
-      updateSlice(workspace, (s) => ({
+      updateSlice(currentChannelFor(), (s) => ({
         session: s.session ? { ...s.session, name: trimmed || undefined } : null,
         sessions: s.sessions.map((item) =>
           item.file === s.session?.file ? { ...item, name: trimmed || undefined } : item
         )
       }))
-      window.pi.send(workspace, { type: 'set-session-name', name: trimmed })
+      window.pi.send(workspace, { type: 'set-session-name', name: trimmed }, currentChannelFor())
     },
 
     renameSessionFile(file, name) {
@@ -3414,7 +4024,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!workspace) return
       const defaultModel = { provider: model.provider, modelId: model.id }
       window.pi.send(workspace, { type: 'set-default-model', provider: model.provider, modelId: model.id })
-      patchSlice(workspace, { currentModel: model })
+      patchSlice(currentChannelFor(), { currentModel: model })
       set((state) => ({
         settings: state.settings
           ? { ...state.settings, defaultModel, currentModel: model }
@@ -3482,6 +4092,13 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!workspace) return
       set({ settingsBusy: true })
       window.pi.send(workspace, { type: 'add-model', ...input })
+    },
+
+    discoverModels(input) {
+      const workspace = get().active
+      if (!workspace) return
+      set({ modelDiscovery: { loading: true, models: null } })
+      window.pi.send(workspace, { type: 'discover-models', ...input }, currentChannelFor())
     },
 
     addProvider(input) {
@@ -3575,9 +4192,43 @@ export const useAppStore = create<AppState>((set, get) => {
   }
 })
 
-/** 订阅当前工作区的数据切片；组件不关心底层按工作区的存储结构 */
+/**
+ * 按当前显示通道取切片。组件不要直接写 state.slices[state.active]：
+ * 一个工作区可以同时挂多条通道，那个键不一定是用户正在看的那条。
+ */
+export function currentWorkspaceSlice(state: AppState): WsSlice | undefined {
+  const workspace = state.active
+  if (!workspace) return undefined
+  const channel = state.activeChannels[workspace] ?? workspace
+  const direct = state.slices[channel]
+  if (direct) return direct
+  return Object.values(state.slices).find((slice) => slice.workspace === workspace)
+}
+
+/**
+ * 订阅当前工作区正在显示的那条通道。
+ * 一个工作区可以同时挂多条通道（每个会话一条），这里永远只取用户当前看着的那条。
+ */
 export function useWorkspace(): WsSlice {
-  return useAppStore((state) => (state.active ? state.slices[state.active] ?? EMPTY_SLICE : EMPTY_SLICE))
+  return useAppStore((state) => {
+    const workspace = state.active
+    if (!workspace) return EMPTY_SLICE
+    const channel = state.activeChannels[workspace]
+    const slice = channel ? state.slices[channel] : undefined
+    if (slice) return slice
+    // 没有登记当前通道时退回该工作区的第一条
+    const first = Object.entries(state.slices).find(([, item]) => item.workspace === workspace)
+    return first?.[1] ?? EMPTY_SLICE
+  })
+}
+
+/** 当前显示的通道键；给需要按通道发命令的组件用 */
+export function useActiveChannel(): string | null {
+  return useAppStore((state) => {
+    const workspace = state.active
+    if (!workspace) return null
+    return state.activeChannels[workspace] ?? null
+  })
 }
 
 export const workspaceName = (workspace: string | null): string => basename(workspace)
@@ -3617,7 +4268,7 @@ export function isLookingAt(workspace: string, file: string | null): boolean {
   if (!file) return false
   const state = useAppStore.getState()
   if (state.active !== workspace) return false
-  if (state.slices[workspace]?.session?.file !== file) return false
+  if (state.slices[state.activeChannels[workspace] ?? workspace]?.session?.file !== file) return false
   return !document.hidden && document.hasFocus()
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { isMobileWeb, useAppStore, workspaceName } from '../store/app-store'
+import { currentWorkspaceSlice, isMobileWeb, useAppStore, workspaceName } from '../store/app-store'
 import { fuzzyMatch, normalizeQuery } from '../lib/fuzzy-match'
 import { Icon } from './Icon'
 
@@ -68,7 +68,7 @@ export function CommandPalette({
   onClose: () => void
 }): ReactElement | null {
   const currentSession = useAppStore((state) =>
-    state.active ? state.slices[state.active]?.session ?? null : null
+    state.active ? currentWorkspaceSlice(state)?.session ?? null : null
   )
   const settingsOpen = useAppStore((state) => state.settingsOpen)
   const allSessions = useAppStore((state) => state.allSessions)
@@ -103,9 +103,10 @@ export function CommandPalette({
   const runningSessions = useAppStore(
     useShallow((state) => {
       const keys: string[] = []
-      for (const [path, slice] of Object.entries(state.slices)) {
+      for (const slice of Object.values(state.slices)) {
         const id = slice.session?.file ?? slice.session?.id
-        if (slice.streaming && id) keys.push(`${path}\u0000${id}`)
+        // 切片键是通道，会话键必须用切片记下的工作区拼
+        if (slice.streaming && id) keys.push(`${slice.workspace}\u0000${id}`)
       }
       return keys
     })
@@ -139,6 +140,7 @@ export function CommandPalette({
         hint: '显示主对话视图',
         icon: 'message',
         group: '视图',
+        shortcut: '⌘⇧1',
         run: () => state.setMainView('chat')
       },
       {
@@ -147,7 +149,65 @@ export function CommandPalette({
         hint: '查看本会话执行轨迹',
         icon: 'thought',
         group: '视图',
+        shortcut: '⌘⇧2',
         run: () => state.setMainView('trace')
+      },
+      {
+        id: 'session-tree',
+        label: '查看会话树',
+        hint: '回到任意一条消息继续，保留旧分支',
+        icon: 'git-branch',
+        group: '视图',
+        run: () => state.setMainView('tree')
+      },
+      {
+        id: 'export-html',
+        label: '导出会话为 HTML',
+        hint: '保存到下载目录，便于分享只读记录',
+        icon: 'file',
+        group: '操作',
+        run: () => state.exportSession('html')
+      },
+      {
+        id: 'export-jsonl',
+        label: '导出会话为 JSONL',
+        hint: '保存当前分支的原始会话记录',
+        icon: 'file',
+        group: '操作',
+        run: () => state.exportSession('jsonl')
+      },
+      {
+        id: 'import-session',
+        label: '导入会话',
+        hint: '选择 .jsonl 会话文件并打开',
+        icon: 'plus',
+        group: '操作',
+        run: () => void state.importSession()
+      },
+      {
+        id: 'share-session',
+        label: '分享会话',
+        hint: '上传到 Radius，或创建私有 Gist',
+        icon: 'globe',
+        group: '操作',
+        run: () => state.shareSession()
+      },
+      {
+        id: 'login-provider',
+        label: '登录供应商',
+        hint: '使用账号或 API Key 登录模型供应商',
+        icon: 'shield',
+        group: '设置',
+        run: () => state.openSettings('models')
+      },
+      {
+        id: 'cycle-model',
+        label: '切换下一个模型',
+        hint: '在已启用的模型之间循环',
+        icon: 'cpu',
+        group: '模型',
+        shortcut: '⌘⇧M',
+        run: () => state.cycleModel(1)
       },
       {
         id: 'tasks',
@@ -155,6 +215,7 @@ export function CommandPalette({
         hint: '查看计划与待办进度',
         icon: 'list',
         group: '视图',
+        shortcut: '⌘⇧5',
         run: () => state.setMainView('tasks')
       },
       {
@@ -163,14 +224,16 @@ export function CommandPalette({
         hint: '管理应用打开时自动执行的任务',
         icon: 'clock',
         group: '视图',
+        shortcut: '⌘⇧6',
         run: () => state.setMainView('scheduled')
       },
       {
         id: 'artifacts',
         label: '切换到产物',
         hint: '查看本会话改动文件',
-        icon: 'box',
+        icon: 'layers',
         group: '视图',
+        shortcut: '⌘⇧4',
         run: () => state.setMainView('artifacts')
       },
       {
@@ -179,6 +242,7 @@ export function CommandPalette({
         hint: '查看子代理运行状态',
         icon: 'users',
         group: '视图',
+        shortcut: '⌘⇧3',
         run: () => state.setMainView('subagents')
       },
       {

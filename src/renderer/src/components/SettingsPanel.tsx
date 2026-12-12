@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import type {
   ArchivedSession,
   CompactStrategy,
+  DiscoveredModelInfo,
   McpServerInfo,
   ModelInfo,
   ProviderInfo,
@@ -475,10 +476,70 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
   const updateModel = useAppStore((state) => state.updateModel)
   const updateProvider = useAppStore((state) => state.updateProvider)
   const removeProvider = useAppStore((state) => state.removeProvider)
+  const startLogin = useAppStore((state) => state.startLogin)
+  const logoutProvider = useAppStore((state) => state.logoutProvider)
   const busy = useAppStore((state) => state.settingsBusy)
   const defaultModel = snapshot.defaultModel
   const [query, setQuery] = useState('')
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
+  const discoverModels = useAppStore((state) => state.discoverModels)
+  const discovery = useAppStore((state) => state.modelDiscovery)
+
+  /** 勾选/取消一个自动发现的模型：直接同步到下面的模型表单 */
+  const toggleDiscovered = (model: DiscoveredModelInfo): void => {
+    setNewProviderModels((items) => {
+      const exists = items.some((item) => item.id === model.id)
+      if (exists) {
+        const next = items.filter((item) => item.id !== model.id)
+        // 允许删空；提交校验会提示「至少添加一个模型」
+        return next.length > 0 ? next : [emptyModelForm()]
+      }
+      // 表单里还全是空行时，直接replace掉，避免留下空白行
+      const filled = items.filter((item) => item.id.trim())
+      return [
+        ...filled,
+        {
+          id: model.id,
+          name: model.name ?? '',
+          contextWindow: model.contextWindow ? String(model.contextWindow) : '',
+          maxTokens: model.maxTokens ? String(model.maxTokens) : '',
+          reasoning: true
+        }
+      ]
+    })
+  }
+
+  const selectAllDiscovered = (): void => {
+    const found = discovery.models ?? []
+    setNewProviderModels(
+      found.map((model) => ({
+        id: model.id,
+        name: model.name ?? '',
+        contextWindow: model.contextWindow ? String(model.contextWindow) : '',
+        maxTokens: model.maxTokens ? String(model.maxTokens) : '',
+        reasoning: true
+      }))
+    )
+  }
+
+  const clearDiscovery = (): void => {
+    setNewProviderModels([emptyModelForm()])
+  }
+
+  const pickerScrollRef = useRef<HTMLDivElement | null>(null)
+  /** 把分组标题滚到可见区顶部，45 个卡片不用一路滚到底 */
+  const scrollToSection = (section: string): void => {
+    const root = pickerScrollRef.current
+    const target = root?.querySelector(`[data-section="${section}"]`)
+    if (!root || !target) return
+    root.scrollTo({ top: (target as HTMLElement).offsetTop - root.offsetTop - 8, behavior: 'smooth' })
+  }
+
+  /** 当前展开「更多」菜单的供应商 id */
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  /** 更多菜单的屏幕坐标：.session-menu 是 fixed 定位 */
+  const [menuAt, setMenuAt] = useState<{ top: number; left: number } | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const [editingProvider, setEditingProvider] = useState<string | null>(null)
   const [providerForm, setProviderForm] = useState({ api: 'openai-completions', baseUrl: '', apiKey: '' })
   const [addingTo, setAddingTo] = useState<string | null>(null)
@@ -493,9 +554,29 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
   } | null>(null)
   const [showNewProvider, setShowNewProvider] = useState(false)
   const [newProvider, setNewProvider] = useState({ id: '', api: 'openai-completions', baseUrl: '', apiKey: '' })
+  const [addProviderMode, setAddProviderMode] = useState<'login' | 'custom'>('login')
+  const [authProviderId, setAuthProviderId] = useState('')
+  const [providerQuery, setProviderQuery] = useState('')
   const [newProviderModels, setNewProviderModels] = useState([
     { id: '', name: '', contextWindow: '', maxTokens: '', reasoning: true }
   ])
+
+  useEffect(() => {
+    if (!menuFor) return
+    const onDown = (event: MouseEvent): void => {
+      if (menuRef.current?.contains(event.target as Node)) return
+      setMenuFor(null)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenuFor(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuFor])
 
   const emptyModelForm = (): { id: string; name: string; contextWindow: string; maxTokens: string; reasoning: boolean } => ({
     id: '',
@@ -512,6 +593,69 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
         (!query.trim() ||
           `${model.name} ${model.id}`.toLowerCase().includes(query.trim().toLowerCase()))
     )
+
+  const configuredAuthProviders = snapshot.authProviders.filter(
+    (provider) => provider.configured || provider.unresolved
+  )
+  const providerAuthById = new Map(
+    snapshot.authProviders.map((provider) => [provider.id, provider])
+  )
+  const extraAuthProviders = configuredAuthProviders.filter(
+    (provider) => !snapshot.providers.some((item) => item.id === provider.id)
+  )
+  const selectedAuthProvider = snapshot.authProviders.find(
+    (provider) => provider.id === authProviderId
+  )
+  const filteredAuthProviders = useMemo(() => {
+    const needle = providerQuery.trim().toLowerCase()
+    if (!needle) return snapshot.authProviders
+    return snapshot.authProviders.filter((provider) =>
+      `${provider.name} ${provider.id}`.toLowerCase().includes(needle)
+    )
+  }, [snapshot.authProviders, providerQuery])
+  const subscriptionProviders = filteredAuthProviders.filter((provider) =>
+    provider.methods.some((method) => method.type === 'oauth')
+  )
+  const apiKeyProviders = filteredAuthProviders.filter((provider) =>
+    provider.methods.some((method) => method.type === 'api_key') &&
+    !provider.methods.some((method) => method.type === 'oauth')
+  )
+  const customProviderMatches =
+    !providerQuery.trim() ||
+    'custom 自定义 endpoint 兼容'.toLowerCase().includes(providerQuery.trim().toLowerCase())
+  const providerModelCount = (providerId: string): number =>
+    snapshot.models.filter((model) => model.provider === providerId).length
+
+  const openProviderLogin = (providerId = ''): void => {
+    setAddProviderMode('login')
+    setAuthProviderId(providerId)
+    setProviderQuery('')
+    setShowNewProvider(true)
+  }
+
+  const openAddProvider = (): void => openProviderLogin()
+
+  const openCustomProvider = (): void => {
+    setAddProviderMode('custom')
+    setAuthProviderId('')
+    setProviderQuery('')
+    setShowNewProvider(true)
+  }
+
+  const loginSelectedProvider = (authType: 'oauth' | 'api_key'): void => {
+    if (!selectedAuthProvider) return
+    startLogin(selectedAuthProvider.id, authType)
+    setShowNewProvider(false)
+  }
+
+  /** 只删 apiKey，保留供应商与模型；地址和模型还能继续用环境变量或重新填 key */
+  const clearProviderApiKey = (providerId: string): void => {
+    const ok = window.confirm(
+      `从 models.json 中删除 ${providerId} 的 apiKey？\n供应商和模型配置会保留，之后可以重新填写。`
+    )
+    if (!ok) return
+    updateProvider(providerId, { apiKey: '' })
+  }
 
   const startEditProvider = (provider: ProviderInfo): void => {
     setEditingProvider(provider.id)
@@ -546,8 +690,28 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
     setAddingTo(null)
   }
 
+  /** 新建供应商的前置条件缺失时，说清楚差什么，而不是静默无反应 */
+  const newProviderIssue = ((): string | null => {
+    const id = newProvider.id.trim()
+    if (!id) return '请填写供应商 id'
+    if (!/^[A-Za-z0-9._-]+$/.test(id)) return '供应商 id 只能包含字母、数字、点、下划线和短横线'
+    if (snapshot.providers.some((item) => item.id === id)) return `供应商 ${id} 已存在`
+    const baseUrl = newProvider.baseUrl.trim()
+    if (!baseUrl) return '请填写 baseUrl'
+    // 这里就是最常见的错误来源：地址少了协议头，写进配置后请求必然失败
+    if (!/^https?:\/\/[^\s]+$/i.test(baseUrl)) return 'baseUrl 需要以 http:// 或 https:// 开头'
+    const models = newProviderModels.filter((model) => model.id.trim())
+    if (models.length === 0) return '至少添加一个模型 id'
+    const duplicate = models
+      .map((model) => model.id.trim())
+      .find((id, index, list) => list.indexOf(id) !== index)
+    if (duplicate) return `模型 ${duplicate} 重复`
+    return null
+  })()
+
   const createProvider = (): void => {
     const models = newProviderModels.filter((model) => model.id.trim())
+    if (newProviderIssue) return
     if (!newProvider.id.trim() || !newProvider.baseUrl.trim() || models.length === 0) return
     addProvider({
       provider: newProvider.id.trim(),
@@ -574,7 +738,7 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
         hint={`${snapshot.providers.length} 个供应商 · ${snapshot.models.length} 个模型 · 开关控制模型是否出现在选择器`}
         action={
           <div className="settings-actions">
-            <button className="settings-ghost" type="button" onClick={() => setShowNewProvider(true)}>
+            <button className="settings-ghost" type="button" onClick={openAddProvider}>
               添加供应商
             </button>
             <button className="settings-ghost" type="button" onClick={() => openPath(snapshot.paths.models)}>
@@ -584,63 +748,437 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
         }
       />
 
+      {extraAuthProviders.length > 0 ? (
+        <>
+          <div className="settings-subhead">账户与登录</div>
+          <div className="settings-list">
+            {extraAuthProviders.map((provider) => (
+              <div className="settings-row" key={`auth-${provider.id}`}>
+                <div className="settings-row-main">
+                  <div className="settings-row-title">
+                    <ProviderIcon provider={provider.id} size={14} />
+                    {provider.name}
+                    {provider.configured ? (
+                      <span className="tag is-accent">
+                        {provider.credentialType === 'oauth' ? '账号已登录' : 'API Key 已保存'}
+                      </span>
+                    ) : provider.unresolved ? (
+                      <span className="tag is-warn">凭据无法解析</span>
+                    ) : (
+                      <span className="tag is-warn">未登录</span>
+                    )}
+                  </div>
+                  <div className="settings-row-sub mono">
+                    {provider.id}
+                    {provider.source ? ` · ${provider.source}` : ''}
+                  </div>
+                </div>
+                <div className="settings-actions">
+                  {provider.methods.map((method) => (
+                    <button
+                      key={method.type}
+                      className="settings-ghost"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => startLogin(provider.id, method.type)}
+                    >
+                      {method.type === 'oauth' ? method.label : '填写 API Key'}
+                    </button>
+                  ))}
+                  {provider.configured ? (
+                    <button
+                      className="settings-ghost is-danger"
+                      type="button"
+                      disabled={busy}
+                      title="清除本机保存的登录凭据，环境变量和 models.json 不变"
+                      onClick={() => logoutProvider(provider.id)}
+                    >
+                      退出登录
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
+
       {showNewProvider ? (
         <div className="modal-overlay" onMouseDown={(event) => event.target === event.currentTarget && setShowNewProvider(false)}>
-          <div className="modal add-modal" role="dialog" aria-label="添加供应商">
+          <div
+            className={`modal add-modal add-provider-modal ${
+              addProviderMode === 'login' && !selectedAuthProvider ? '' : 'is-compact'
+            }`}
+            role="dialog"
+            aria-label="添加供应商"
+          >
             <div className="modal-head">
               <span className="modal-title">添加供应商</span>
               <button className="icon-button" type="button" title="关闭" onClick={() => setShowNewProvider(false)}>
                 <Icon name="x" size={14} />
               </button>
             </div>
-            <div className="add-modal-body">
-              <div className="settings-add-panel">
-                <div className="settings-form-grid">
-                  <input className="settings-input" placeholder="provider，如 magpie" value={newProvider.id} onChange={(event) => setNewProvider({ ...newProvider, id: event.target.value })} />
-                  <input className="settings-input is-wide" placeholder="baseUrl，如 https://api.example.com/v1" value={newProvider.baseUrl} onChange={(event) => setNewProvider({ ...newProvider, baseUrl: event.target.value })} />
-                  <select className="settings-input is-select" value={newProvider.api} onChange={(event) => setNewProvider({ ...newProvider, api: event.target.value })}>
-                    <option value="openai-completions">openai-completions</option>
-                    <option value="openai-responses">openai-responses</option>
-                    <option value="anthropic-messages">anthropic-messages</option>
-                    <option value="google-generative-ai">google-generative-ai</option>
-                  </select>
-                  <input className="settings-input" placeholder="apiKey（可选）" value={newProvider.apiKey} onChange={(event) => setNewProvider({ ...newProvider, apiKey: event.target.value })} />
-                  <div className="settings-form-divider">模型列表</div>
-                  {newProviderModels.map((model, index) => (
-                    <div className="provider-model-form" key={index}>
-                      <div className="settings-form-grid">
-                        <input className="settings-input" placeholder="模型 id，如 deepseek-v4" value={model.id} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, id: event.target.value } : item))} />
-                        <input className="settings-input" placeholder="显示名称（可选）" value={model.name} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} />
-                        <input className="settings-input" type="number" placeholder="上下文窗口（可选）" value={model.contextWindow} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, contextWindow: event.target.value } : item))} />
-                        <input className="settings-input" type="number" placeholder="最大输出（可选）" value={model.maxTokens} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, maxTokens: event.target.value } : item))} />
-                        <label className="settings-check">
-                          <input type="checkbox" checked={model.reasoning} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, reasoning: event.target.checked } : item))} />
-                          推理模型
-                        </label>
+            <div className="add-modal-body provider-picker-body">
+              <div className="settings-add-panel provider-add-panel">
+                {addProviderMode === 'login' ? (
+                  selectedAuthProvider ? (
+                    <div className="provider-login-detail">
+                      <button
+                        className="provider-back"
+                        type="button"
+                        onClick={() => setAuthProviderId('')}
+                      >
+                        <Icon name="chevron-left" size={12} />
+                        所有供应商
+                      </button>
+                      <div className="provider-detail-head">
+                        <span className="provider-card-icon is-large">
+                          <ProviderIcon provider={selectedAuthProvider.id} size={34} />
+                        </span>
+                        <div className="provider-detail-copy">
+                          <h3>{selectedAuthProvider.name}</h3>
+                          <p className="mono">{selectedAuthProvider.id}</p>
+                        </div>
+                        {selectedAuthProvider.configured ? (
+                          <span className="tag is-accent">
+                            {selectedAuthProvider.credentialType === 'oauth'
+                              ? '账号已登录'
+                              : 'API Key 已保存'}
+                          </span>
+                        ) : (
+                          <span className="tag is-warn">未登录</span>
+                        )}
                       </div>
-                      {newProviderModels.length > 1 ? (
-                        <div className="provider-model-form-head">
+                      <p className="settings-form-hint">
+                        凭据只保存在本机，不会写入项目配置。
+                      </p>
+                      <div className="provider-method-list">
+                        {selectedAuthProvider.methods.map((method) => (
                           <button
-                            className="settings-ghost is-danger"
+                            key={method.type}
+                            className="provider-method"
                             type="button"
-                            onClick={() => setNewProviderModels((items) => items.filter((_, itemIndex) => itemIndex !== index))}
+                            disabled={busy}
+                            onClick={() => loginSelectedProvider(method.type)}
                           >
-                            移除
+                            <span className="provider-method-icon">
+                              <Icon name={method.type === 'oauth' ? 'key' : 'terminal'} size={15} />
+                            </span>
+                            <span className="provider-method-main">
+                              <span className="provider-method-name">
+                                {method.type === 'oauth'
+                                  ? method.label || '用账号登录'
+                                  : '填写 API Key'}
+                              </span>
+                              <span className="provider-method-hint">
+                                {method.type === 'oauth'
+                                  ? '在浏览器里完成授权，适合已有订阅'
+                                  : '直接粘贴密钥，适合按量计费'}
+                              </span>
+                            </span>
+                            <Icon name="chevron-right" size={12} />
                           </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="provider-picker">
+                      <label className="provider-search">
+                        <Icon name="search" size={16} />
+                        <input
+                          placeholder="搜索供应商…"
+                          value={providerQuery}
+                          autoFocus
+                          onChange={(event) => setProviderQuery(event.target.value)}
+                        />
+                        {providerQuery ? (
+                          <button
+                            className="provider-search-clear"
+                            type="button"
+                            aria-label="清空搜索"
+                            onClick={() => setProviderQuery('')}
+                          >
+                            <Icon name="x" size={12} />
+                          </button>
+                        ) : null}
+                      </label>
+
+                      {/* 45 个供应商滚起来很长：没搜索时给一排分组锚点 */}
+                      {!providerQuery.trim() ? (
+                        <div className="provider-picker-jump">
+                          {subscriptionProviders.length > 0 ? (
+                            <button type="button" onClick={() => scrollToSection('subscription')}>
+                              订阅服务
+                              <span>{subscriptionProviders.length}</span>
+                            </button>
+                          ) : null}
+                          {apiKeyProviders.length > 0 ? (
+                            <button type="button" onClick={() => scrollToSection('apikey')}>
+                              API Key
+                              <span>{apiKeyProviders.length}</span>
+                            </button>
+                          ) : null}
                         </div>
                       ) : null}
+
+                      <div className="provider-picker-scroll" ref={pickerScrollRef}>
+                        {customProviderMatches ? (
+                          <section className="provider-picker-section">
+                            {/* 自定义是个「新建」动作，不该占一整个卡片位；一行入口就够 */}
+                            <button
+                              className="provider-custom-row"
+                              type="button"
+                              onClick={() => setAddProviderMode('custom')}
+                            >
+                              <span className="provider-custom-row-icon">
+                                <Icon name="plus" size={14} />
+                              </span>
+                              <span className="provider-custom-row-main">
+                                <span className="provider-card-name">自定义端点</span>
+                                <span className="provider-card-meta">OpenAI / Anthropic 兼容格式</span>
+                              </span>
+                              <Icon name="chevron-right" size={12} />
+                            </button>
+                          </section>
+                        ) : null}
+
+                        {subscriptionProviders.length > 0 ? (
+                          <section className="provider-picker-section" data-section="subscription">
+                            <div className="provider-picker-label">订阅服务</div>
+                            <div className="provider-card-grid">
+                              {subscriptionProviders.map((provider) => {
+                                const oauth = provider.methods.find((method) => method.type === 'oauth')
+                                return (
+                                  <button
+                                    key={`oauth-${provider.id}`}
+                                    className="provider-card"
+                                    type="button"
+                                    onClick={() => setAuthProviderId(provider.id)}
+                                  >
+                                    <span className="provider-card-main">
+                                      <span className="provider-card-name">{provider.name}</span>
+                                      <span className="provider-card-meta">
+                                        {provider.configured ? '已配置 · OAuth' : 'OAuth'}
+                                        {oauth?.subscription ? ' · 订阅' : ''}
+                                      </span>
+                                    </span>
+                                    <span className="provider-card-icon">
+                                      <ProviderIcon provider={provider.id} size={30} />
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </section>
+                        ) : null}
+
+                        {apiKeyProviders.length > 0 ? (
+                          <section className="provider-picker-section" data-section="apikey">
+                            <div className="provider-picker-label">API KEY</div>
+                            <div className="provider-card-grid">
+                              {apiKeyProviders.map((provider) => {
+                                const count = providerModelCount(provider.id)
+                                return (
+                                  <button
+                                    key={`api-${provider.id}`}
+                                    className="provider-card"
+                                    type="button"
+                                    onClick={() => setAuthProviderId(provider.id)}
+                                  >
+                                    <span className="provider-card-main">
+                                      <span className="provider-card-name">{provider.name}</span>
+                                      <span className="provider-card-meta">
+                                        {provider.configured
+                                          ? '已配置'
+                                          : count > 0
+                                            ? `${count} 个模型`
+                                            : 'API Key'}
+                                      </span>
+                                    </span>
+                                    <span className="provider-card-icon">
+                                      <ProviderIcon provider={provider.id} size={30} />
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </section>
+                        ) : null}
+
+                        {!customProviderMatches &&
+                        subscriptionProviders.length === 0 &&
+                        apiKeyProviders.length === 0 ? (
+                          <div className="provider-picker-empty">没有匹配的供应商</div>
+                        ) : null}
+                      </div>
                     </div>
-                  ))}
-                  <button className="settings-ghost" type="button" onClick={() => setNewProviderModels((items) => [...items, emptyModelForm()])}>
-                    添加模型
-                  </button>
-                </div>
-                <div className="settings-form-footer">
-                  <p className="settings-form-hint">供应商与所有模型会一起写入 models.json；新会话生效。</p>
-                  <button className="settings-button" type="button" disabled={busy || !newProvider.id.trim() || !newProvider.baseUrl.trim() || !newProviderModels.some((model) => model.id.trim())} onClick={createProvider}>
-                    {busy ? '添加中…' : '添加供应商'}
-                  </button>
-                </div>
+                  )
+                ) : (
+                  <div className="provider-custom-form">
+                    <button
+                      className="provider-back"
+                      type="button"
+                      onClick={() => setAddProviderMode('login')}
+                    >
+                      <Icon name="chevron-left" size={12} />
+                      所有供应商
+                    </button>
+                    {/* 常驻标签：占位符一填就消失，回头看不出这一格是什么 */}
+                    <div className="settings-form-grid provider-form-grid">
+                      <label className="provider-field">
+                        <span className="provider-field-label">供应商 ID</span>
+                        <input className="settings-input" placeholder="magpie" value={newProvider.id} onChange={(event) => setNewProvider({ ...newProvider, id: event.target.value })} />
+                        <span className="provider-field-hint">只允许字母、数字、点、下划线、短横线</span>
+                      </label>
+                      <label className="provider-field is-wide">
+                        <span className="provider-field-label">Base URL</span>
+                        <input className="settings-input" placeholder="https://api.example.com/v1" value={newProvider.baseUrl} onChange={(event) => setNewProvider({ ...newProvider, baseUrl: event.target.value })} />
+                        <span className="provider-field-hint">OpenAI 兼容地址通常以 /v1 结尾</span>
+                      </label>
+                      <label className="provider-field">
+                        <span className="provider-field-label">接口协议</span>
+                        <select className="settings-input is-select" value={newProvider.api} onChange={(event) => setNewProvider({ ...newProvider, api: event.target.value })}>
+                          <option value="openai-completions">openai-completions</option>
+                          <option value="openai-responses">openai-responses</option>
+                          <option value="anthropic-messages">anthropic-messages</option>
+                          <option value="google-generative-ai">google-generative-ai</option>
+                        </select>
+                      </label>
+                      <label className="provider-field">
+                        <span className="provider-field-label">API Key（可选）</span>
+                        <input className="settings-input" type="password" placeholder="sk-..." value={newProvider.apiKey} onChange={(event) => setNewProvider({ ...newProvider, apiKey: event.target.value })} />
+                        <span className="provider-field-hint">留空则先创建，之后再填</span>
+                      </label>
+                      <div className="settings-form-divider">
+                        模型
+                        {/* 填好地址和 key 后应当能一键拉取，不必去翻对方文档 */}
+                        <button
+                          className="settings-ghost provider-discover"
+                          type="button"
+                          disabled={discovery.loading || !newProvider.baseUrl.trim()}
+                          title={
+                            !newProvider.baseUrl.trim()
+                              ? '先填写 Base URL'
+                              : '从供应商的模型接口读取可用模型'
+                          }
+                          onClick={() =>
+                            discoverModels({
+                              baseUrl: newProvider.baseUrl,
+                              api: newProvider.api,
+                              apiKey: newProvider.apiKey
+                            })
+                          }
+                        >
+                          {discovery.loading ? '获取中…' : '自动获取'}
+                        </button>
+                      </div>
+                      {discovery.error ? (
+                        <p className="provider-discover-error">{discovery.error}</p>
+                      ) : null}
+                      {discovery.models && discovery.models.length > 0 ? (
+                        <div className="provider-discover-result">
+                          <div className="provider-discover-head">
+                            <span>{`找到 ${discovery.models.length} 个模型`}</span>
+                            <div className="settings-actions">
+                              <button
+                                className="settings-ghost"
+                                type="button"
+                                onClick={() => selectAllDiscovered()}
+                              >
+                                全部选中
+                              </button>
+                              <button
+                                className="settings-ghost"
+                                type="button"
+                                onClick={() => clearDiscovery()}
+                              >
+                                清空
+                              </button>
+                            </div>
+                          </div>
+                          <div className="provider-discover-list">
+                            {discovery.models.map((model) => {
+                              const picked = newProviderModels.some((item) => item.id === model.id)
+                              return (
+                                <label
+                                  key={model.id}
+                                  className={`provider-discover-item ${picked ? 'is-picked' : ''}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={picked}
+                                    onChange={() => toggleDiscovered(model)}
+                                  />
+                                  <span className="provider-discover-id mono">{model.id}</span>
+                                  {model.contextWindow ? (
+                                    <span className="provider-discover-meta">
+                                      {`${Math.round(model.contextWindow / 1000)}k`}
+                                    </span>
+                                  ) : null}
+                                </label>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      ) : null}
+                      {newProviderModels.map((model, index) => (
+                        <div className="provider-model-form" key={index}>
+                          <div className="settings-form-grid provider-form-grid">
+                            <label className="provider-field">
+                              <span className="provider-field-label">模型 ID</span>
+                              <input className="settings-input" placeholder="deepseek-v4" value={model.id} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, id: event.target.value } : item))} />
+                            </label>
+                            <label className="provider-field">
+                              <span className="provider-field-label">显示名称</span>
+                              <input className="settings-input" placeholder="可选" value={model.name} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} />
+                            </label>
+                            <label className="provider-field">
+                              <span className="provider-field-label">上下文窗口</span>
+                              <input className="settings-input" type="number" placeholder="128000" value={model.contextWindow} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, contextWindow: event.target.value } : item))} />
+                            </label>
+                            <label className="provider-field">
+                              <span className="provider-field-label">最大输出</span>
+                              <input className="settings-input" type="number" placeholder="8192" value={model.maxTokens} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, maxTokens: event.target.value } : item))} />
+                            </label>
+                            <label className="settings-check">
+                              <input type="checkbox" checked={model.reasoning} onChange={(event) => setNewProviderModels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, reasoning: event.target.checked } : item))} />
+                              推理模型
+                            </label>
+                          </div>
+                          {newProviderModels.length > 1 ? (
+                            <div className="provider-model-form-head">
+                              <button
+                                className="settings-ghost is-danger"
+                                type="button"
+                                onClick={() => setNewProviderModels((items) => items.filter((_, itemIndex) => itemIndex !== index))}
+                              >
+                                移除
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                      <button className="settings-ghost" type="button" onClick={() => setNewProviderModels((items) => [...items, emptyModelForm()])}>
+                        添加模型
+                      </button>
+                    </div>
+                    <div className="settings-form-footer">
+                      {/* 缺什么就说什么：按钮可用但表单不完整时，用户最需要这一行 */}
+                      <p className={`settings-form-hint ${newProviderIssue ? 'is-warn' : ''}`}>
+                        {newProviderIssue ?? '供应商与所有模型会一起写入 models.json；新会话生效。'}
+                      </p>
+                      <button
+                        className="settings-button"
+                        type="button"
+                        disabled={busy || newProviderIssue !== null}
+                        title={newProviderIssue ?? undefined}
+                        onClick={createProvider}
+                      >
+                        {busy ? '添加中…' : '添加供应商'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -702,6 +1240,7 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
           const models = providerModels(provider.id)
           const collapsed = expandedProviders[provider.id] !== true
           const providerOn = provider.enabled !== 'off'
+          const authProvider = providerAuthById.get(provider.id)
           return (
             <div className="provider-group" key={provider.id}>
               <div className="provider-group-head">
@@ -758,27 +1297,136 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
                     </>
                   ) : (
                     <>
-                      {provider.api !== 'sdk' ? (
-                        <button className="settings-ghost" type="button" onClick={() => setAddingTo(addingTo === provider.id ? null : provider.id)}>添加模型</button>
-                      ) : null}
-                      {provider.api !== 'sdk' ? <button className="settings-ghost" type="button" onClick={() => startEditProvider(provider)}>编辑</button> : null}
+                      {/* 只留当前动作：添加模型。凭据、编辑、删除都进「更多」，
+                          之前一行塞七个按钮，单个供应商就占掉半屏 */}
                       {provider.api !== 'sdk' ? (
                         <button
-                          className="settings-ghost is-danger"
+                          className="settings-ghost"
                           type="button"
-                          disabled={busy || provider.modelCount > 0}
-                          title={provider.modelCount > 0 ? '请先删除该供应商下的模型' : '删除供应商'}
-                          onClick={() => removeProvider(provider.id)}
+                          onClick={() => {
+                            const next = addingTo === provider.id ? null : provider.id
+                            setAddingTo(next)
+                            // 表单位于折叠区域内：不展开就会「点了没反应」
+                            if (next) setExpandedProviders((items) => ({ ...items, [provider.id]: true }))
+                          }}
                         >
-                          删除
+                          添加模型
                         </button>
                       ) : null}
+                      <div className="settings-more" ref={menuFor === provider.id ? menuRef : undefined}>
+                        <button
+                          className="icon-button"
+                          type="button"
+                          title="更多操作"
+                          aria-haspopup="menu"
+                          aria-expanded={menuFor === provider.id}
+                          onClick={(event) => {
+                            if (menuFor === provider.id) {
+                              setMenuFor(null)
+                              return
+                            }
+                            const box = event.currentTarget.getBoundingClientRect()
+                            setMenuAt({ top: box.bottom + 4, left: Math.max(8, box.right - 184) })
+                            setMenuFor(provider.id)
+                          }}
+                        >
+                          <Icon name="more" size={14} />
+                        </button>
+                        {menuFor === provider.id ? (
+                          <div
+                            className="session-menu provider-menu"
+                            role="menu"
+                            style={{
+                              // .session-menu 是 fixed 定位，这里按「更多」按钮的位置放菜单
+                              top: menuAt?.top ?? 0,
+                              left: menuAt?.left ?? 0
+                            }}
+                          >
+                            {authProvider ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={busy}
+                                onClick={() => {
+                                  setMenuFor(null)
+                                  openProviderLogin(provider.id)
+                                }}
+                              >
+                                <Icon name="key" size={13} />
+                                {authProvider.configured ? '更换凭据' : '登录'}
+                              </button>
+                            ) : null}
+                            {/* 按凭据的真实来源决定动作：auth.json 才是「退出登录」，
+                                models.json 里的 apiKey 只能清除，混用会点了没反应 */}
+                            {authProvider?.credentialSource === 'auth' ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={busy}
+                                onClick={() => {
+                                  setMenuFor(null)
+                                  logoutProvider(provider.id)
+                                }}
+                              >
+                                <Icon name="logout" size={13} />
+                                退出登录
+                              </button>
+                            ) : provider.hasApiKey ? (
+                              <button
+                                className="is-danger"
+                                type="button"
+                                role="menuitem"
+                                disabled={busy}
+                                onClick={() => {
+                                  setMenuFor(null)
+                                  clearProviderApiKey(provider.id)
+                                }}
+                              >
+                                <Icon name="logout" size={13} />
+                                清除 API Key
+                              </button>
+                            ) : null}
+                            {provider.api !== 'sdk' ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMenuFor(null)
+                                  startEditProvider(provider)
+                                }}
+                              >
+                                <Icon name="pencil" size={13} />
+                                编辑供应商
+                              </button>
+                            ) : null}
+                            {provider.api !== 'sdk' ? (
+                              <>
+                                <div className="session-menu-sep" />
+                                <button
+                                  className="is-danger"
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={busy || provider.modelCount > 0}
+                                  title={provider.modelCount > 0 ? '请先删除该供应商下的模型' : undefined}
+                                  onClick={() => {
+                                    setMenuFor(null)
+                                    removeProvider(provider.id)
+                                  }}
+                                >
+                                  <Icon name="trash" size={13} />
+                                  删除供应商
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
                     </>
                   )}
                 </div>
               </div>
 
-              {!collapsed && addingTo === provider.id ? (
+              {addingTo === provider.id ? (
                 <div className="provider-add-model">
                   <div className="settings-form-grid">
                     <input className="settings-input" placeholder="模型 id，如 deepseek-v4" value={modelForm.id} onChange={(event) => setModelForm({ ...modelForm, id: event.target.value })} />
@@ -828,7 +1476,28 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
                       >
                         <Icon name="star" size={14} />
                       </button>
-                      <button className={`switch ${isEnabled ? 'is-on' : ''}`} type="button" title={isEnabled ? '从模型选择器隐藏' : '在模型选择器中显示'} aria-pressed={isEnabled} onClick={() => setModelEnabled(model.provider, model.id, !isEnabled)}>
+                      <button
+                        className={`switch ${isEnabled ? 'is-on' : ''}`}
+                        type="button"
+                        title={
+                          isEnabled
+                            ? isDefault
+                              ? '这是默认模型，关闭后新会话将没有可用的默认模型'
+                              : '从模型选择器隐藏'
+                            : '在模型选择器中显示'
+                        }
+                        aria-pressed={isEnabled}
+                        onClick={() => {
+                          // 关掉默认模型后新会话就没有默认值了，先问一句再动手
+                          if (isEnabled && isDefault) {
+                            const ok = window.confirm(
+                              `${model.name || model.id} 是默认模型。\n关闭后它不再出现在模型选择器里，新会话将默认使用其他模型。\n\n确定关闭吗？`
+                            )
+                            if (!ok) return
+                          }
+                          setModelEnabled(model.provider, model.id, !isEnabled)
+                        }}
+                      >
                         <span />
                       </button>
                     </div>
@@ -1446,6 +2115,9 @@ function PluginMarketTab(): ReactElement {
 function McpRow({ server }: { server: McpServerInfo }): ReactElement {
   const setMcpEnabled = useAppStore((state) => state.setMcpEnabled)
   const removeMcpServer = useAppStore((state) => state.removeMcpServer)
+  const loginMcp = useAppStore((state) => state.loginMcp)
+  const logoutMcp = useAppStore((state) => state.logoutMcp)
+  const reconnectMcp = useAppStore((state) => state.reconnectMcp)
   const busy = useAppStore((state) => state.settingsBusy)
   const [confirming, setConfirming] = useState(false)
 
@@ -1479,9 +2151,42 @@ function McpRow({ server }: { server: McpServerInfo }): ReactElement {
           </button>
         </div>
       ) : (
-        <button className="settings-ghost" type="button" disabled={busy} onClick={() => setConfirming(true)}>
-          移除
-        </button>
+        <div className="settings-actions">
+          {server.oauth && server.enabled ? (
+            <>
+              <button
+                className="settings-ghost"
+                type="button"
+                disabled={busy}
+                title="使用浏览器完成 MCP 服务的 OAuth 授权"
+                onClick={() => loginMcp(server.name)}
+              >
+                登录
+              </button>
+              <button
+                className="settings-ghost is-danger"
+                type="button"
+                disabled={busy}
+                title="清除本机保存的 MCP OAuth 凭据"
+                onClick={() => logoutMcp(server.name)}
+              >
+                退出
+              </button>
+            </>
+          ) : null}
+          <button
+            className="settings-ghost"
+            type="button"
+            disabled={busy}
+            title="重新加载会话并重连所有 MCP 服务"
+            onClick={() => reconnectMcp(server.name)}
+          >
+            重连
+          </button>
+          <button className="settings-ghost" type="button" disabled={busy} onClick={() => setConfirming(true)}>
+            移除
+          </button>
+        </div>
       )}
       <button
         className={`switch ${server.enabled ? 'is-on' : ''}`}
@@ -1886,10 +2591,13 @@ const SHORTCUTS: Array<{ keys: string[]; label: string; hint?: string }> = [
   { keys: ['⌘', 'J'], label: '打开或关闭文件面板' },
   { keys: ['⌘', '⇧', 'B'], label: '打开内置浏览器' },
   { keys: ['⌘', '⇧', 'L'], label: '聚焦输入框' },
+  { keys: ['⌘', '⇧', 'M'], label: '切换下一个模型', hint: '加按 Option 反向循环' },
   { keys: ['⌘', '⇧', '1'], label: '切换到对话' },
   { keys: ['⌘', '⇧', '2'], label: '切换到轨迹' },
   { keys: ['⌘', '⇧', '3'], label: '切换到子代理' },
-  { keys: ['⌘', '⇧', '4'], label: '切换到产物' }
+  { keys: ['⌘', '⇧', '4'], label: '切换到产物' },
+  { keys: ['⌘', '⇧', '5'], label: '切换到任务' },
+  { keys: ['⌘', '⇧', '6'], label: '切换到定时任务' }
 ]
 
 function ShortcutsTab(): ReactElement {

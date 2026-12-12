@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useAppStore } from '../store/app-store'
 import type {
   AssistantItem,
+  BashItem,
   NoticeItem,
   TurnItem,
   UiItem,
@@ -132,6 +133,40 @@ function AssistantMessage({ item, streaming }: { item: AssistantItem; streaming?
           </button>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function BashMessage({ item }: { item: BashItem }): ReactElement {
+  const [copied, setCopied] = useState(false)
+  const copy = (): void => {
+    void navigator.clipboard
+      ?.writeText(item.command)
+      .then(() => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1200)
+      })
+      .catch(() => undefined)
+  }
+  return (
+    <div className={`msg bash-msg ${item.excludeFromContext ? 'is-private' : ''}`}>
+      <div className="bash-head">
+        <Icon name="terminal" size={13} />
+        <span className="bash-prefix">{item.excludeFromContext ? '!!' : '!'}</span>
+        <code className="bash-command">{item.command}</code>
+        {item.streaming ? <span className="spinner" /> : null}
+        {typeof item.exitCode === 'number' ? (
+          <span className={`bash-exit ${item.exitCode === 0 ? 'is-ok' : 'is-error'}`}>
+            exit {item.exitCode}
+          </span>
+        ) : null}
+        <button type="button" className="bash-copy" title="复制命令" onClick={copy}>
+          <Icon name={copied ? 'check' : 'copy'} size={11} />
+        </button>
+      </div>
+      {item.output.trim() ? <pre className="bash-output">{item.output}</pre> : null}
+      {item.truncated ? <div className="bash-note">输出已截断</div> : null}
+      {item.excludeFromContext ? <div className="bash-note">未加入会话上下文</div> : null}
     </div>
   )
 }
@@ -407,6 +442,8 @@ function MessageBody({ item }: { item: UiItem }): ReactElement {
       return <TurnSummary item={item} />
     case 'notice':
       return <Notice item={item} />
+    case 'bash':
+      return <BashMessage item={item} />
     default:
       return <></>
   }

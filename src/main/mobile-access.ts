@@ -7,14 +7,14 @@ import { WebSocket, WebSocketServer } from 'ws'
 import type {
   CommandEnvelope,
   DesktopSettings,
-  HostEvent,
+  HostEnvelope,
   MobileAccessInfo
 } from '../shared/protocol'
 import { listSystemFonts } from './fonts'
 import { checkoutBranch, createWorktree, readGitInfo } from './git'
 import { marketCatalog } from './market'
 import { listAvailableOpeners } from './openers'
-import { ensureScratchWorkspace } from './scratch'
+import { scratchWorkspacePath } from './scratch'
 import { getSettings, rememberWorkspace, updateSettings } from './settings'
 import { listSubagentRuns, readSubagentRun } from './subagents'
 import { isExistingWorkspace, WorkspaceManager } from './workspace-manager'
@@ -356,8 +356,8 @@ export class MobileAccessServer {
     return this.info()
   }
 
-  broadcast(workspace: string, event: HostEvent): void {
-    const payload = JSON.stringify({ kind: 'host', workspace, event })
+  broadcast(envelope: HostEnvelope): void {
+    const payload = JSON.stringify({ kind: 'host', ...envelope })
     if (this.eventClients.size > 0) {
       const frame = `data: ${payload}\n\n`
       for (const client of this.eventClients) client.write(frame)
@@ -570,7 +570,8 @@ export class MobileAccessServer {
     }
 
     if (path === '/api/scratch' && method === 'GET') {
-      sendJson(res, 200, { path: ensureScratchWorkspace() })
+      // 只报告路径：客户端每次连接都会问一次，不能借此把用户删掉的目录建回来
+      sendJson(res, 200, { path: scratchWorkspacePath() })
       return
     }
 

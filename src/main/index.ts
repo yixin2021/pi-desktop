@@ -22,6 +22,7 @@ import type {
   BrowserState,
   CommandEnvelope,
   DesktopSettings,
+  HostEnvelope,
   HostEvent,
   MobileAccessInfo,
   NotifyInput,
@@ -38,7 +39,7 @@ import {
   readReviewFile,
   stageReviewFile
 } from './git'
-import { ensureScratchWorkspace } from './scratch'
+import { scratchWorkspacePath } from './scratch'
 import { listAvailableOpeners, openWithApp } from './openers'
 import { listSystemFonts } from './fonts'
 import { initMarket, marketCatalog } from './market'
@@ -129,11 +130,12 @@ function log(line: string): void {
   }
 }
 
-function broadcast(workspace: string, event: HostEvent): void {
+function broadcast(workspace: string, event: HostEvent, channel?: string): void {
+  const envelope: HostEnvelope = channel && channel !== workspace ? { workspace, channel, event } : { workspace, event }
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('pi:event', { workspace, event })
+    mainWindow.webContents.send('pi:event', envelope)
   }
-  mobileAccess?.broadcast(workspace, event)
+  mobileAccess?.broadcast(envelope)
 }
 
 function normalizedFsPath(path: string): string {
@@ -693,18 +695,30 @@ async function configureMobileAccess(input: {
 }
 
 function registerIpc(): void {
-  ipcMain.on('pi:send', (_event, envelope: CommandEnvelope) => {    if (!envelope || typeof envelope.workspace !== 'string' || !envelope.command) return
+  ipcMain.on('pi:send', (_event, envelope: CommandEnvelope) => {
+    if (!envelope || typeof envelope.workspace !== 'string' || !envelope.command) return
+    const channel = typeof envelope.channel === 'string' && envelope.channel ? envelope.channel : envelope.workspace
     if (!isExistingWorkspace(envelope.workspace)) {
-      broadcast(envelope.workspace, {
-        type: 'error',
-        message: text(
-          `工作区不存在：${envelope.workspace}`,
-          `Workspace not found: ${envelope.workspace}`
-        )
-      })
+      broadcast(
+        envelope.workspace,
+        {
+          type: 'error',
+          message: text(
+            `工作区不存在：${envelope.workspace}`,
+            `Workspace not found: ${envelope.workspace}`
+          )
+        },
+        channel
+      )
       return
     }
-    manager?.send(envelope.workspace, envelope.command)
+    manager?.send(envelope.workspace, envelope.command, channel)
+  })
+
+  /** 关掉一条通道（一个会话）；不传通道就是整个项目 */
+  ipcMain.handle('pi:close-channel', async (_event, channel: string) => {
+    if (typeof channel !== 'string' || !channel) return
+    manager?.disposeChannel(channel)
   })
 
   ipcMain.handle('pi:pick-workspace', async (): Promise<string | null> => {
@@ -1051,7 +1065,9 @@ function registerIpc(): void {
     return stageReviewFile({ repo, path, staged: staged === true })
   })
 
-  ipcMain.handle('pi:scratch-workspace', () => ensureScratchWorkspace())
+  // 渲染层启动时会问一次草稿目录路径，这里只返回路径：
+  // 用户删掉该目录后，不该因为刷新界面又被悄悄建回来
+  ipcMain.handle('pi:scratch-workspace', () => scratchWorkspacePath())
 
   ipcMain.handle(
     'pi:list-subagent-runs',
@@ -1291,21 +1307,26 @@ if (hasSingleInstanceLock) {
         ? join(process.resourcesPath, 'app.asar.unpacked', 'src', 'agent-host', 'index.mjs')
         : join(app.getAppPath(), 'src', 'agent-host', 'index.mjs'),
       settingsPath: () => join(app.getPath('userData'), 'settings.json'),
-      onEvent: (workspace, event) => {
-        if (event.type === 'run-start') activeRuns.add(workspace)
-        else if (event.type === 'run-end') activeRuns.delete(workspace)
-        broadcast(workspace, event)
+      onEvent: (workspace, event, channel) => {
+        // 运行中的对话按通道计数：同一项目里两个会话同时跑就是 2
+        if (event.type === 'run-start') activeRuns.add(channel)
+        else if (event.type === 'run-end') activeRuns.delete(channel)
+        broadcast(workspace, event, channel)
       },
       onLog: log,
-      onExit: (workspace, { code, restarted }) => {
-        activeRuns.delete(workspace)
-        log(`[workspace] host exited ws=${workspace} code=${code} restarted=${restarted}`)
+      onExit: (workspace, { code, restarted }, channel) => {
+        activeRuns.delete(channel)
+        log(`[workspace] host exited ws=${workspace} channel=${channel} code=${code} restarted=${restarted}`)
         if (restarted) {
-          broadcast(workspace, {
-            type: 'notice',
-            level: 'warn',
-            text: text('agent 进程已退出，正在自动重连…', 'Agent process exited; reconnecting…')
-          })
+          broadcast(
+            workspace,
+            {
+              type: 'notice',
+              level: 'warn',
+              text: text('agent 进程已退出，正在自动重连…', 'Agent process exited; reconnecting…')
+            },
+            channel
+          )
         }
       }
     })

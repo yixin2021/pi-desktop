@@ -21,6 +21,24 @@ extensions and session history keep using `~/.pi/agent`.
 The UI is built around light/dark themes, 0.5px hairlines, compact density, and a single accent color
 used only for focus and send.
 
+## pi session capabilities
+
+- `/` completion in the composer includes extension commands and file-based prompt templates; commands
+  are passed through to pi unchanged.
+- `!command` runs a shell command in the workspace and adds its output to context; `!!command` shows the
+  result without adding it to context.
+- The **Session tree** view reads pi's session tree, lets you continue from any user message while keeping
+  the old branch, and can ask the model for a branch summary before jumping.
+- Extension `ctx.ui` requests for select, confirm, input and editor are rendered as desktop dialogs.
+- The command palette exports HTML/JSONL, imports JSONL sessions, and shares chats through Radius when
+  signed in, otherwise through a private gist.
+- Project `.pi` / `.agents` resources stay disabled until you confirm the trust banner; trust is required
+  before project skills, extensions, packages and `.pi/mcp.json` load.
+- **Settings › Models** signs providers in or out with OAuth or an API key. `Cmd+Shift+M` cycles enabled
+  models (hold Option to cycle backward).
+- **Settings › MCP** supports OAuth sign-in, sign-out and reconnect for HTTP servers; reconnect reloads
+  the current chat, and credentials are stored in pi's `mcp-auth.json`.
+
 ## Subagents and execution trace
 
 Delegated work and the path that produced a result stay attached to the session instead of disappearing

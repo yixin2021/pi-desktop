@@ -1,4 +1,5 @@
-import type { ToolDiff, ToolItem, TurnFile, UiItem } from '../../../shared/protocol'
+import type { BashItem, ToolDiff, ToolItem, TurnFile, UiItem } from '../../../shared/protocol'
+import { isBinaryArtifact } from './artifact-kind'
 
 /** 会话里一个产物文件：跨轮次合并后的最终结果 */
 export interface SessionArtifact {
@@ -11,6 +12,8 @@ export interface SessionArtifact {
   patch: string
   /** 最近一次变动的轮次（0 表示无法归属到某一轮） */
   lastTurn: number
+  /** 二进制产物（Excel/PDF/图片等）：没有 diff，只能打开看 */
+  binary: boolean
 }
 
 interface Change {
@@ -41,6 +44,7 @@ function toChange(file: TurnFile | ToolDiff): Change | null {
  * —— 后者覆盖中途中断、没来得及生成汇总的那一轮。
  */
 export function collectArtifacts(items: UiItem[]): SessionArtifact[] {
+  // 没有 diff 的文件（脚本生成的 Excel/PDF）只能打开看，不算行数
   const map = new Map<string, SessionArtifact>()
   let turn = 0
   /** 当前轮里工具产生的改动，等这轮汇总出现后作废 */
@@ -49,7 +53,11 @@ export function collectArtifacts(items: UiItem[]): SessionArtifact[] {
   const merge = (change: Change): void => {
     const prev = map.get(change.path)
     if (!prev) {
-      map.set(change.path, { ...change, lastTurn: turn })
+      map.set(change.path, {
+        ...change,
+        lastTurn: turn,
+        binary: isBinaryArtifact(change.path) || !change.patch
+      })
       return
     }
     prev.additions += change.additions
@@ -65,6 +73,15 @@ export function collectArtifacts(items: UiItem[]): SessionArtifact[] {
       const tool = item as ToolItem
       const change = tool.diff ? toChange(tool.diff) : null
       if (change) toolChanges.push(change)
+      continue
+    }
+    // 脚本产物（Excel/PDF 等）没有统一 diff，宿主按执行前后的文件快照报上来
+    if (item.kind === 'bash') {
+      const bash = item as BashItem
+      for (const file of bash.files ?? []) {
+        const change = toChange(file)
+        if (change) toolChanges.push(change)
+      }
       continue
     }
     if (item.kind !== 'turn') continue

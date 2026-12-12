@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { UiItem } from '../../../shared/protocol'
-import { isMobileWeb, sessionKey, useAppStore, useWorkspace } from '../store/app-store'
+import { currentWorkspaceSlice, isMobileWeb, sessionKey, useAppStore, useWorkspace } from '../store/app-store'
 import { ApprovalCard } from './ApprovalCard'
 import { Composer } from './Composer'
 import { Icon } from './Icon'
@@ -10,7 +10,6 @@ import { MessageSearch } from './MessageSearch'
 import { SubagentStrip } from './SubagentStrip'
 import { PiLogo } from './PiLogo'
 import { formatElapsed } from '../lib/duration'
-import { formatTokens } from '../lib/format'
 
 function EmptyState(): ReactElement {
   const sendPrompt = useAppStore((state) => state.sendPrompt)
@@ -102,162 +101,6 @@ function LiveMessage(): ReactElement {
   )
 }
 
-/** 大窗口下几 k 的用量取整后就是 0%，看着像没生效，小于 1% 时给一位小数 */
-function formatPercent(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0'
-  if (value < 1) return value.toFixed(1)
-  return String(Math.round(value))
-}
-
-function StatusBar(): ReactElement {
-  const {
-    context,
-    contextDetails,
-    sessionTokens,
-    cacheReadTokens,
-    inputTokens,
-    outputTokens,
-    streaming
-  } = useWorkspace()
-  const fetchContextDetails = useAppStore((state) => state.fetchContextDetails)
-  const compactSession = useAppStore((state) => state.compactSession)
-  const openSettings = useAppStore((state) => state.openSettings)
-  const pinnedCount = useAppStore((state) => state.settings?.pinnedContext?.length ?? 0)
-  const [panel, setPanel] = useState<'usage' | null>(null)
-  const wrapRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    if (!panel) return
-    const onDown = (event: MouseEvent): void => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setPanel(null)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [panel])
-
-  const percent = Math.max(0, Math.min(100, contextDetails?.percent ?? context?.percent ?? 0))
-  const cacheTotal = inputTokens + cacheReadTokens
-  const cacheHit = cacheTotal > 0 ? Math.round((cacheReadTokens / cacheTotal) * 100) : 0
-  const details = contextDetails
-  const windowSize = details?.contextWindow ?? context?.contextWindow ?? 0
-  const usedTokens = details?.tokens ?? context?.tokens ?? 0
-  const hasUsage = sessionTokens > 0 || usedTokens > 0
-
-  const toggleUsage = (): void => {
-    if (panel !== 'usage') fetchContextDetails()
-    setPanel(panel === 'usage' ? null : 'usage')
-  }
-
-  const compact = (): void => {
-    setPanel(null)
-    compactSession()
-  }
-
-  // 新会话用量全为 0，状态栏只会制造噪音
-  if (!hasUsage) return <></>
-
-  return (
-    <div className="status-wrap" ref={wrapRef}>
-      {panel === 'usage' ? (
-        <div className="status-panel">
-          <div className="status-panel-head">
-            <span className="status-panel-title">
-              <Icon name="database" size={14} />
-              Token 用量
-            </span>
-            <strong>{formatTokens(sessionTokens)} tok</strong>
-          </div>
-          <div className="status-panel-rows">
-            <span>缓存命中</span>
-            <span>{cacheHit}%</span>
-            <span>未缓存输入</span>
-            <span>{formatTokens(inputTokens)} tok</span>
-            <span>缓存读取</span>
-            <span>{formatTokens(cacheReadTokens)} tok</span>
-            <span>输出</span>
-            <span>{formatTokens(outputTokens)} tok</span>
-          </div>
-          <div className="status-panel-head is-sub">
-            <span className="status-panel-title">上下文已用 {formatPercent(percent)}%</span>
-            <strong>
-              ~{formatTokens(usedTokens)} / {formatTokens(windowSize)}
-            </strong>
-          </div>
-          <div className="context-bar">
-            <div className="context-bar-fill" style={{ width: `${Math.max(1, percent)}%` }} />
-          </div>
-          {percent >= 80 ? (
-            <div className={`context-warning ${percent >= 95 ? 'is-critical' : ''}`}>
-              <span>{percent >= 95 ? '上下文即将用尽' : '上下文占用较高'}</span>
-              <button type="button" onClick={compact}>
-                压缩会话
-              </button>
-            </div>
-          ) : null}
-          <div className="status-panel-rows">
-            <span>
-              <i className="context-dot is-system" />
-              系统提示词
-            </span>
-            <span>~{formatTokens(details?.systemTokens ?? 0)}</span>
-            <span>
-              <i className="context-dot is-tools" />
-              工具定义
-            </span>
-            <span>~{formatTokens(details?.toolTokens ?? 0)}</span>
-            <span>
-              <i className="context-dot is-messages" />
-              对话消息
-            </span>
-            <span>~{formatTokens(details?.messageTokens ?? 0)}</span>
-          </div>
-          <div className="status-panel-foot">
-            <button
-              className="status-panel-compact"
-              type="button"
-              disabled={streaming}
-              title={streaming ? '当前回合结束后可压缩' : '压缩当前会话上下文'}
-              onClick={compact}
-            >
-              <Icon name="archive" size={12} />
-              压缩
-            </button>
-            {!isMobileWeb() ? (
-              <button
-                className="status-panel-settings"
-                type="button"
-                title={pinnedCount > 0 ? `已固定 ${pinnedCount} 条上下文` : '压缩策略与固定上下文'}
-                onClick={() => {
-                  setPanel(null)
-                  openSettings('context')
-                }}
-              >
-                <Icon name="settings" size={12} />
-                上下文管理
-                {pinnedCount > 0 ? <span className="status-panel-badge">{pinnedCount}</span> : null}
-                <Icon name="chevron-right" size={11} />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      <div className="status-bar">
-        <button className={`status-group ${panel === 'usage' ? 'is-open' : ''}`} type="button" onClick={toggleUsage}>
-          <Icon name="database" size={12} />
-          {formatTokens(sessionTokens)} tok
-          <span className="status-sep">·</span>
-          <span
-            className="context-ring"
-            style={{ background: `conic-gradient(var(--accent) ${percent}%, var(--border-2) 0)` }}
-          />
-          上下文 {formatPercent(percent)}%
-        </button>
-      </div>
-    </div>
-  )
-}
-
 export function ChatView(): ReactElement {
   const { messages, streaming, approvals, liveText, liveThinking, sessionLoading, sessionsLoading, booted } =
     useWorkspace()
@@ -275,7 +118,8 @@ export function ChatView(): ReactElement {
   const markSessionRead = useCallback((): void => {
     const state = useAppStore.getState()
     const workspace = state.active
-    const file = workspace ? state.slices[workspace]?.session?.file ?? null : null
+    // 切片键是通道而不是工作区，这里必须走通道感知的取法
+    const file = workspace ? currentWorkspaceSlice(state)?.session?.file ?? null : null
     if (!workspace || !file) return
     if (!state.unreadSessions[sessionKey(workspace, file)]) return
     state.clearSessionUnread(workspace, file)
@@ -414,7 +258,6 @@ export function ChatView(): ReactElement {
         <div className="composer-mask" />
         <SubagentStrip />
         <Composer />
-        <StatusBar />
       </div>
     </>
   )

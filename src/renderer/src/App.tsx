@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { startI18n } from './lib/i18n'
-import { useAppStore, useWorkspace, workspaceName, type ThemeMode } from './store/app-store'
+import { currentWorkspaceSlice, useAppStore, useWorkspace, workspaceName, type ThemeMode } from './store/app-store'
 import { ChatView } from './components/ChatView'
 import { Icon } from './components/Icon'
 import { ToolsDialog } from './components/ToolsDialog'
@@ -10,6 +10,7 @@ import { AppRail } from './components/AppRail'
 import { FilePanel } from './components/FilePanel'
 import { SelectionQuote } from './components/SelectionQuote'
 import { TracePanel } from './components/TracePanel'
+import { SessionTreePanel } from './components/SessionTreePanel'
 import { SubagentsPanel } from './components/SubagentsPanel'
 import { TasksPanel } from './components/TasksPanel'
 import { ArtifactsPanel } from './components/ArtifactsPanel'
@@ -21,7 +22,18 @@ import { ThreadSwitcher } from './components/ThreadSwitcher'
 import { ApprovalDock } from './components/ApprovalDock'
 import { PiLogo } from './components/PiLogo'
 import { WorkspacePicker } from './components/WorkspacePicker'
+import { ExtensionPrompt } from './components/ExtensionPrompt'
+import { AuthFlowDialog, ShareResultDialog } from './components/AuthFlowDialog'
+import { ProjectTrustBanner } from './components/ProjectTrustBanner'
 import { collectArtifacts } from './lib/artifacts'
+import {
+  MAIN_VIEWS,
+  PRIMARY_VIEWS,
+  VIEW_SHORTCUTS,
+  groupViews,
+  viewShortcutLabel,
+  type MainView
+} from './lib/views'
 
 const MOBILE_THEME_SEQUENCE: ThemeMode[] = ['system', 'light', 'dark']
 const MOBILE_THEME_LABELS: Record<ThemeMode, string> = {
@@ -52,10 +64,23 @@ function Header(): ReactElement {
   const theme = useAppStore((state) => state.theme)
   const setTheme = useAppStore((state) => state.setTheme)
   const traceRunning = useAppStore((state) =>
-    state.active ? (state.slices[state.active]?.trace ?? []).some((item) => item.running) : false
+    state.active ? (currentWorkspaceSlice(state)?.trace ?? []).some((item) => item.running) : false
   )
+  const subagentRunning = useAppStore((state) =>
+    state.active
+      ? (currentWorkspaceSlice(state)?.trace ?? []).some((item) => item.kind === 'subagent' && item.running)
+      : false
+  )
+  const subagentSeen = useAppStore((state) =>
+    state.active ? (currentWorkspaceSlice(state)?.trace ?? []).some((item) => item.kind === 'subagent') : false
+  )
+  const hasPlan = useAppStore((state) => {
+    if (!state.active) return false
+    const slice = currentWorkspaceSlice(state)
+    return Boolean(slice?.plan?.plan.length || slice?.todos?.todos.length)
+  })
   const artifactCount = useAppStore((state) =>
-    state.active ? collectArtifacts(state.slices[state.active]?.messages ?? []).length : 0
+    state.active ? collectArtifacts(currentWorkspaceSlice(state)?.messages ?? []).length : 0
   )
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const viewMenuRef = useRef<HTMLDivElement | null>(null)
@@ -80,19 +105,24 @@ function Header(): ReactElement {
   const firstUser = messages.find((item) => item.kind === 'user')
   const fallback = firstUser && firstUser.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ') : '新会话'
   const title = session?.name || (fallback.length > 42 ? `${fallback.slice(0, 42)}…` : fallback)
-  const views: Array<{
-    id: 'chat' | 'trace' | 'subagents' | 'tasks' | 'artifacts' | 'scheduled'
-    label: string
-    icon: string
-    count?: number
-    running?: boolean
-  }> = [
-    { id: 'chat', label: '对话', icon: 'message' },
-    { id: 'trace', label: '轨迹', icon: 'thought', running: traceRunning },
-    { id: 'tasks', label: '任务', icon: 'list' },
-    { id: 'subagents', label: '子代理', icon: 'users' },
-    { id: 'artifacts', label: '产物', icon: 'layers', count: artifactCount }
-  ]
+  // 空态降权：菜单项仍在，只是不抢注意力
+  const isEmpty = (id: MainView): boolean => {
+    if (id === 'artifacts') return artifactCount === 0
+    if (id === 'tasks') return !hasPlan
+    if (id === 'subagents') return !subagentSeen
+    return false
+  }
+  // 菜单始终收全 7 项；宽屏时「对话 / 轨迹」已常驻在分段控件里，由 CSS 把这两行藏掉。
+  // 显隐只走一处，避免 JS 断点和 CSS 断点对不齐时某个视图在两个入口里都消失。
+  const menuSections = groupViews(MAIN_VIEWS).map((section) => ({
+    ...section,
+    views: section.views.map((view) => ({
+      ...view,
+      empty: isEmpty(view.id),
+      running: view.id === 'subagents' ? subagentRunning : view.id === 'trace' ? traceRunning : false,
+      count: view.id === 'artifacts' ? artifactCount : undefined
+    }))
+  }))
 
   return (
     <header className="main-header">
@@ -108,6 +138,24 @@ function Header(): ReactElement {
         <span className="header-name" title={title}>
           {title}
         </span>
+      </div>
+      {/* 宽屏：对话 / 轨迹常驻成分段控件；窄屏由 CSS 整块隐藏 */}
+      <div className="header-segment" role="tablist" aria-label="主视图">
+        {PRIMARY_VIEWS.map((view) => (
+          <button
+            key={view.id}
+            type="button"
+            role="tab"
+            aria-selected={mainView === view.id}
+            className={mainView === view.id ? 'is-active' : ''}
+            title={viewShortcutLabel(view) ? `${view.label} ${viewShortcutLabel(view)}` : view.label}
+            onClick={() => setMainView(view.id)}
+          >
+            <Icon name={view.icon} size={13} />
+            <span>{view.label}</span>
+            {view.id === 'trace' && traceRunning ? <span className="header-segment-dot" /> : null}
+          </button>
+        ))}
       </div>
       <div className="header-actions">
         {streaming ? (
@@ -129,12 +177,11 @@ function Header(): ReactElement {
             <Icon name="globe" size={18} />
           </button>
         )}
-        {/* 主区域视图切换：收进一个三点菜单，紧靠右侧侧边栏按钮 */}
+        {/* 低频视图：宽屏时是 / 任务 / 子代理 / 产物 / 定时任务；窄屏连对话和轨迹也在这里 */}
         <div className="header-view" ref={viewMenuRef}>
           <button
-            className={`icon-button header-view-button ${mainView !== 'chat' ? 'is-active' : ''} ${
-              viewMenuOpen ? 'is-open' : ''
-            }`}
+            className={`icon-button header-view-button ${viewMenuOpen ? 'is-open' : ''}`}
+            data-view={mainView}
             type="button"
             title="切换视图"
             aria-haspopup="menu"
@@ -142,28 +189,39 @@ function Header(): ReactElement {
             onClick={() => setViewMenuOpen((open) => !open)}
           >
             <Icon name="more" size={16} />
-            {traceRunning ? <span className="header-view-dot" /> : null}
+            {subagentRunning ? (
+              <span className="header-view-dot" />
+            ) : traceRunning ? (
+              <span className="header-view-dot is-trace-only" />
+            ) : null}
           </button>
           {viewMenuOpen ? (
             <div className="header-view-menu" role="menu">
-              {views.map((view) => (
-                <button
-                  key={view.id}
-                  className={mainView === view.id ? 'is-active' : ''}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={mainView === view.id}
-                  onClick={() => {
-                    setMainView(view.id)
-                    setViewMenuOpen(false)
-                  }}
-                >
-                  <Icon name={view.icon} size={14} />
-                  <span className="header-view-label">{view.label}</span>
-                  {view.count ? <span className="header-view-count">{view.count}</span> : null}
-                  {view.running ? <span className="header-view-item-dot" /> : null}
-                  {mainView === view.id ? <Icon name="check" size={13} className="header-view-check" /> : null}
-                </button>
+              {menuSections.map((section, index) => (
+                <div className="header-view-group" key={section.group} data-group={section.group}>
+                  {index > 0 ? <div className="header-view-sep" /> : null}
+                  <div className="header-view-legend">{section.title}</div>
+                  {section.views.map((view) => (
+                    <button
+                      key={view.id}
+                      className={`${mainView === view.id ? 'is-active' : ''} ${view.empty ? 'is-empty' : ''}`}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={mainView === view.id}
+                      data-primary={view.primary ? 'true' : undefined}
+                      onClick={() => {
+                        setMainView(view.id)
+                        setViewMenuOpen(false)
+                      }}
+                    >
+                      <Icon name={view.icon} size={14} />
+                      <span className="header-view-label">{view.label}</span>
+                      {view.running ? <span className="header-view-item-dot" /> : null}
+                      {view.count ? <span className="header-view-count">{view.count}</span> : null}
+                      {viewShortcutLabel(view) ? <kbd className="header-view-kbd">{viewShortcutLabel(view)}</kbd> : null}
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           ) : null}
@@ -250,6 +308,7 @@ export default function App(): ReactElement {
   const init = useAppStore((state) => state.init)
   const openNewSession = useAppStore((state) => state.openNewSession)
   const focusComposer = useAppStore((state) => state.focusComposer)
+  const cycleModel = useAppStore((state) => state.cycleModel)
   const toggleFilePanel = useAppStore((state) => state.toggleFilePanel)
   const openSidePanel = useAppStore((state) => state.openSidePanel)
   const openBrowser = useAppStore((state) => state.openBrowser)
@@ -316,18 +375,12 @@ export default function App(): ReactElement {
       } else if (mod && event.shiftKey && key === 'l') {
         event.preventDefault()
         focusComposer()
-      } else if (mod && event.shiftKey && key === '1') {
+      } else if (mod && event.shiftKey && key === 'm') {
         event.preventDefault()
-        setMainView('chat')
-      } else if (mod && event.shiftKey && key === '2') {
+        cycleModel(event.altKey ? -1 : 1)
+      } else if (mod && event.shiftKey && VIEW_SHORTCUTS[key]) {
         event.preventDefault()
-        setMainView('trace')
-      } else if (mod && event.shiftKey && key === '3') {
-        event.preventDefault()
-        setMainView('subagents')
-      } else if (mod && event.shiftKey && key === '4') {
-        event.preventDefault()
-        setMainView('artifacts')
+        setMainView(VIEW_SHORTCUTS[key])
       } else if (mod && key === '`') {
         if (webRuntime) {
           event.preventDefault()
@@ -349,6 +402,7 @@ export default function App(): ReactElement {
   }, [
     openNewSession,
     focusComposer,
+    cycleModel,
     openSidePanel,
     openBrowser,
     toggleFilePanel,
@@ -388,11 +442,17 @@ export default function App(): ReactElement {
         ) : null}
         <main className="main">
           <Header />
+          <ProjectTrustBanner />
           <div className="main-body">
             <div className="chat-main">
               {mainView === 'trace' ? (
                 <>
                   <TracePanel />
+                  <ApprovalDock />
+                </>
+              ) : mainView === 'tree' ? (
+                <>
+                  <SessionTreePanel />
                   <ApprovalDock />
                 </>
               ) : mainView === 'subagents' ? (
@@ -427,6 +487,9 @@ export default function App(): ReactElement {
       <SettingsPanel />
       {webRuntime ? <WorkspacePicker /> : null}
       <ToolsDialog />
+      <ExtensionPrompt />
+      <AuthFlowDialog />
+      <ShareResultDialog />
       <UpdateNotice />
       <ArchiveUndoNotice />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />

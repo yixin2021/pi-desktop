@@ -24,8 +24,8 @@ import type {
 
 const bridge: PiBridge = {
   runtime: 'desktop',
-  send(workspace: string, command: HostCommand): void {
-    const envelope: CommandEnvelope = { workspace, command }
+  send(workspace: string, command: HostCommand, channel?: string): void {
+    const envelope: CommandEnvelope = { workspace, command, ...(channel ? { channel } : {}) }
     ipcRenderer.send('pi:send', envelope)
   },
   terminalStart(input: { workspace: string; cols: number; rows: number }): Promise<string> {
@@ -62,6 +62,9 @@ const bridge: PiBridge = {
   },
   closeWorkspace(workspace: string): Promise<void> {
     return ipcRenderer.invoke('pi:close-workspace', workspace)
+  },
+  closeChannel(channel: string): Promise<void> {
+    return ipcRenderer.invoke('pi:close-channel', channel)
   },
   openPath(path: string): Promise<string | null> {
     return ipcRenderer.invoke('pi:open-path', path)

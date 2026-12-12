@@ -1,25 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useAppStore, sessionKey, workspaceName } from '../store/app-store'
+import { currentWorkspaceSlice, useAppStore, sessionKey, workspaceName } from '../store/app-store'
 import type { SessionMeta } from '../../../shared/protocol'
 import { Icon } from './Icon'
 import { PiLogo } from './PiLogo'
-
-function relativeTime(ts?: number): string {
-  if (!ts) return ''
-  const diff = Date.now() - ts
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
-  const date = new Date(ts)
-  const today = new Date()
-  if (date.toDateString() === today.toDateString()) {
-    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-  }
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
-  if (date.toDateString() === yesterday.toDateString()) return '昨天'
-  return `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, '0')}`
-}
 
 function sessionTitle(item: SessionMeta): string {
   if (item.draft) return '新会话'
@@ -56,11 +40,14 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
   const setSidebarMode = useAppStore((state) => state.setSidebarMode)
   const setSidebarWidth = useAppStore((state) => state.setSidebarWidth)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
+  /** 项目行上的运行中脉冲：这个项目里只要有一条通道在跑就亮 */
   const status = useAppStore(
     useShallow((state) => {
       const map: Record<string, boolean> = {}
-      for (const path of state.recentWorkspaces) {
-        map[path] = state.slices[path]?.streaming === true
+      for (const path of state.recentWorkspaces) map[path] = false
+      for (const slice of Object.values(state.slices)) {
+        if (!slice.streaming) continue
+        map[slice.workspace] = true
       }
       return map
     })
@@ -82,20 +69,21 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
   const runningSessions = useAppStore(
     useShallow((state) => {
       const map: Record<string, true> = {}
-      for (const [path, slice] of Object.entries(state.slices)) {
+      for (const slice of Object.values(state.slices)) {
         if (!slice.streaming) continue
         const id = slice.session?.file ?? slice.session?.id
-        if (id) map[sessionKey(path, id)] = true
+        // 切片键是通道而不是工作区，会话键要用切片自己记下的工作区拼
+        if (id) map[sessionKey(slice.workspace, id)] = true
       }
       return map
     })
   )
 
   const activeSessionsError = useAppStore((state) =>
-    state.active ? state.slices[state.active]?.sessionsError ?? null : null
+    state.active ? currentWorkspaceSlice(state)?.sessionsError ?? null : null
   )
   const currentSession = useAppStore((state) =>
-    state.active ? state.slices[state.active]?.session ?? null : null
+    state.active ? currentWorkspaceSlice(state)?.session ?? null : null
   )
 
   /** 合并模式：平铺当前已打开项目的会话，按最近修改时间排序 */
@@ -152,6 +140,12 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
     name: string
     title: string
   } | null>(null)
+  const [workspaceMenu, setWorkspaceMenu] = useState<{
+    x: number
+    y: number
+    path: string
+    scratch: boolean
+  } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ file: string; title: string } | null>(null)
   const [pendingArchive, setPendingArchive] = useState<{ file: string; title: string } | null>(null)
   const [resizing, setResizing] = useState(false)
@@ -159,12 +153,14 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
   const [drag, setDrag] = useState<{ path: string; index: number } | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const workspaceMenuRef = useRef<HTMLDivElement | null>(null)
   const sidebarRef = useRef<HTMLElement | null>(null)
 
   const openMenu = (event: ReactMouseEvent, item: SessionMeta): void => {
     if (!item.file) return
     event.preventDefault()
     event.stopPropagation()
+    setWorkspaceMenu(null)
     setMenu({
       x: event.clientX,
       y: event.clientY,
@@ -184,13 +180,18 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
   }
 
   useEffect(() => {
-    if (!menu) return
+    if (!menu && !workspaceMenu) return
     const close = (event: Event): void => {
       if (menuRef.current?.contains(event.target as Node)) return
+      if (workspaceMenuRef.current?.contains(event.target as Node)) return
       setMenu(null)
+      setWorkspaceMenu(null)
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setMenu(null)
+      if (event.key === 'Escape') {
+        setMenu(null)
+        setWorkspaceMenu(null)
+      }
     }
     window.addEventListener('mousedown', close)
     window.addEventListener('keydown', onKey)
@@ -200,7 +201,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', close, true)
     }
-  }, [menu])
+  }, [menu, workspaceMenu])
 
   useEffect(() => {
     if (!active) return
@@ -334,7 +335,6 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
         ) : flag === 'unread' ? (
           <span className="session-flag is-unread" title="有新的结果" />
         ) : null}
-        <span className="session-time">{relativeTime(item.modified)}</span>
         {item.file && !item.draft ? (
           <span className="session-actions">
             <button
@@ -452,40 +452,42 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
             }
           }}
         >
-          {/* 拖动把手：只提示「可以拖」，实际拖动由整行承担，避免小目标难抓 */}
-          {draggable ? (
-            <span className="ws-grip" title="拖动调整项目顺序" aria-hidden="true">
-              <Icon name="grip" size={12} />
-            </span>
-          ) : null}
           <Icon name={isExpanded ? 'folder-open' : 'folder'} size={18} />
           <span className="workspace-item-name">{scratch ? '默认工作区' : workspaceName(path)}</span>
           {/* 提醒放到每个会话上：项目级数字对不上具体哪条会话，看着就是个错数 */}
           {running ? <span className="workspace-pulse" title="正在运行" /> : null}
-          <button
-            className="workspace-new"
-            type="button"
-            title={scratch ? '在默认工作区新建会话' : '在此项目中新建会话'}
-            onClick={(event) => {
-              event.stopPropagation()
-              void createSession({ workspace: path })
-            }}
-          >
-            <Icon name="plus" size={13} />
-          </button>
-          {scratch ? null : (
+          <div className="workspace-actions">
             <button
-              className="workspace-remove"
+              className="workspace-menu"
               type="button"
-              title="从列表移除（会停止该工作区的 agent）"
+              title="项目菜单"
+              aria-haspopup="menu"
               onClick={(event) => {
                 event.stopPropagation()
-                void closeWorkspace(path)
+                const rect = event.currentTarget.getBoundingClientRect()
+                setMenu(null)
+                setWorkspaceMenu({
+                  x: rect.left,
+                  y: rect.bottom + 4,
+                  path,
+                  scratch
+                })
               }}
             >
-              <Icon name="x" size={16} />
+              <Icon name="more" size={14} />
             </button>
-          )}
+            <button
+              className="workspace-new"
+              type="button"
+              title={scratch ? '在默认工作区新建会话' : '在此项目中新建会话'}
+              onClick={(event) => {
+                event.stopPropagation()
+                void createSession({ workspace: path })
+              }}
+            >
+              <Icon name="chat-plus" size={14} />
+            </button>
+          </div>
         </div>
         {isExpanded ? (
           <div className="session-sublist">
@@ -635,10 +637,7 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
                         title={sessionTitle(item)}
                       >
                         <span className="flat-session-title">{sessionTitle(item)}</span>
-                        <span className="flat-session-meta">
-                          {running ? <span className="flat-running-dot" title="正在运行" /> : null}
-                          {relativeTime(item.modified)}
-                        </span>
+                        {running ? <span className="flat-running-dot" title="正在运行" /> : null}
                       </button>
                       {item.file ? (
                         <span className="flat-session-actions">
@@ -790,6 +789,61 @@ export function Sidebar({ onOpenSearch }: { onOpenSearch: () => void }): ReactEl
             <Icon name="trash" size={13} />
             永久删除
           </button>
+        </div>
+      ) : null}
+
+      {workspaceMenu ? (
+        <div
+          ref={workspaceMenuRef}
+          className="session-menu"
+          role="menu"
+          style={{
+            left: Math.max(8, Math.min(workspaceMenu.x, window.innerWidth - 200)),
+            top: Math.max(8, Math.min(workspaceMenu.y, window.innerHeight - 160))
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const path = workspaceMenu.path
+              setWorkspaceMenu(null)
+              void createSession({ workspace: path })
+            }}
+          >
+            <Icon name="compose" size={13} />
+            新建会话
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const path = workspaceMenu.path
+              setWorkspaceMenu(null)
+              void window.pi.showInFolder(path)
+            }}
+          >
+            <Icon name="folder" size={13} />
+            在文件夹中显示
+          </button>
+          {workspaceMenu.scratch ? null : (
+            <>
+              <div className="session-menu-sep" />
+              <button
+                className="is-danger"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const path = workspaceMenu.path
+                  setWorkspaceMenu(null)
+                  void closeWorkspace(path)
+                }}
+              >
+                <Icon name="x" size={13} />
+                从列表移除
+              </button>
+            </>
+          )}
         </div>
       ) : null}
 

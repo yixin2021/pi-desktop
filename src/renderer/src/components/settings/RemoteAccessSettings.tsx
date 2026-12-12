@@ -1,6 +1,10 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import type { MobileAccessInfo } from '../../../../shared/protocol'
 
+function isEnglish(): boolean {
+  return document.documentElement.lang === 'en'
+}
+
 function SectionHead({ title, hint }: { title: string; hint?: string }): ReactElement {
   return (
     <div className="settings-section-head">
@@ -164,10 +168,13 @@ export function RemoteAccessSettings(): ReactElement {
             <div className="mobile-access-connection">
               {info.remoteEnabled ? (
                 <label>
-                  <span>{remoteProviderLabel}地址</span>
+                  <span>{`${remoteProviderLabel}地址`}</span>
                   <input
                     className="settings-input mobile-access-url"
-                    value={info.remoteUrl ?? '正在连接公网隧道…'}
+                    value={
+                      info.remoteUrl ??
+                      (isEnglish() ? 'Connecting to the public tunnel…' : '正在连接公网隧道…')
+                    }
                     readOnly
                     onFocus={(event) => event.currentTarget.select()}
                   />

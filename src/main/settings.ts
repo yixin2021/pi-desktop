@@ -230,8 +230,18 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
   return next
 }
 
+/**
+ * 记录「当前项目」，但绝不打乱用户手动拖出来的项目顺序。
+ *
+ * 之前这里会把打开的项目挪到 recentWorkspaces 最前面，导致拖动调整顺序后，
+ * 只要客户端再发一条命令（页面加载就会发）顺序就被改回去了。
+ * 已有项目的顺序完全交给用户的拖拽结果；只有新项目才追加到末尾。
+ */
 export function rememberWorkspace(path: string): DesktopSettings {
   const current = getSettings()
-  const recent = [path, ...current.recentWorkspaces.filter((item) => item !== path)].slice(0, 12)
+  const known = current.recentWorkspaces.includes(path)
+  const recent = known
+    ? current.recentWorkspaces
+    : [...current.recentWorkspaces, path].slice(-12)
   return updateSettings({ workspace: path, recentWorkspaces: recent })
 }

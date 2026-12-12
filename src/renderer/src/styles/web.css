@@ -216,11 +216,7 @@ html[data-runtime='web'] .new-chat {
   font-weight: 500;
 }
 
-html[data-runtime='web'] .new-chat:first-child {
-  border: 1px solid var(--border);
-  background: var(--bg-base);
-}
-
+/* 侧栏顶部三个入口保持同一层级：不给「新建会话」单独加底色和边框 */
 html[data-runtime='web'] .new-chat:hover {
   background: var(--hover-solid);
 }

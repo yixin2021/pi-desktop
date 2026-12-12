@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { useAppStore, sessionKey, workspaceName } from '../store/app-store'
+import { currentWorkspaceSlice, useAppStore, sessionKey, workspaceName } from '../store/app-store'
 import {
   loadThreadSwitcherOrder,
   orderThreadSwitcherEntries,
@@ -40,7 +40,7 @@ function collectEntries(): { entries: ThreadSwitcherEntry[]; currentKey: string 
     return b - a
   })
   const ordered = orderThreadSwitcherEntries(entries, loadThreadSwitcherOrder())
-  const currentFile = state.active ? state.slices[state.active]?.session?.file ?? null : null
+  const currentFile = state.active ? currentWorkspaceSlice(state)?.session?.file ?? null : null
   return {
     entries: [...ordered],
     currentKey: state.active && currentFile ? sessionKey(state.active, currentFile) : null
@@ -68,7 +68,8 @@ export function ThreadSwitcher(): ReactElement | null {
       update(null)
       if (!entry) return
       const app = useAppStore.getState()
-      const current = app.active ? app.slices[app.active]?.session?.file : null
+      // 当前会话要按当前通道找：切片键不再等于工作区路径
+      const current = app.active ? currentWorkspaceSlice(app)?.session?.file ?? null : null
       if (app.active === entry.workspace && current === entry.file) return
       void app.openSessionAndRead(entry.workspace, entry.file)
     },

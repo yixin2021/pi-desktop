@@ -17,10 +17,11 @@ import type {
   SkillInfo,
   ThinkingLevel
 } from '../../../shared/protocol'
-import { isMobileWeb, useAppStore, type QueuedPrompt } from '../store/app-store'
+import { currentWorkspaceSlice, isMobileWeb, useAppStore, type QueuedPrompt } from '../store/app-store'
 import { Icon } from './Icon'
 import { ProviderIcon } from './ProviderIcon'
 import { SessionTargetBar } from './SessionTargetBar'
+import { UsageRing } from './UsageRing'
 
 const THINKING_LABELS: Record<string, string> = {
   off: '关闭思考',
@@ -83,11 +84,11 @@ function useOutsideClose(onClose: () => void) {
 }
 
 function ModelMenu(): ReactElement {
-  const models = useAppStore((state) => (state.active ? state.slices[state.active]?.models ?? [] : []))
+  const models = useAppStore((state) => (state.active ? currentWorkspaceSlice(state)?.models ?? [] : []))
   const currentModel = useAppStore((state) =>
-    state.active ? state.slices[state.active]?.currentModel ?? null : null
+    state.active ? currentWorkspaceSlice(state)?.currentModel ?? null : null
   )
-  const thinking = useAppStore((state) => (state.active ? state.slices[state.active]?.thinking ?? 'high' : 'high'))
+  const thinking = useAppStore((state) => (state.active ? currentWorkspaceSlice(state)?.thinking ?? 'high' : 'high'))
   const setModel = useAppStore((state) => state.setModel)
   const setThinking = useAppStore((state) => state.setThinking)
   const [open, setOpen] = useState(false)
@@ -114,11 +115,12 @@ function ModelMenu(): ReactElement {
 
   return (
     <div className="chip-wrap model-wrap" ref={ref}>
+      {/* 模型与推理强度合成一个芯片：两者在同一个弹层里选，分开摆只是噪音 */}
       <button
         className={`chip model-chip ${open ? 'is-open' : ''}`}
         type="button"
-        title={`模型：${modelName} · 思考：${thinkingLabel}`}
-        aria-label={`模型：${modelName}，思考：${thinkingLabel}`}
+        title={`模型：${modelName} · 推理强度：${thinkingLabel}`}
+        aria-label={`模型：${modelName}，推理强度：${thinkingLabel}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -133,18 +135,9 @@ function ModelMenu(): ReactElement {
         ) : (
           <Icon name="cpu" size={13} />
         )}
-        {!mobileWeb ? <span>{modelName}</span> : null}
-      </button>
-      <button
-        className={`chip thinking-chip ${open ? 'is-open' : ''}`}
-        type="button"
-        title={`推理强度：${thinkingLabel}`}
-        aria-label={`推理强度：${thinkingLabel}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <span>{thinkingLabel}</span>
+        {!mobileWeb ? <span className="model-chip-name">{modelName}</span> : null}
+        <span className="model-chip-sep" aria-hidden="true" />
+        <span className="model-chip-thinking">{thinkingLabel}</span>
       </button>
       {open ? (
         <div className="popover model-popover">
@@ -218,7 +211,7 @@ function ModelMenu(): ReactElement {
 
 function PermissionMenu(): ReactElement {
   const permission = useAppStore((state) =>
-    state.active ? state.slices[state.active]?.permission ?? 'ask' : 'ask'
+    state.active ? currentWorkspaceSlice(state)?.permission ?? 'ask' : 'ask'
   )
   const setPermission = useAppStore((state) => state.setPermission)
   const [open, setOpen] = useState(false)
@@ -399,10 +392,10 @@ export function Composer(): ReactElement {
   const compactSession = useAppStore((state) => state.compactSession)
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
   const [dragging, setDragging] = useState(false)
-  const streaming = useAppStore((state) => (state.active ? state.slices[state.active]?.streaming ?? false : false))
-  const plan = useAppStore((state) => (state.active ? state.slices[state.active]?.plan ?? null : null))
+  const streaming = useAppStore((state) => (state.active ? currentWorkspaceSlice(state)?.streaming ?? false : false))
+  const plan = useAppStore((state) => (state.active ? currentWorkspaceSlice(state)?.plan ?? null : null))
   const setMainView = useAppStore((state) => state.setMainView)
-  const sessionId = useAppStore((state) => (state.active ? state.slices[state.active]?.session?.id ?? null : null))
+  const sessionId = useAppStore((state) => (state.active ? currentWorkspaceSlice(state)?.session?.id ?? null : null))
   const text = useAppStore((state) => state.composerDraft)
   const setText = useAppStore((state) => state.setComposerDraft)
   const refs = useAppStore((state) => state.composerRefs ?? EMPTY_REFS)
@@ -415,7 +408,7 @@ export function Composer(): ReactElement {
   const editing = useAppStore((state) => state.editingMessage)
   const cancelEdit = useAppStore((state) => state.cancelEdit)
   const queued = useAppStore((state) =>
-    state.active ? state.slices[state.active]?.queuedPrompts ?? EMPTY_QUEUE : EMPTY_QUEUE
+    state.active ? currentWorkspaceSlice(state)?.queuedPrompts ?? EMPTY_QUEUE : EMPTY_QUEUE
   )
   const removeQueuedPrompt = useAppStore((state) => state.removeQueuedPrompt)
   const editQueuedPrompt = useAppStore((state) => state.editQueuedPrompt)
@@ -497,6 +490,15 @@ export function Composer(): ReactElement {
       id: skill.name,
       label: `/skill:${skill.name}`,
       desc: skill.description || '技能'
+    })),
+    ...(settings?.customCommands ?? [])
+      .filter((command) => !BUILTIN_COMMANDS.some((builtin) => builtin.id === command.name))
+      .map((command) => ({
+        key: `${command.kind}-${command.name}`,
+        kind: 'custom' as const,
+        id: command.name,
+        label: `/${command.name}`,
+        desc: command.description || (command.kind === 'extension' ? '扩展命令' : '提示模板')
     }))
   ].filter((item) => {
     if (!slashQuery) return true
@@ -830,6 +832,39 @@ export function Composer(): ReactElement {
           ))}
         </div>
       ) : null}
+      {/* 计划卡在输入框外面：它是「这一轮在干什么」的状态，不属于输入区 */}
+      {plan && plan.plan.length > 0 ? (
+        <div className="composer-plan">
+          <div className="composer-plan-head">
+            <button
+              className="composer-plan-title"
+              type="button"
+              title="查看完整计划"
+              onClick={() => setMainView('tasks')}
+            >
+              <Icon name="plan" size={12} />
+              <span>计划</span>
+              <span className="composer-plan-progress">
+                {plan.plan.filter((step) => step.status === 'completed').length}/{plan.plan.length}
+              </span>
+            </button>
+            <button className="composer-plan-more" type="button" onClick={() => setMainView('tasks')}>
+              查看全部
+            </button>
+          </div>
+          <ol className="composer-plan-steps">
+            {plan.plan.slice(0, 2).map((step, index) => (
+              <li key={`${index}-${step.step}`} className={`is-${step.status}`}>
+                <span className="composer-plan-dot" />
+                <span>{step.step}</span>
+              </li>
+            ))}
+            {plan.plan.length > 2 ? (
+              <li className="composer-plan-rest">{`还有 ${plan.plan.length - 2} 步`}</li>
+            ) : null}
+          </ol>
+        </div>
+      ) : null}
       <div
         className={`composer ${dragging ? 'is-dragging' : ''}`}
         onDragOver={(event) => {
@@ -847,38 +882,6 @@ export function Composer(): ReactElement {
         }}
       >
         <SessionTargetBar />
-        {plan && plan.plan.length > 0 ? (
-          <div className="composer-plan">
-            <div className="composer-plan-head">
-              <button
-                className="composer-plan-title"
-                type="button"
-                title="查看完整计划"
-                onClick={() => setMainView('tasks')}
-              >
-                <Icon name="plan" size={12} />
-                <span>计划</span>
-                <span className="composer-plan-progress">
-                  {plan.plan.filter((step) => step.status === 'completed').length}/{plan.plan.length}
-                </span>
-              </button>
-              <button className="composer-plan-more" type="button" onClick={() => setMainView('tasks')}>
-                查看全部
-              </button>
-            </div>
-            <ol className="composer-plan-steps">
-              {plan.plan.slice(0, 2).map((step, index) => (
-                <li key={`${index}-${step.step}`} className={`is-${step.status}`}>
-                  <span className="composer-plan-dot" />
-                  <span>{step.step}</span>
-                </li>
-              ))}
-              {plan.plan.length > 2 ? (
-                <li className="composer-plan-rest">还有 {plan.plan.length - 2} 步</li>
-              ) : null}
-            </ol>
-          </div>
-        ) : null}
         {editing ? (
           <div className="composer-edit">
             <Icon name="pencil" size={12} />
@@ -928,6 +931,8 @@ export function Composer(): ReactElement {
             <PermissionMenu />
           </div>
           <div className="composer-actions">
+            {/* token 与上下文收成模型左边的一个环，聚焦时才展开明细 */}
+            <UsageRing />
             <ModelMenu />
             {streaming ? (
               // 运行中只留停止：发消息靠 Enter，Enter 会把内容排进队列

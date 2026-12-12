@@ -174,6 +174,12 @@ const paths: Record<string, ReactElement> = {
       <path d="m9.6 3.9 2.5 2.5" />
     </>
   ),
+  'chat-plus': lucide(
+    <>
+      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z" />
+      <path d="M8 12h8M12 8v8" />
+    </>
+  ),
   archive: (
     <>
       <rect x="2.6" y="3" width="10.8" height="2.7" rx="0.9" />
@@ -185,6 +191,19 @@ const paths: Record<string, ReactElement> = {
     <>
       <path d="M6.1 5.4c-1.8 0-3.2 1.4-3.2 3.2 0 1.7 1.3 3.1 3 3.1.6 0 1.2-.2 1.6-.5-.3 1.3-1.3 2.3-2.7 2.6" />
       <path d="M13.2 5.4c-1.8 0-3.2 1.4-3.2 3.2 0 1.7 1.3 3.1 3 3.1.6 0 1.2-.2 1.6-.5-.3 1.3-1.3 2.3-2.7 2.6" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="5.2" cy="8" r="2.4" />
+      <path d="M7.6 8h5.6M11.2 8v2.4M9.4 8v1.6" />
+    </>
+  ),
+  logout: (
+    <>
+      <path d="M6.4 2.8H3.4v10.4h3" />
+      <path d="M9.4 5.4L12 8l-2.6 2.6" />
+      <path d="M12 8H6.6" />
     </>
   ),
   more: (

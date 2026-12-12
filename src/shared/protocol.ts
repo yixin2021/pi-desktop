@@ -46,6 +46,55 @@ export interface ExtensionInfo {
   hidden?: boolean
 }
 
+/** 扩展注册的命令或文件型提示模板，用于输入框 / 命令面板补全 */
+export interface CustomCommandInfo {
+  name: string
+  description?: string
+  kind: 'extension' | 'prompt'
+  /** 扩展文件或模板文件路径，仅用于展示与排查 */
+  source?: string
+}
+
+/** 扩展通过 ctx.ui 发起的交互请求；由渲染端弹窗回答 */
+export interface ExtensionUiRequest {
+  id: string
+  kind: 'select' | 'confirm' | 'input' | 'editor'
+  title: string
+  message?: string
+  options?: string[]
+  placeholder?: string
+  defaultValue?: string
+  secret?: boolean
+}
+
+export interface SessionTreeEntryInfo {
+  id: string
+  parentId: string | null
+  kind:
+    | 'user'
+    | 'assistant'
+    | 'tool'
+    | 'compaction'
+    | 'branch_summary'
+    | 'custom'
+    | 'custom_message'
+    | 'label'
+    | 'session_info'
+    | 'model_change'
+    | 'thinking_level_change'
+    | 'usage'
+    | 'context_edit'
+    | 'other'
+  text?: string
+  label?: string
+  at: number
+  /** 是否在当前活动分支上 */
+  active: boolean
+  /** 是否是当前 leaf */
+  current: boolean
+  children: SessionTreeEntryInfo[]
+}
+
 export interface ContextDetails {
   tokens: number
   contextWindow: number
@@ -96,6 +145,8 @@ export interface McpServerInfo {
   scope: 'global' | 'project'
   toolCount: number
   description?: string
+  /** 这个 HTTP 服务是否配置了 OAuth 客户端参数 */
+  oauth?: boolean
 }
 
 export interface DirEntry {
@@ -176,11 +227,15 @@ export interface SettingsSnapshot {
   models: ModelInfo[]
   /** models.json 里已配置的供应商（含基础地址与凭据状态，不含 apiKey 明文） */
   providers: ProviderInfo[]
+  /** 支持 /login 的供应商与可用登录方式 */
+  authProviders: AuthProviderInfo[]
   currentModel?: ModelInfo
   defaultModel?: { provider: string; modelId: string }
   /** settings.json 里的 enabledModels；undefined 表示全部启用 */
   enabledModels?: string[]
   skills: SkillInfo[]
+  /** 扩展命令与文件型提示模板；输入框和命令面板用它们做补全 */
+  customCommands: CustomCommandInfo[]
   skillDiagnostics: string[]
   packages: PackageInfo[]
   extensions: ExtensionInfo[]
@@ -197,8 +252,18 @@ export interface SettingsSnapshot {
   compactRedactSecrets?: boolean
 }
 
+/** 从供应商模型接口自动发现的模型 */
+export interface DiscoveredModelInfo {
+  id: string
+  name?: string
+  contextWindow?: number
+  maxTokens?: number
+}
+
 export interface ProviderInfo {
   id: string
+  /** 供应商标识名；内置 supplier 未提供时为空 */
+  name?: string
   api: string
   baseUrl: string
   /** models.json 中是否写入了 apiKey；不回显明文 */
@@ -208,6 +273,63 @@ export interface ProviderInfo {
   modelCount: number
   /** 该供应商下模型的启用状态：全部启用 / 全部关闭 / 部分启用 */
   enabled: 'on' | 'off' | 'partial'
+}
+
+export type AuthType = 'oauth' | 'api_key'
+
+export interface AuthMethodInfo {
+  type: AuthType
+  label: string
+  /** 该方式是否来自订阅账号 */
+  subscription?: boolean
+}
+
+/** 可登录的供应商及其凭据状态 */
+export interface AuthProviderInfo {
+  id: string
+  name: string
+  methods: AuthMethodInfo[]
+  configured: boolean
+  credentialType?: AuthType
+  /** 凭据实际存放位置：auth.json（登录）还是 models.json（手填 apiKey） */
+  credentialSource?: 'auth' | 'models' | null
+  source?: string
+  /** auth.json 里存有凭据，但当前无法解析（例如密钥命令失败） */
+  unresolved?: boolean
+}
+
+export interface AuthEventInfo {
+  type: 'info' | 'auth_url' | 'device_code' | 'progress'
+  message?: string
+  links?: Array<{ url: string; label?: string }>
+  url?: string
+  instructions?: string
+  userCode?: string
+  verificationUri?: string
+  openBrowserOnConfirm?: boolean
+  copyCodeOnConfirm?: boolean
+  intervalSeconds?: number
+  expiresInSeconds?: number
+}
+
+export interface AuthPromptInfo {
+  id: string
+  type: 'text' | 'secret' | 'select' | 'manual_code'
+  message: string
+  placeholder?: string
+  options?: Array<{ id: string; label: string; description?: string }>
+}
+
+export interface AuthFlowInfo {
+  id: string
+  kind: 'provider' | 'mcp'
+  /** 供应商 id 或 MCP 服务名 */
+  target: string
+  label: string
+  phase: 'running' | 'waiting' | 'success' | 'error' | 'cancelled'
+  event?: AuthEventInfo
+  prompt?: AuthPromptInfo
+  error?: string
 }
 
 export interface PackageInfo {
@@ -640,6 +762,22 @@ export interface NoticeItem {
   at: number
 }
 
+/** 用户在输入框用 ! / !! 直接执行的 shell 命令 */
+export interface BashItem {
+  kind: 'bash'
+  id: string
+  command: string
+  output: string
+  exitCode?: number
+  cancelled?: boolean
+  truncated?: boolean
+  excludeFromContext?: boolean
+  streaming?: boolean
+  /** 这条命令新增或改动过的文件，会进产物列表 */
+  files?: TurnFile[]
+  at: number
+}
+
 /** 会话启动时实际注入的上下文（由宿主上报） */
 export interface ContextInjection {
   /** 系统提示、AGENTS.md 这类提示词上下文，带正文供 UI 展示 */
@@ -650,7 +788,7 @@ export interface ContextInjection {
   tools: string[]
 }
 
-export type UiItem = UserItem | AssistantItem | ToolItem | TurnItem | NoticeItem
+export type UiItem = UserItem | AssistantItem | ToolItem | TurnItem | NoticeItem | BashItem
 
 export interface ApprovalRequest {
   requestId: string
@@ -717,6 +855,21 @@ export type HostCommand =
       /** 内部二次压缩：把脱敏摘要与固定上下文写回后，不再产生新的 compact-result */
       skipResultAugmentation?: boolean
     }
+  | { type: 'run-bash'; command: string; excludeFromContext?: boolean }
+  | { type: 'extension-ui-response'; id: string; value: string | boolean | null }
+  | { type: 'session-tree' }
+  | { type: 'navigate-tree'; entryId: string; summarize?: boolean }
+  | { type: 'export-session'; format: 'html' | 'jsonl'; path?: string }
+  | { type: 'import-session'; file: string }
+  | { type: 'share-session' }
+  | { type: 'set-project-trust'; trusted: boolean }
+  | { type: 'login-start'; provider: string; authType: AuthType }
+  | { type: 'auth-prompt-response'; id: string; value: string }
+  | { type: 'auth-cancel' }
+  | { type: 'logout-provider'; provider: string }
+  | { type: 'mcp-login'; name: string; scope?: 'global' | 'project' }
+  | { type: 'mcp-logout'; name: string; scope?: 'global' | 'project' }
+  | { type: 'mcp-reconnect'; name: string; scope?: 'global' | 'project' }
   | { type: 'abort' }
   | { type: 'set-model'; provider: string; modelId: string }
   | { type: 'set-thinking'; level: ThinkingLevel }
@@ -737,6 +890,13 @@ export type HostCommand =
       maxTokens?: number
       reasoning?: boolean
       baseUrl?: string
+      api?: string
+      apiKey?: string
+    }
+  | {
+      /** 只读探测供应商有哪些模型；不写配置 */
+      type: 'discover-models'
+      baseUrl: string
       api?: string
       apiKey?: string
     }
@@ -837,10 +997,23 @@ export type HostEvent =
       contextCheckpoint?: ContextCheckpoint | null
       /** 本次会话启动时实际注入的上下文（AGENTS.md、技能、提示模板、扩展、工具） */
       injection?: ContextInjection
+      /** 快照发出时这一轮是否仍在进行：后连入的客户端据此接上实况 */
+      running?: boolean
+      /** 运行中已经产出的文本与思考 */
+      liveText?: string
+      liveThinking?: string
     }
   | { type: 'session-meta'; session: SessionMeta }
   | { type: 'sessions'; sessions: SessionMeta[] }
   | { type: 'models'; models: ModelInfo[]; current?: ModelInfo }
+  | {
+      type: 'discovered-models'
+      ok: boolean
+      models?: DiscoveredModelInfo[]
+      /** 实际请求的地址，失败时用来判断是不是地址拼错了 */
+      endpoint?: string
+      error?: string
+    }
   | { type: 'run-start' }
   | { type: 'run-end'; aborted: boolean; entryId?: string; files?: TurnFile[] }
   | { type: 'user-entry'; entryId: string }
@@ -876,6 +1049,42 @@ export type HostEvent =
       at: number
     }
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
+  | { type: 'extension-ui-request'; request: ExtensionUiRequest }
+  | { type: 'composer-text'; text: string }
+  | { type: 'bash-start'; id: string; command: string; excludeFromContext?: boolean; at: number }
+  | { type: 'bash-update'; id: string; chunk: string }
+  | {
+      type: 'bash-end'
+      id: string
+      output: string
+      exitCode?: number
+      cancelled?: boolean
+      truncated?: boolean
+      excludeFromContext?: boolean
+      /** 这条命令新增或改动过的文件，用于产物列表（Excel/PDF 等脚本产物） */
+      files?: TurnFile[]
+      at: number
+    }
+  | { type: 'session-tree'; entries: SessionTreeEntryInfo[] }
+  | {
+      type: 'export-result'
+      format: 'html' | 'jsonl'
+      path: string
+    }
+  | {
+      type: 'project-trust'
+      cwd: string
+      hasResources: boolean
+      trusted: boolean
+    }
+  | { type: 'auth-flow'; flow: AuthFlowInfo }
+  | {
+      type: 'share-result'
+      ok: boolean
+      destination?: 'radius' | 'gist'
+      url?: string
+      error?: string
+    }
   | { type: 'settings'; snapshot: SettingsSnapshot }
   | { type: 'package-updates'; updates: PackageUpdateInfo[]; error?: string }
   | { type: 'archived'; sessions: ArchivedSession[] }
@@ -903,14 +1112,22 @@ export type HostEvent =
     }
   | { type: 'error'; message: string }
 
-/** 带工作区标识的 IPC 信封：主进程按 workspace 路由到各自的 agent host */
+/**
+ * 带通道标识的 IPC 信封。
+ * 通道 = 一个 agent host 进程，进程内只跑一个会话；同一个工作区可以同时挂多条通道，
+ * 所以「工作区」和「通道」必须分开传：workspace 用于校验与文件归属，channel 用于路由。
+ */
 export interface CommandEnvelope {
   workspace: string
+  /** 缺省时等同于 workspace（兼容旧客户端与自动化脚本） */
+  channel?: string
   command: HostCommand
 }
 
 export interface HostEnvelope {
   workspace: string
+  /** 事件来自哪条通道；缺省时等同于 workspace */
+  channel?: string
   event: HostEvent
 }
 
@@ -918,7 +1135,7 @@ export interface HostEnvelope {
 export interface PiBridge {
   /** 当前渲染宿主：Electron 桌面窗口或手机浏览器 */
   runtime: 'desktop' | 'web'
-  send(workspace: string, command: HostCommand): void
+  send(workspace: string, command: HostCommand, channel?: string): void
   onEvent(listener: (envelope: HostEnvelope) => void): () => void
   terminalStart(input: { workspace: string; cols: number; rows: number }): Promise<string>
   terminalWrite(id: string, data: string): void
@@ -928,6 +1145,8 @@ export interface PiBridge {
   onTerminalExit(listener: (input: { id: string; code: number }) => void): () => void
   pickWorkspace(): Promise<string | null>
   closeWorkspace(workspace: string): Promise<void>
+  /** 关掉一条会话通道（一个会话的 host 进程），不影响同项目其他会话 */
+  closeChannel(channel: string): Promise<void>
   openPath(path: string): Promise<string | null>
   showInFolder(path: string): Promise<string | null>
   /** 选一个本地目录：只返回路径，不会注册成工作区 */

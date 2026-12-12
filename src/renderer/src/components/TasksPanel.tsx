@@ -27,6 +27,7 @@ export function TasksPanel(): ReactElement {
   const { plan, todos, contextCheckpoint, streaming, turns, steps, tokensPerSec } = useWorkspace()
   const setMainView = useAppStore((state) => state.setMainView)
   const setComposerDraft = useAppStore((state) => state.setComposerDraft)
+  const locale = useAppStore((state) => state.locale)
 
   const planSteps = plan?.plan ?? []
   const completed = planSteps.filter((step) => step.status === 'completed').length
@@ -96,7 +97,7 @@ export function TasksPanel(): ReactElement {
                 type="button"
                 className="task-continue"
                 onClick={() => {
-                  setComposerDraft('按当前计划开始执行。')
+                  setComposerDraft(locale === 'en' ? 'Execute the current plan.' : '按当前计划开始执行。')
                   setMainView('chat')
                 }}
               >

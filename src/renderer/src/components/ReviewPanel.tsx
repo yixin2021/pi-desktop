@@ -127,7 +127,7 @@ export function ReviewPanel({ visible }: ReviewPanelProps): ReactElement {
         <div className="review-panel-meta">
           <Icon name="git-branch" size={13} />
           <span className="review-panel-branch">{review.branch ?? '未检测到分支'}</span>
-          <span className="review-panel-count">{review.changedFiles} 个变更</span>
+          <span className="review-panel-count">{`${review.changedFiles} 个变更`}</span>
         </div>
         <button
           className="icon-button"
