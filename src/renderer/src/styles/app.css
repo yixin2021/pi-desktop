@@ -4981,9 +4981,6 @@ body.is-sidebar-resizing {
   background: var(--hover);
   color: var(--label-1);
 }
-.provider-form {
-  margin-top: 10px;
-}
 .provider-groups {
   display: flex;
   flex-direction: column;
@@ -4994,6 +4991,9 @@ body.is-sidebar-resizing {
   border-radius: var(--radius-md);
   background: var(--bg-1);
   overflow: hidden;
+  /* 编辑面板的断点要跟着这一块的实际宽度走：设置弹窗在窄窗口下
+     内层只有 400px 左右，按视口宽度判断会把两列挤成 199px */
+  container-type: inline-size;
 }
 .provider-group-head {
   display: flex;
@@ -12003,10 +12003,13 @@ html[data-runtime='web'] .web-unsupported {
 .settings-button.is-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  /* 文字取 bg-base 而不是 #fff：深色主题下 accent 是浅色，白字几乎看不清 */
+  color: var(--bg-base);
+  font-weight: 500;
 }
 .settings-button.is-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 .settings-button.is-primary:disabled {
   opacity: 0.5;
@@ -12110,4 +12113,55 @@ html[data-runtime='web'] .web-unsupported {
   color: var(--label-4);
   font-size: calc(var(--ui-size) - 3px);
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------
+   编辑供应商面板：之前把 baseUrl / 协议 / apiKey 三个控件直接塞进
+   标题行下面的两列网格，字段没有名字、下拉被挤成半栏，取消和保存
+   还留在行首的操作区里。现在整块下沉到分组内部的独立面板：字段带
+   常驻标签、地址通栏、协议与密钥并排、按钮跟表单一起收尾。
+   --------------------------------------------------------------- */
+.provider-edit {
+  padding: 12px 14px 14px;
+  background: var(--bg-layer-1);
+}
+/* 分隔线挂在下面的模型列表上：折叠时列表不占位，面板边缘就不会多一道线 */
+.provider-edit ~ .provider-model-list:not(.is-collapsed) {
+  border-top: 0.5px solid var(--border-3);
+}
+.provider-edit .provider-form-grid {
+  gap: 10px;
+}
+.provider-edit .provider-field-label {
+  font-weight: 500;
+  color: var(--label-2);
+}
+.provider-edit .provider-field-hint {
+  color: var(--label-4);
+}
+/* 校验提示要能一眼看出是「这一格有问题」，而不是普通说明 */
+.provider-edit .provider-field-hint.is-warn {
+  color: var(--warn-text);
+}
+.provider-edit .settings-input {
+  min-height: 32px;
+}
+.provider-edit .settings-form-footer {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--border-1);
+  align-items: flex-end;
+}
+.provider-edit .settings-form-footer .settings-form-hint {
+  padding-bottom: 5px;
+}
+.provider-edit .settings-actions {
+  flex-wrap: nowrap;
+}
+/* 面板变窄时并排的两字段会被压到没法输入，直接改单列；
+   460px 是「两列各留 210px 可输入」的下限 */
+@container (max-width: 460px) {
+  .provider-edit .provider-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

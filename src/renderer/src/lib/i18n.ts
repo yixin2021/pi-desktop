@@ -32,7 +32,19 @@ const DICT: Record<string, string> = {
   'Base URL': 'Base URL',
   '只允许字母、数字、点、下划线、短横线': 'Letters, digits, dots, underscores, and hyphens only',
   'OpenAI 兼容地址通常以 /v1 结尾': 'OpenAI-compatible endpoints usually end with /v1',
+  'Anthropic 兼容地址通常不带 /v1，SDK 会自行拼接':
+    'Anthropic-compatible endpoints usually omit /v1; the SDK appends it',
+  'Google 兼容地址通常以 /v1beta 结尾': 'Google-compatible endpoints usually end with /v1beta',
   '留空则先创建，之后再填': 'Leave empty to create now and fill in later',
+  '编辑中': 'Editing',
+  'API Key': 'API Key',
+  '写入 models.json 的 api 字段': 'The api field written to models.json',
+  '已保存，留空保持不变': 'Saved; leave blank to keep it',
+  '未设置，留空保持不变': 'Not set; leave blank to keep it',
+  '留空沿用现有密钥；填写即覆盖 models.json 中的 apiKey':
+    'Leave blank to keep the current key; filling this in overwrites the apiKey in models.json',
+  '保存后写入 models.json，重载会话或新会话生效。':
+    'Saved to models.json; applies after reloading the chat or starting a new one.',
   '可选': 'Optional',
   '用账号登录': 'Sign in with account',
   '在浏览器里完成授权，适合已有订阅': 'Authorize in the browser; good with an existing subscription',

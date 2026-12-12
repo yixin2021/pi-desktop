@@ -58,6 +58,21 @@ function shortPath(path: string): string {
   return parts.length <= 3 ? path : `…/${parts.slice(-2).join('/')}`
 }
 
+/** 新建与编辑供应商共用：地址缺失或没有协议头时当场说清楚，而不是写进配置后才失败 */
+function baseUrlIssue(value: string): string | null {
+  const baseUrl = value.trim()
+  if (!baseUrl) return '请填写 baseUrl'
+  if (!/^https?:\/\/[^\s]+$/i.test(baseUrl)) return 'baseUrl 需要以 http:// 或 https:// 开头'
+  return null
+}
+
+/** 各协议的地址习惯不同：提示跟着协议走，免得对 Anthropic 也说「以 /v1 结尾」 */
+function baseUrlHint(api: string): string {
+  if (api === 'anthropic-messages') return 'Anthropic 兼容地址通常不带 /v1，SDK 会自行拼接'
+  if (api === 'google-generative-ai') return 'Google 兼容地址通常以 /v1beta 结尾'
+  return 'OpenAI 兼容地址通常以 /v1 结尾'
+}
+
 function SectionHead({ title, hint, action }: { title: string; hint?: string; action?: ReactElement }): ReactElement {
   return (
     <div className="settings-section-head">
@@ -662,8 +677,11 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
     setProviderForm({ api: provider.api, baseUrl: provider.baseUrl, apiKey: '' })
   }
 
+  /** 编辑态校验：只挡真正会写坏的输入，留空 apiKey 表示保持原值 */
+  const providerFormIssue = baseUrlIssue(providerForm.baseUrl)
+
   const saveProvider = (): void => {
-    if (!editingProvider) return
+    if (!editingProvider || providerFormIssue) return
     updateProvider(editingProvider, {
       api: providerForm.api.trim(),
       baseUrl: providerForm.baseUrl.trim(),
@@ -696,10 +714,9 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
     if (!id) return '请填写供应商 id'
     if (!/^[A-Za-z0-9._-]+$/.test(id)) return '供应商 id 只能包含字母、数字、点、下划线和短横线'
     if (snapshot.providers.some((item) => item.id === id)) return `供应商 ${id} 已存在`
-    const baseUrl = newProvider.baseUrl.trim()
-    if (!baseUrl) return '请填写 baseUrl'
-    // 这里就是最常见的错误来源：地址少了协议头，写进配置后请求必然失败
-    if (!/^https?:\/\/[^\s]+$/i.test(baseUrl)) return 'baseUrl 需要以 http:// 或 https:// 开头'
+    // 地址校验和编辑态同源：少了协议头写进配置后请求必然失败
+    const urlIssue = baseUrlIssue(newProvider.baseUrl)
+    if (urlIssue) return urlIssue
     const models = newProviderModels.filter((model) => model.id.trim())
     if (models.length === 0) return '至少添加一个模型 id'
     const duplicate = models
@@ -1033,7 +1050,7 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
                       <label className="provider-field is-wide">
                         <span className="provider-field-label">Base URL</span>
                         <input className="settings-input" placeholder="https://api.example.com/v1" value={newProvider.baseUrl} onChange={(event) => setNewProvider({ ...newProvider, baseUrl: event.target.value })} />
-                        <span className="provider-field-hint">OpenAI 兼容地址通常以 /v1 结尾</span>
+                        <span className="provider-field-hint">{baseUrlHint(newProvider.api)}</span>
                       </label>
                       <label className="provider-field">
                         <span className="provider-field-label">接口协议</span>
@@ -1266,18 +1283,6 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
                       ? `SDK 内置 · ${models.length} 个模型`
                       : `${provider.api} · ${provider.baseUrl || '未设置 baseUrl'} · ${models.length} 个模型 · 其中 ${models.filter((model) => model.configured).length} 个来自 models.json`}
                   </div>
-                  {editingProvider === provider.id ? (
-                    <div className="settings-form-grid provider-form">
-                      <input className="settings-input is-wide" placeholder="baseUrl" value={providerForm.baseUrl} onChange={(event) => setProviderForm({ ...providerForm, baseUrl: event.target.value })} />
-                      <select className="settings-input is-select" value={providerForm.api} onChange={(event) => setProviderForm({ ...providerForm, api: event.target.value })}>
-                        <option value="openai-completions">openai-completions</option>
-                        <option value="openai-responses">openai-responses</option>
-                        <option value="anthropic-messages">anthropic-messages</option>
-                        <option value="google-generative-ai">google-generative-ai</option>
-                      </select>
-                      <input className="settings-input is-wide" placeholder="新 apiKey（留空保持不变）" value={providerForm.apiKey} onChange={(event) => setProviderForm({ ...providerForm, apiKey: event.target.value })} />
-                    </div>
-                  ) : null}
                 </div>
                 <div className="settings-actions">
                   <button
@@ -1290,12 +1295,9 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
                   >
                     <span />
                   </button>
-                  {editingProvider === provider.id ? (
-                    <>
-                      <button className="settings-ghost" type="button" onClick={() => setEditingProvider(null)}>取消</button>
-                      <button className="settings-button" type="button" disabled={busy} onClick={saveProvider}>保存</button>
-                    </>
-                  ) : (
+                  {/* 编辑态由下面的编辑面板接管：保存/取消跟字段放在一起，
+                      行首只保留开关，这样点「编辑」时整行不会突然空掉 */}
+                  {editingProvider === provider.id ? null : (
                     <>
                       {/* 只留当前动作：添加模型。凭据、编辑、删除都进「更多」，
                           之前一行塞七个按钮，单个供应商就占掉半屏 */}
@@ -1425,6 +1427,71 @@ function ModelsTab({ snapshot }: { snapshot: SettingsSnapshot }): ReactElement {
                   )}
                 </div>
               </div>
+
+              {editingProvider === provider.id ? (
+                <form
+                  className="provider-edit"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    saveProvider()
+                  }}
+                >
+                  <div className="settings-form-grid provider-form-grid">
+                    <label className="provider-field is-wide">
+                      <span className="provider-field-label">Base URL</span>
+                      <input
+                        className="settings-input"
+                        placeholder="https://api.example.com/v1"
+                        value={providerForm.baseUrl}
+                        onChange={(event) => setProviderForm({ ...providerForm, baseUrl: event.target.value })}
+                      />
+                      <span className={`provider-field-hint ${providerFormIssue ? 'is-warn' : ''}`}>
+                        {providerFormIssue ?? baseUrlHint(providerForm.api)}
+                      </span>
+                    </label>
+                    <label className="provider-field">
+                      <span className="provider-field-label">接口协议</span>
+                      <select
+                        className="settings-input is-select"
+                        value={providerForm.api}
+                        onChange={(event) => setProviderForm({ ...providerForm, api: event.target.value })}
+                      >
+                        <option value="openai-completions">openai-completions</option>
+                        <option value="openai-responses">openai-responses</option>
+                        <option value="anthropic-messages">anthropic-messages</option>
+                        <option value="google-generative-ai">google-generative-ai</option>
+                      </select>
+                      <span className="provider-field-hint">写入 models.json 的 api 字段</span>
+                    </label>
+                    <label className="provider-field">
+                      <span className="provider-field-label">API Key</span>
+                      <input
+                        className="settings-input"
+                        type="password"
+                        autoComplete="off"
+                        placeholder={provider.hasApiKey ? '已保存，留空保持不变' : '未设置，留空保持不变'}
+                        value={providerForm.apiKey}
+                        onChange={(event) => setProviderForm({ ...providerForm, apiKey: event.target.value })}
+                      />
+                      <span className="provider-field-hint">留空沿用现有密钥；填写即覆盖 models.json 中的 apiKey</span>
+                    </label>
+                  </div>
+                  <div className="settings-form-footer">
+                    <p className="settings-form-hint">保存后写入 models.json，重载会话或新会话生效。</p>
+                    <div className="settings-actions">
+                      <button className="settings-ghost" type="button" onClick={() => setEditingProvider(null)}>取消</button>
+                      <button
+                        className="settings-button is-primary"
+                        type="submit"
+                        disabled={busy || providerFormIssue !== null}
+                        title={providerFormIssue ?? undefined}
+                      >
+                        {busy ? '保存中…' : '保存'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              ) : null}
 
               {addingTo === provider.id ? (
                 <div className="provider-add-model">
