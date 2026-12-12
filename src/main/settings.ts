@@ -1,11 +1,22 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   SCRATCH_WORKSPACE as SCRATCH,
   type DesktopSettings,
   type PersistedPanelState,
   type PinnedContext
 } from '../shared/protocol'
+import { scratchWorkspacePath } from './scratch'
+
+/**
+ * 内置草稿目录（~/.pi/desktop-workspace）是虚拟工作区，不是「项目」。
+ * 它只能作为「上次打开的目录」记住，绝不能进入 recentWorkspaces，
+ * 否则用户把它从项目列表删掉之后，一开草稿会话又会被写回去，表现为「删了又出现」。
+ */
+function isScratchWorkspace(path: string | null | undefined): boolean {
+  if (!path) return false
+  return resolve(path) === resolve(scratchWorkspacePath())
+}
 
 const DEFAULTS: DesktopSettings = {
   workspace: null,
@@ -85,17 +96,29 @@ export function getSettings(): DesktopSettings {
   if (envTheme === 'light' || envTheme === 'dark' || envTheme === 'system') {
     cached = { ...cached, theme: envTheme }
   }
+  // 读的时候也过滤一次：历史设置里可能已经混进了草稿目录，这里保证它不会再以「项目」出现
+  if (cached.recentWorkspaces.some((item) => isScratchWorkspace(item))) {
+    cached = { ...cached, recentWorkspaces: cached.recentWorkspaces.filter((item) => !isScratchWorkspace(item)) }
+  }
   return cached
 }
 
 export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings {
   const next = { ...getSettings(), ...patch }
-  if (next.workspace && !existsSync(next.workspace)) next.workspace = null
+  // 草稿目录是虚拟工作区：存在性校验会误判，且它不属于项目列表
+  if (next.workspace && !isScratchWorkspace(next.workspace) && !existsSync(next.workspace)) next.workspace = null
   // SCRATCH 是内置草稿目录的哨兵值，不做目录存在性校验
-  if (next.defaultWorkspace && next.defaultWorkspace !== SCRATCH && !existsSync(next.defaultWorkspace)) {
+  if (
+    next.defaultWorkspace &&
+    next.defaultWorkspace !== SCRATCH &&
+    !isScratchWorkspace(next.defaultWorkspace) &&
+    !existsSync(next.defaultWorkspace)
+  ) {
     next.defaultWorkspace = null
   }
-  next.recentWorkspaces = [...new Set(next.recentWorkspaces.filter((item) => existsSync(item)))].slice(0, 12)
+  next.recentWorkspaces = [
+    ...new Set(next.recentWorkspaces.filter((item) => !isScratchWorkspace(item) && existsSync(item)))
+  ].slice(0, 12)
   // 面板宽度只接受合理数字，手改坏了就退回默认
   if (next.filePanelWidth !== undefined) {
     const width = Number(next.filePanelWidth)
@@ -239,6 +262,11 @@ export function updateSettings(patch: Partial<DesktopSettings>): DesktopSettings
  */
 export function rememberWorkspace(path: string): DesktopSettings {
   const current = getSettings()
+  // 草稿目录只记「上次打开的目录」，绝不进入项目列表：
+  // 否则用户删掉它之后，下次在草稿工作区开会话又会被追加回来。
+  if (isScratchWorkspace(path)) {
+    return updateSettings({ workspace: path })
+  }
   const known = current.recentWorkspaces.includes(path)
   const recent = known
     ? current.recentWorkspaces
